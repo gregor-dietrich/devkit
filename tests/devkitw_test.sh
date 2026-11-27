@@ -54,7 +54,10 @@ git config --global user.signingKey "$work/key"
 # signed by the other key, v0.0.7 a signed tag of v0.0.2's tag, and v0.0.9
 # v0.0.2's own tag object under another name. v0.0.8 at c2 is signed, but its
 # message mimics headers and a signature: the wrapper must still take it.
-# $notag serves no v0.0.2, and $sidemain's main is the side branch.
+# v0.0.10 is a signed tag of a blob.
+# $notag serves no v0.0.2 and $nomain no main (each only a ref ending in the
+# name), and
+# $sidemain's main is the side branch.
 git init -q -b main "$work/src"
 cp "$wrapper" "$work/src/devkitw"
 git -C "$work/src" add devkitw
@@ -72,6 +75,7 @@ git -C "$work/src" -c advice.nestedTag=false tag -a -s v0.0.7 -m v0.0.7 v0.0.2
 printf '%s\n' v0.0.8 '' "tag v9.9.9" "object $c1" '-----BEGIN SSH SIGNATURE-----' \
   >"$work/mimic"
 git -C "$work/src" tag -a -s --cleanup=verbatim -F "$work/mimic" v0.0.8
+git -C "$work/src" tag -a -s v0.0.10 -m v0.0.10 "$(git -C "$work/src" hash-object -w --stdin <<<blob)"
 git -C "$work/src" update-ref refs/tags/v0.0.9 "$(git -C "$work/src" rev-parse v0.0.2)"
 git -C "$work/src" switch -q -c side
 git -C "$work/src" commit -q --allow-empty -m three
@@ -79,9 +83,13 @@ git -C "$work/src" tag -a -s v0.0.3 -m v0.0.3
 c3=$(git -C "$work/src" rev-parse HEAD)
 git -C "$work/src" switch -q main
 git clone -q --bare "$work/src" "$bare"
-notag=$work/notag.git sidemain=$work/sidemain.git
+notag=$work/notag.git sidemain=$work/sidemain.git nomain=$work/nomain.git
 git clone -q --bare "$work/src" "$notag"
 git -C "$notag" tag -d v0.0.2 >/dev/null
+git -C "$notag" update-ref refs/heads/x/refs/tags/v0.0.2 "$c2"
+git clone -q --bare "$work/src" "$nomain"
+git -C "$nomain" update-ref -d refs/heads/main
+git -C "$nomain" update-ref refs/heads/x/refs/heads/main "$c2"
 git clone -q --bare "$work/src" "$sidemain"
 git -C "$sidemain" update-ref refs/heads/main "$c3"
 swap_signers "$wrapper" "$proj/devkitw" "$work/key.pub"
@@ -106,6 +114,24 @@ rm -f "$l"; ln -sn "$t" "$l"; exec ln "$@"'
 exec git "$@"'
   fake hooks post-checkout 'echo leak; touch "${0%/*}/ran"'
   fake ssh ssh 'echo "$*" >"${0%/*}/args"; exit 255'
+  fake sshrefused ssh 'echo "ssh: connect to host example.invalid port 22: Connection refused" >&2
+exit 255'
+  # failfetch NAME BODY: a git whose fetch from $bare runs BODY, then exits 128;
+  # the rest is real git.
+  failfetch() {
+    fake "$1" git 'PATH=${PATH#*:}; case " $* " in *" fetch "*"file://'"$bare"'"*)
+'"$2"'
+exit 128 ;; esac
+exec git "$@"'
+  }
+  failfetch escfetch "printf '\\033[31mfatal: early EOF\\033[0m\\nfatal: stub transient\\n' >&2"
+  # A literal \n, \0033[2J and \c, then CR, DEL, NUL, the UTF-8 encoded C1
+  # U+009B, U+0080 and U+009F, and U+00A0 and an e-acute, which stay.
+  failfetch hostile "printf 'a\\\\nb \\\\0033[2J \\\\ctail\\r\\177\\000\\302\\233x\\302\\200y\\302\\237z\\302\\240\\303\\251 end\\n' >&2"
+  failfetch longfetch "i=0; while [ \$i -lt 500 ]; do printf 'abcdefghi '; i=\$((i+1)); done >&2
+printf 'ENDWORD\\n' >&2"
+  fake silentfetch git 'PATH=${PATH#*:}; case " $* " in *" fetch "*) exit 3 ;; esac
+exec git "$@"'
   fake askpass askpass 'touch "${0%/*}/called"'
   fake noisykeygen ssh-keygen 'echo "Could not verify signature."; echo noise
 echo noise >&2; exit 255'
@@ -254,26 +280,84 @@ case_mirror() {
   uncache "${cache:?}/$c1"
   pin "$nowhere" "file://$bare" v0.0.1 "$c1"
   run path
-  ok_at "$c1" && [ -f "$cache/$c1/.devkit-commit" ]
+  ok_at "$c1" && [ -z "$err" ] && [ -f "$cache/$c1/.devkit-commit" ]
 }
 case_url_lacks_tag() { # reachable, so the mirror is not asked
   uncache "${cache:?}/$c2"
   pin "file://$notag" "file://$bare" v0.0.2 "$c2"
   run path
-  one_line_error && [[ $err == *"file://$notag serves no tag v0.0.2"* ]] &&
+  one_line_error && [[ $err == *"file://$notag serves no tag v0.0.2, or no main: "*"refs/tags/v0.0.2"* ]] &&
     [ ! -e "$cache/$c2" ] && no_temp_left
 }
 case_unreachable() {
   uncache "${cache:?}/$c1"
   pin "$nowhere" "$nowhere" v0.0.1 "$c1"
   run path
-  one_line_error && [ ! -e "$cache/$c1" ] && no_temp_left
+  one_line_error && [[ $err == *"$nowhere: "*"; $nowhere: "* ]] &&
+    [ ! -e "$cache/$c1" ] && no_temp_left
 }
 case_trailing_mirror() { # pin() puts a reachable mirror in a later table
   uncache "${cache:?}/$c1"
   pin "$nowhere" "" v0.0.1 "$c1"
   run path
   one_line_error && [ ! -e "$cache/$c1" ] && no_temp_left
+}
+case_mirror_refused() { # git's reason for the mirror is in the line
+  uncache "${cache:?}/$c2"
+  local m=ssh://example.invalid/devkit.git
+  pin "$nowhere" "$m" v0.0.2 "$c2"
+  run_with "$work/sshrefused" path
+  one_line_error && [[ $err == "devkitw: cannot fetch tag"* &&
+    $err == *"$nowhere: "*"; $m: ssh: connect to host"* ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_fetch_fails() { # reachable url, failed fetch: not "serves no tag", no mirror
+  uncache "${cache:?}/$c2"
+  pin "file://$bare" "file://$sidemain" v0.0.2 "$c2" # the mirror would serve it
+  run_with "$work/escfetch" path
+  one_line_error && [[ $err == *"fetch from file://$bare failed: [31mfatal: early EOF"* &&
+    $err == *"stub transient" && $err != *"serves no tag"* &&
+    $err != *$'\033'* ]] && [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_silent_fetch() { # git writes nothing: the exit status stands in
+  uncache "${cache:?}/$c2"
+  pin "$nowhere" "$nowhere" v0.0.2 "$c2"
+  run_with "$work/silentfetch" path
+  one_line_error && [[ $err == *"$nowhere: git fetch exited 3; $nowhere: git fetch exited 3" ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_no_main() { # the tag is served, main is not: the missing ref, not a failure
+  uncache "${cache:?}/$c2"
+  pin "file://$nomain" "file://$bare" v0.0.2 "$c2"
+  run path
+  one_line_error && [[ $err == *"file://$nomain serves no tag v0.0.2, or no main: "* ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_hostile_text() { # backslash escapes and control bytes stay inert, on one line
+  local -x LC_ALL=C.UTF-8 # the wrapper's own filter must not depend on it
+  uncache "${cache:?}/$c2"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/hostile" path
+  one_line_error && [[ $err == *'a\nb \0033[2J \ctail x y z'$'\302\240\303\251'' end' &&
+    $err != *$'\033'* && $err != *$'\r'* && $err != *$'\177'* ]] &&
+    [ "$(tr -d '\000' <"$work/err" | wc -c)" = "$(wc -c <"$work/err")" ] && # no NUL
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_long_text() { # only the end of a long message is kept
+  uncache "${cache:?}/$c2"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/longfetch" path
+  local m=${err#*failed: } # 2000 bytes, less the trimmed ends
+  one_line_error && [[ ${#m} -le 2000 && ${#m} -ge 1990 && $m == *ENDWORD ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_tag_of_blob() { # fetched fine, but not a tag of a commit: not the url's fault
+  uncache "${cache:?}/$c2"
+  pin "$nowhere" "file://$bare" v0.0.10 "$c2"
+  run path
+  one_line_error && [[ $err == *"tag v0.0.10 from file://$bare is not a tag of a commit" &&
+    $err != *"cannot fetch"* && $err != *"$nowhere"* ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
 }
 case_repoint() {
   pin "file://$bare" "" v0.0.2 "$c2"
@@ -357,7 +441,7 @@ case_ssh_batch() {
   uncache "${cache:?}/$c2"
   pin "ssh://example.invalid/devkit.git" "file://$bare" v0.0.2 "$c2"
   run_with "$work/ssh" path
-  ok_at "$c2" && grep -q 'BatchMode=yes' "$work/ssh/args" &&
+  ok_at "$c2" && [ -z "$err" ] && grep -q 'BatchMode=yes' "$work/ssh/args" &&
     grep -qw 'ServerAliveInterval=10' "$work/ssh/args" &&
     grep -qw 'ServerAliveCountMax=2' "$work/ssh/args"
 }
@@ -422,6 +506,16 @@ t "4a a reachable url without the tag fails; no mirror fallback" \
   case_url_lacks_tag
 t "4b both remotes unreachable fails and caches nothing" case_unreachable
 t "4c a mirror outside [devkit] is ignored" case_trailing_mirror
+t "4d a refused mirror connection prints git's reason, naming both remotes" \
+  case_mirror_refused
+t "4e a failed fetch from a reachable url is not 'serves no tag'" \
+  case_fetch_fails
+t "4f a silent failed fetch names git's exit status" case_silent_fetch
+t "4g a url with the tag but no main serves no main" case_no_main
+t "4h backslashes and control bytes in git's message stay inert" \
+  case_hostile_text
+t "4i a long message keeps only its end" case_long_text
+t "4j a tag of a blob is not blamed on the fetch" case_tag_of_blob
 t "5 new pin repoints the link" case_repoint
 t "6 .devkit that is a directory fails" case_not_a_link
 t "7a missing devkit.toml fails" case_no_toml

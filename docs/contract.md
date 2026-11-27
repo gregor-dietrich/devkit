@@ -112,12 +112,21 @@ include .devkit/make/java-maven.mk
   ancestor of the same remote's `main`, a tag that is not an annotated tag
   of `commit`, named `version` and signed by devkit's release key, a cache
   hit whose recorded version ≠ `version`, a reachable `url` that serves no
-  tag `version` or no `main` (it does not fall back to the mirror then),
-  every remote unreachable or without them, no `ssh-keygen` of OpenSSH 8.1
-  or later, and a `.devkit` that exists and is not a symlink. It never falls
-  back to another version. Where `ssh-keygen` fails for another reason than a
-  bad signature, the line is "ssh-keygen failed verifying tag …" with its
-  first message.
+  tag `version` or no `main` (it does not fall back to the mirror then), a
+  reachable `url` that serves both but whose fetch fails ("fetch from … failed",
+  no mirror fallback either), every remote unreachable or without them, no
+  `ssh-keygen` of OpenSSH 8.1 or later, and a `.devkit` that exists and is not
+  a symlink. It never falls back to another version. A fetch failure's line
+  carries git's own message for it: at most the last 2000 bytes of what git
+  wrote to stderr, on that one line, each run of ASCII control characters
+  (line ends included) and spaces becoming one space, the UTF-8 encoded
+  U+0080-U+009F replaced too, trimmed, and `git fetch exited N` when nothing
+  is left. When every remote tried failed, the line names each with its own
+  message, separated by semicolons. A fetched tag that is not a tag of a
+  commit is named as such, with its remote. A raw byte 0x80-0x9F outside UTF-8
+  passes through. Where `ssh-keygen` fails for another reason than a bad
+  signature, the line is "ssh-keygen failed verifying tag …" with its first
+  message.
 - A cache miss verifies the tag with `ssh-keygen -Y verify` (principal
   `devkit-release`, namespace `git`) against the allowed-signers line
   `devkitw` carries. It reads no git signing configuration and needs no gpg.

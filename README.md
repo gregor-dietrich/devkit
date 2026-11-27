@@ -416,6 +416,10 @@ those that do not depend on one another. The remedy depends on the module:
 - a `<skip>` on JaCoCo's `check` execution or plugin no longer exempts a
   module: set the `jacoco.check.skip` property instead.
 
+`devkitw` is now revision 4: its fetch failures carry git's own message. Copy
+it with the bump (`cp .devkit/devkitw devkitw`) and commit it; `make lint`
+fails until then (`lint-devkitw`).
+
 ### Upgrading from v0.8.x
 
 A Quarkus project can now inherit `devkit-quarkus-parent` instead of
