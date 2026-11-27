@@ -166,6 +166,56 @@
                 </rules>
               </configuration>
             </execution>
+            <!-- jacoco:check skips itself when a module wrote no jacoco.exec, so a module with
+                 classes and no test would pass the coverage minimum at 0%. The literal skip, fail,
+                 rulesToSkip and rulesToExecute are there for the reason the execution above gives.
+                 Known costs: maven-enforcer-plugin 3.7.0 deprecates evaluateBeanshell and announces
+                 its removal in a future major version, so a bump to that major has to replace this
+                 rule (the warning shows only without -q). Maven pastes the six ${...} values below
+                 into the script's text before BeanShell parses it, so a value holding a double
+                 quote or a backslash changes or breaks the script (a break fails the build):
+                 whoever sets those properties or the project path can already run code in the
+                 build, and parent_check refuses a double quote in the project path; a CI must not
+                 splice an untrusted string into one of them (docs/contract.md, Parent POM). -->
+            <execution>
+              <id>coverage-data</id>
+              <phase>verify</phase>
+              <goals>
+                <goal>enforce</goal>
+              </goals>
+              <configuration>
+                <skip>false</skip>
+                <fail>true</fail>
+                <rulesToSkip>none</rulesToSkip>
+                <rulesToExecute>evaluateBeanshell</rulesToExecute>
+                <rules>
+                  <evaluateBeanshell>
+                    <condition><![CDATA[
+                      boolean hasClass(File dir) {
+                        File[] files = dir.listFiles();
+                        if (files == null) return false;
+                        for (int i = 0; i < files.length; i++) {
+                          String name = files[i].getName();
+                          if (files[i].isDirectory() ? hasClass(files[i])
+                              : name.endsWith(".class")
+                              && !name.equals("package-info.class")
+                              && !name.equals("module-info.class")) return true;
+                        }
+                        return false;
+                      }
+                      boolean off = Boolean.parseBoolean("${jacoco.check.skip}")
+                          || Boolean.parseBoolean("${jacoco.skip}")
+                          || Boolean.parseBoolean("${skipTests}")
+                          || Boolean.parseBoolean("${maven.test.skip}");
+                      off
+                          || new File("${project.build.directory}/jacoco.exec").exists()
+                          || !hasClass(new File("${project.build.outputDirectory}"))
+                    ]]></condition>
+                    <message>Module ${project.artifactId} has classes but no target/jacoco.exec: no test ran under the JaCoCo agent (no tests, integration tests alone while skipITs is true, tests skipped in plugin configuration, or an argLine without @{argLine}), so its coverage minimum would not be checked. Add a test or repair the test run; a module meant to have none sets jacoco.check.skip to true in its own properties (docs/contract.md, Parent POM, has each case).</message>
+                  </evaluateBeanshell>
+                </rules>
+              </configuration>
+            </execution>
           </executions>
         </plugin>
         <plugin>

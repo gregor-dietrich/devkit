@@ -155,7 +155,16 @@
 #          without devkit's parent, on a JDK other than JAVA_VERSION
 #          (test too) and on a Maven outside devkit.maven.range, and on a
 #          parent version that differs from the pin, and lint to fail on the
-#          latter too, before Maven runs. Expect test to fail on a profile
+#          latter too, before Maven runs. Expect test of a java-multimodule
+#          copy without core's tests to fail naming core, with ONLY=core and
+#          under every enforcer.* switch too, and coverage of it likewise; to
+#          pass under maven.test.skip, jacoco.skip (TRUE too),
+#          jacoco.check.skip, a by-id skip of the coverage-data execution in
+#          core, and with a package-info.java as core's only source (its
+#          class compiled). Expect test of a monolith with integration tests
+#          alone to fail naming it, with skipITs false to fail on JaCoCo's own
+#          check instead, and coverage of it under the by-id skip to fail on
+#          that check too. Expect test to fail on a profile
 #          MAVEN_ARGS requests, under the Maven devkit pins, which the first
 #          make target downloads into the temp dir's tools cache. Expect
 #          every upper-case variable Maven's launcher expands to be one it
@@ -1635,6 +1644,22 @@ JAVA
       make_says pass "$dir" lint "Lint checks completed."
 }
 
+# package_info_passes DIR: make test passes in DIR, whose only main source is package-info.java, and compiled it
+package_info_passes() {
+  make_says pass "$1" test "Tests completed." && [[ -f $1/core/target/classes/devkit/fixture/core/package-info.class ]]
+}
+
+# rule_absent DIR TARGET RULE TEXT: make TARGET fails in DIR, saying TEXT and not RULE
+rule_absent() {
+  local out ended=pass
+  out=$(make --no-print-directory -C "$1" "$2" 2>&1) && ended=fail
+  [[ $out == *"$4"* && $out != *"$3"* ]] || ended=wrong
+  [[ $ended == pass ]] || {
+    printf '%s\n' "$out"
+    return 1
+  }
+}
+
 negatives() {
   assert_helper_checks
   check "java-monolith: a duplicated block fails make lint, CPD naming each place" \
@@ -1734,6 +1759,60 @@ negatives() {
   sed_into "$work/frontend-module/Makefile" 's/^FRONTEND_DIR .*/FRONTEND_DIR := app/'
   check "java-multimodule: make check passes with FRONTEND_DIR := app" \
     make_says pass "$work/frontend-module" check
+  # jacoco:check skips itself without execution data: the parent's coverage-data execution fails a module with
+  # classes and no jacoco.exec at verify, except under package-info alone or a switch that turns the check off.
+  local notests=$work/no-tests rule="Module core has classes but no target/jacoco.exec" arg
+  setup "$root/tests/fixtures/java-multimodule" "$notests"
+  rm -r "$notests/core/src/test"
+  check "java-multimodule: a module with classes and no test fails make test, naming it" \
+    make_says fail "$notests" test "$rule" "an argLine without @{argLine}"
+  check "java-multimodule: a module with classes and no test fails make coverage, naming it" \
+    make_says fail "$notests" coverage "$rule"
+  ONLY=core check "java-multimodule: a module with classes and no test fails make test ONLY=core, naming it" \
+    make_says fail "$notests" test "$rule"
+  for bypass in skip=true fail=false skipRules=evaluateBeanshell rules=alwaysPass; do # the enforcer's own switches
+    MAVEN_ARGS=-Denforcer.$bypass check "java-multimodule: -Denforcer.$bypass does not silence the coverage-data rule" \
+      make_says fail "$notests" test "$rule"
+  done
+  for arg in -Dmaven.test.skip=true -Djacoco.skip=true -Djacoco.skip=TRUE; do # read as Maven reads a boolean
+    MAVEN_ARGS=$arg check "java-multimodule: a module with classes and no test passes make test under $arg" \
+      make_says pass "$notests" test "Tests completed."
+  done
+  local byid=$work/no-tests-by-id
+  setup "$root/tests/fixtures/java-multimodule" "$byid"
+  rm -r "$byid/core/src/test"
+  sed_into "$byid/core/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-enforcer-plugin</artifactId>\n        <executions>\n          <execution>\n            <id>coverage-data</id>\n            <configuration>\n              <skip>true</skip>\n            </configuration>\n          </execution>\n        </executions>\n      </plugin>\n    </plugins>\n  </build>\n&|'
+  check "java-multimodule: a module with classes and no test passes make test with coverage-data redeclared by id with skip" \
+    make_says pass "$byid" test "Tests completed."
+  sed_into "$notests/core/pom.xml" 's|^  <artifactId>core</artifactId>|&\n\n  <properties>\n    <jacoco.check.skip>true</jacoco.check.skip>\n  </properties>|'
+  check "java-multimodule: a module with classes and no test passes make test with jacoco.check.skip set" \
+    make_says pass "$notests" test "Tests completed."
+  local pkginfo=$work/package-info-only
+  setup "$root/tests/fixtures/java-multimodule" "$pkginfo"
+  rm -r "$pkginfo/core/src/test" "$pkginfo/core/src/main/java/devkit/fixture/core/Greeter.java"
+  printf 'package devkit.fixture.core;\n' >"$pkginfo/core/src/main/java/devkit/fixture/core/package-info.java"
+  # javac writes package-info.class only for an annotated package, unless told to always.
+  sed_into "$pkginfo/core/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-compiler-plugin</artifactId>\n        <configuration>\n          <compilerArgs combine.children="append">\n            <arg>-Xpkginfo:always</arg>\n          </compilerArgs>\n        </configuration>\n      </plugin>\n    </plugins>\n  </build>\n&|'
+  check "java-multimodule: a module whose only source is package-info.java passes make test without a test, its package-info.class compiled" \
+    package_info_passes "$pkginfo"
+  # A module tested only by integration tests has no execution data while skipITs is true.
+  local itonly=$work/it-only
+  setup "$root/tests/fixtures/java-monolith" "$itonly"
+  rm "$itonly/src/test/java/devkit/fixture/GreeterTest.java" "$itonly/src/test/java/devkit/fixture/InjectedFieldTest.java"
+  check "java-monolith: a module tested only by integration tests fails make test while skipITs is true, naming it" \
+    make_says fail "$itonly" test "Module java-monolith has classes but no target/jacoco.exec"
+  sed_into "$itonly/pom.xml" 's|^    <revision>.*|&\n    <skipITs>false</skipITs>|'
+  check "java-monolith: with skipITs false the integration-test-only module reaches JaCoCo's own check" \
+    rule_absent "$itonly" test "Module java-monolith has classes but no target/jacoco.exec" "Coverage checks have not been met"
+  # The by-id skip instead: make test passes unchecked, and make coverage, which runs the integration tests, still checks.
+  local itbyid=$work/it-only-by-id
+  setup "$root/tests/fixtures/java-monolith" "$itbyid"
+  rm "$itbyid/src/test/java/devkit/fixture/GreeterTest.java" "$itbyid/src/test/java/devkit/fixture/InjectedFieldTest.java"
+  sed_into "$itbyid/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-enforcer-plugin</artifactId>\n        <executions>\n          <execution>\n            <id>coverage-data</id>\n            <configuration>\n              <skip>true</skip>\n            </configuration>\n          </execution>\n        </executions>\n      </plugin>\n    </plugins>\n  </build>\n&|'
+  check "java-monolith: with coverage-data skipped by id the integration-test-only module passes make test" \
+    make_says pass "$itbyid" test "Tests completed."
+  check "java-monolith: and make coverage still runs JaCoCo's own check on it" \
+    rule_absent "$itbyid" coverage "Module java-monolith has classes but no target/jacoco.exec" "Coverage checks have not been met"
   local proj=$work/no-project-checkstyle
   setup "$root/tests/fixtures/java-monolith" "$proj"
   rm "$proj/checkstyle-project.xml"

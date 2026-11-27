@@ -1102,6 +1102,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `enforcer.skipRules` or `enforcer.rules` reach the execution, whatever a
   project set them to for its own executions. A project that declares the
   plugin itself keeps its own executions beside this one, which merges by id.
+  A second execution, `coverage-data`, runs at `verify` (see JaCoCo below).
 - It pins every gate tool's version, and flatten-maven-plugin's,
   maven-enforcer-plugin's and maven-resources-plugin's, as a property
   (`checkstyle.version`, `checkstyle-plugin.version`,
@@ -1154,6 +1155,33 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   first, then java, javax, jakarta, org, com, then the rest), whose checks
   run at `verify`, and resources, whose execution `pmd-ruleset` (the copy PMD
   reads) runs at `initialize`.
+  JaCoCo's check skips itself without execution data, so the enforcer
+  execution `coverage-data` (goal `enforce`, at `verify`) fails a module whose
+  output directory (`target/classes`) holds a class file other than
+  `package-info.class` and `module-info.class` while `target/jacoco.exec` does
+  not exist, naming the module. It only tests that the file exists: one left by
+  an earlier run counts, as it does for JaCoCo's check, so a clean build, as in
+  CI, is the authoritative one. It is off when `jacoco.check.skip`,
+  `jacoco.skip`, `skipTests` or `maven.test.skip` is `true` (so under
+  `make install`), when no coverage minimum is checked either. JaCoCo's
+  `<skip>` on the `check` execution or the plugin does not switch it off, and
+  the `enforcer.*` properties do not reach it. Its script is built from the
+  properties and paths it reads, so a build must not pass an untrusted string
+  as one of those property values. A module without execution data:
+  - has no tests: it gets one, or sets `jacoco.check.skip` to `true` in its
+    own `<properties>` when it is meant to have none (interfaces, annotations
+    or generated code alone);
+  - has tests that do not run under the agent (surefire skipped in the
+    plugin's configuration, an `argLine` without `@{argLine}`): it repairs
+    the test run;
+  - is tested only by integration tests while `skipITs` is `true`: it sets
+    `<skipITs>false</skipITs>` in its `<properties>`, and its integration
+    tests then run in every `make test`, or it switches only this execution
+    off by redeclaring `coverage-data` by id with `<skip>true</skip>`, which
+    leaves `make coverage` enforcing its minimum where `jacoco.check.skip`
+    would switch that off too; a module that relocates JaCoCo's data file
+    switches the execution off the same way.
+
   dependency-check is configured but not activated; `make audit` runs it by its
   coordinates.
   License skips every artifact whose groupId is exactly the module's own: a
@@ -1229,7 +1257,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | --- | --- |
   | `jacoco.check.lineMinimum` | `0.90` |
   | `jacoco.check.branchMinimum` | `0.80` |
-  | `jacoco.check.skip` | `false` |
+  | `jacoco.check.skip` | `false`; also switches off the enforcer execution `coverage-data` |
   | `pmd-cpd.minTokens` | `65` |
   | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs` |
   | `skipITs` | `true` |
@@ -1358,14 +1386,16 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `^\Qcom.example\E(?=:)` matches exactly that groupId, where a bare
   `com\.example` matches any that contains it), JaCoCo's agent `<excludes>`
   (`prepare-agent`), and its `<rules>` and `<skip>` (`check`; prefer the
-  properties).
+  properties: `<skip>` there no longer exempts a module without execution
+  data from `coverage-data`).
 - Excluding generated sources is the consumer's: checkstyle
   `<sourceDirectories>`, PMD `<excludeRoots>`, the SpotBugs filter and
   `error-prone.extra.args`.
 - The property names above and the execution ids are contract: a renamed
   one silently ignores a consumer's override. The ids are `prepare-agent`,
   `report` and `check` (JaCoCo), `pmd-check` and `cpd-check` (PMD),
-  `checkstyle` and `project` (Checkstyle), `environment` (enforcer),
+  `checkstyle` and `project` (Checkstyle), `environment` and
+  `coverage-data` (enforcer),
   `spotless-check` (Spotless), `spotbugs-check` (SpotBugs),
   `add-third-party` (license), `default` (failsafe), `pmd-ruleset`
   (resources) and `vaadin-frontend` (Vaadin).

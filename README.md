@@ -395,6 +395,27 @@ on a `uv.lock` pinning an older uv or a pre-release of it. Require
 `uv>=0.13.10` in the dev group and run `uv lock --upgrade-package uv` with uv
 0.13.10 or later, then `make install`.
 
+`make test`, `make coverage` and a bare `mvn verify` now fail on a module that
+has classes but whose test run wrote no `target/jacoco.exec`, which used to
+pass the coverage minimum unchecked
+([Parent POM](docs/contract.md#parent-pom)). Run
+`make clean` once after the bump: an execution-data file left by an earlier
+run hides the failure locally that CI then shows. `make test` stops at the
+first such module; `MAVEN_ARGS=--fail-at-end make test` lists, in one run,
+those that do not depend on one another. The remedy depends on the module:
+
+- no tests: add one, or set `<jacoco.check.skip>true</jacoco.check.skip>` in
+  its own `<properties>` when it is meant to have none;
+- tests that ran without the agent: put `@{argLine}` in the `argLine` or
+  repair the surefire configuration;
+- tests that are integration tests only: set `<skipITs>false</skipITs>` in
+  its `<properties>` (its integration tests then run in every `make test`),
+  or redeclare the enforcer execution `coverage-data` in the module with
+  `<skip>true</skip>`; `jacoco.check.skip` would also end its
+  `make coverage` check;
+- a `<skip>` on JaCoCo's `check` execution or plugin no longer exempts a
+  module: set the `jacoco.check.skip` property instead.
+
 ### Upgrading from v0.8.x
 
 A Quarkus project can now inherit `devkit-quarkus-parent` instead of
