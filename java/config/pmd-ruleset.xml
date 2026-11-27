@@ -32,6 +32,7 @@
         <exclude name="ArrayIsStoredDirectly" />
         <!-- Checkstyle's RegexpSinglelineJava.ConsoleOutput (checkstyle.xml) fails the build on it -->
         <exclude name="AvoidPrintStackTrace" />
+        <!-- Checkstyle's ParameterAssignment (checkstyle.xml) fails the build on it (and covers lambdas) -->
         <exclude name="AvoidReassigningParameters" />
         <exclude name="ConstantsInInterface" />
         <exclude name="ForLoopCanBeForeach" />
@@ -118,8 +119,10 @@
         <exclude name="LinguisticNaming" />
         <exclude name="FieldDeclarationsShouldBeAtStartOfClass" />
         <exclude name="ForLoopShouldBeWhileLoop" />
+        <!-- Checkstyle's FinalLocalVariable (checkstyle.xml) fails the build on it -->
         <exclude name="LocalVariableCouldBeFinal" />
         <exclude name="LongVariable" />
+        <!-- Checkstyle's FinalParameters (checkstyle.xml) fails the build on it -->
         <exclude name="MethodArgumentCouldBeFinal" />
         <exclude name="MethodNamingConventions" />
         <exclude name="OnlyOneReturn" />

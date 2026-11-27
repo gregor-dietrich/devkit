@@ -35,14 +35,14 @@ class InjectedFieldTest {
 
     @Test
     void notNullAssertionRefinesValue() {
-        var greeting = Map.of("Ada", "Hello").get("Ada"); // Map.get may return null
+        final var greeting = Map.of("Ada", "Hello").get("Ada"); // Map.get may return null
         assertNotNull(greeting);
         assertTrue(greeting.startsWith("He"));
     }
 
     @Test
     void assertThatRefinesValue() {
-        var greeting = Map.of("Ada", "Hello").get("Ada"); // Map.get may return null
+        final var greeting = Map.of("Ada", "Hello").get("Ada"); // Map.get may return null
         assertThat(greeting).isNotNull();
         assertTrue(greeting.startsWith("He"));
     }

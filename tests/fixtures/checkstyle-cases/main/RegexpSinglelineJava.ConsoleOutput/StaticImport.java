@@ -4,7 +4,7 @@ import static java.lang.System.out;
 
 class StaticImport {
 
-  void run(String id) {
+  void run(final String id) {
     out.println(id);
   }
 }

@@ -371,6 +371,43 @@ before: a new finding is fixed with the bump, or suppressed where the contract
 allows it. Run `make clean` once after the bump so stale classes are
 recompiled.
 
+The shared Checkstyle config now requires `final` on parameters and on local
+variables that are never reassigned, and bans reassigning a parameter, so `make
+lint`, `make test`, `make coverage` and `make install` fail on each form these
+checks report:
+
+- `ParameterAssignment`: reassigning a method, constructor or lambda parameter
+  (a record's compact constructor may reassign its parameters).
+- `FinalParameters`: no `final` on a method, constructor or `catch` parameter,
+  a multi-catch's included. Methods without a body (abstract, native, and
+  interface methods without one) and Java 22+ `_` parameters are skipped;
+  lambda parameters and pattern variables are not checked.
+- `FinalLocalVariable`: no `final` on a local or enhanced-for variable that is
+  never reassigned. The variables of a classic `for` loop's initializer,
+  try-with-resources resources, pattern variables and Java 22+ `_` variables
+  are skipped.
+
+None of the three has an id, so a suppression names the check in `checks`, a
+regular expression searched in the check's class name, its package included:
+write the check's name in full (`Final` alone also matches `NoFinalizer`). For
+the same reason an entry the project already has whose `checks` expression
+matches part of one of the three names (`Parameter`, `Variable` or `Final`, for
+example) now exempts its files from the new checks it matches too: narrow it.
+
+A parameter the code reassigns takes a local variable in its place, by hand:
+`final` on it would not compile. Then add `final` across the repository in a
+commit of its own, once the rest of this note's steps pass (for example with
+the IDE's batch clean-up, then `make format` and `make lint`), and list that
+commit in `.git-blame-ignore-revs`. A project that wants to exempt its test
+sources from `FinalLocalVariable` (or `FinalParameters`) adds an entry to its
+`checkstyle-suppressions.xml` (each module's, on the parent's default), with
+the lookahead from [Maven configuration](docs/contract.md#maven-configuration):
+
+```xml
+<suppress checks="FinalLocalVariable"
+          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+```
+
 With license-maven-plugin 2.10.0, a project's own `excludedLicenses` beside the
 parent's allowlist no longer ends in the `ConcurrentModificationException`
 2.7.1 threw, so the v0.6.x step that deleted it no longer applies. Excluding a

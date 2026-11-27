@@ -6,7 +6,7 @@ class ChainedLiterals {
 
   private static final Logger LOG = Logger.getLogger(ChainedLiterals.class);
 
-  void run(String id, Exception e) {
+  void run(final String id, final Exception e) {
     LOG.infof("Import " + "of " + id);
   }
 }

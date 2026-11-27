@@ -2,7 +2,7 @@ package cases;
 
 class QualifiedCall {
 
-  void run(String id) {
+  void run(final String id) {
     java.util.Objects.requireNonNull(id);
   }
 }

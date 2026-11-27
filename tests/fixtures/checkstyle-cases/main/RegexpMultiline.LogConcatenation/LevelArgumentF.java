@@ -7,7 +7,7 @@ class LevelArgumentF {
 
   private static final Logger LOG = Logger.getLogger(LevelArgumentF.class);
 
-  void run(String id, Exception e) {
+  void run(final String id, final Exception e) {
     LOG.logf(Level.WARN, "Import of " + id);
   }
 }

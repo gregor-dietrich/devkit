@@ -6,7 +6,7 @@ class StringFormat {
 
   private static final Logger LOG = Logger.getLogger(StringFormat.class);
 
-  void run(String id, Exception e) {
+  void run(final String id, final Exception e) {
     LOG.info(String.format("Import of %s", id));
   }
 }

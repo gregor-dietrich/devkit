@@ -6,7 +6,7 @@ class EscapedQuote {
 
   private static final Logger LOG = Logger.getLogger(EscapedQuote.class);
 
-  void run(String id, Exception e) {
+  void run(final String id, final Exception e) {
     LOG.infof("Import of \"" + id);
   }
 }

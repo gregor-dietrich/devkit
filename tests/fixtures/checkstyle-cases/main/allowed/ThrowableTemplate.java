@@ -6,7 +6,7 @@ class ThrowableTemplate {
 
   private static final Logger LOG = Logger.getLogger(ThrowableTemplate.class);
 
-  void run(String id, Exception e) {
+  void run(final String id, final Exception e) {
     LOG.errorf(e, "Import of %s", id);
   }
 }

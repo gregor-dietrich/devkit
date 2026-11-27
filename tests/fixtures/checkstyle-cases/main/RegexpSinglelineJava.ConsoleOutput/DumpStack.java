@@ -2,7 +2,7 @@ package cases;
 
 class DumpStack {
 
-  void run(String id) {
+  void run(final String id) {
     Thread.dumpStack();
   }
 }

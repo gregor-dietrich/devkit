@@ -4,7 +4,7 @@ import static java.lang.IO.print;
 
 class IoStaticImport {
 
-  void run(String id) {
+  void run(final String id) {
     print(id);
   }
 }

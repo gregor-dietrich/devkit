@@ -6,7 +6,7 @@ class LiteralsOnly {
 
   private static final Logger LOG = Logger.getLogger(LiteralsOnly.class);
 
-  void run(String id, Exception e) {
+  void run(final String id, final Exception e) {
     LOG.infof(
         "Import of a long "
             + "message %s", id);

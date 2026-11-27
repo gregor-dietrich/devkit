@@ -4,8 +4,8 @@ import java.util.function.Supplier;
 
 class SystemConsoleReference {
 
-  void run(String id) {
-    Supplier<?> console = System::console;
+  void run(final String id) {
+    final Supplier<?> console = System::console;
     console.get();
   }
 }

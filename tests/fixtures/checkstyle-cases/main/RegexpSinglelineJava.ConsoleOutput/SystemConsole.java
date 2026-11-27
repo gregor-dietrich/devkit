@@ -2,7 +2,7 @@ package cases;
 
 class SystemConsole {
 
-  void run(String id) {
+  void run(final String id) {
     System.console().printf(id);
   }
 }

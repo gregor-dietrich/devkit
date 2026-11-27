@@ -2,7 +2,7 @@ package cases;
 
 class SystemErr {
 
-  void run(String id) {
+  void run(final String id) {
     System.err.println(id);
   }
 }

@@ -923,14 +923,22 @@ configs do keep the stack's conventions: JBoss Logging as the facade, a
 static `LOG` logger field, `jakarta.annotation.Nullable`, and failsafe's `*IT`
 names for integration tests, which Checkstyle's `AbbreviationAsWordInName`
 accepts. The shared Checkstyle config states those conventions as rules
-(`java/config/checkstyle.xml`; the README's upgrade note lists the ids each
-release adds, renames or widens): one logging facade (JBoss Logging, which
+(`java/config/checkstyle.xml`; the README's upgrade note lists the rules each
+release adds, renames or widens, by id, or by check name where a rule has
+none): one logging facade (JBoss Logging, which
 Quarkus' static `Log` writes through; other logging APIs and `System.Logger`
 are banned), one `@Nullable` (every `Nullable` or `CheckForNull` annotation but
 `jakarta.annotation.Nullable` is banned), no console output, no wildcard or
-module imports, and no blanket or tool-switching suppressions. It names `_` an
-acceptable name for an unused binding. A project whose tests print, or capture
-log output through a log manager, exempts its test sources from the
+module imports, and no blanket or tool-switching suppressions. It requires
+`final` on `catch` parameters, on the parameters of methods and constructors
+that have a body, and on local and enhanced-for variables that are never
+reassigned (not on a classic `for` loop's initializer variables,
+try-with-resources resources or pattern variables), and bans reassigning a
+method, constructor or lambda parameter, a record's compact constructor
+excepted (`FinalParameters`, `FinalLocalVariable` and `ParameterAssignment`,
+which have no id), in test sources as in main ones. It names `_` an acceptable
+name for an unused binding. A project whose tests print, or capture log output
+through a log manager, exempts its test sources from the
 console-output rule or from `IllegalImport.LogManager` in its
 `checkstyle-suppressions.xml`; the lookahead keeps an ancestor directory of the
 checkout named `src/test` from exempting main sources:
@@ -939,6 +947,17 @@ checkout named `src/test` from exempting main sources:
 <suppress id="RegexpSinglelineJava.ConsoleOutput"
           files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
 <suppress id="IllegalImport.LogManager"
+          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+```
+
+A project that wants its test sources exempt from `FinalLocalVariable` or
+`FinalParameters` adds an entry of the same shape that names the check, which
+has no id, in `checks`. That attribute is a regular expression searched in the
+check's class name, its package included, so the entry gives the check's name
+in full (`Final` alone also matches `NoFinalizer`):
+
+```xml
+<suppress checks="FinalLocalVariable"
           files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
 ```
 

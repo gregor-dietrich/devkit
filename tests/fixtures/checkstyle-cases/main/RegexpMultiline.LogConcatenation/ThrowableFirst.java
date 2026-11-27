@@ -6,7 +6,7 @@ class ThrowableFirst {
 
   private static final Logger LOG = Logger.getLogger(ThrowableFirst.class);
 
-  void run(String id, Exception e) {
+  void run(final String id, final Exception e) {
     LOG.errorf(e, "Import of " + id);
   }
 }

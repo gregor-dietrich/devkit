@@ -2,7 +2,7 @@ package cases;
 
 class VariableNamedOrg {
 
-  int run(String org) {
+  int run(final String org) {
     return org.length();
   }
 }

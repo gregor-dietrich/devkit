@@ -7,8 +7,8 @@ class Unnamed {
 
   record Pair(String first, String second) {}
 
-  int run(List<String> items, Object o) {
-    Function<String, Integer> f = _ -> 1;
+  int run(final List<String> items, final Object o) {
+    final Function<String, Integer> f = _ -> 1;
     int n = f.apply("x");
     for (var _ : items) {
       n++;

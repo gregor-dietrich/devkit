@@ -4,7 +4,7 @@ import io.quarkus.logging.Log;
 
 class QuarkusLogTemplate {
 
-  void run(String x) {
+  void run(final String x) {
     Log.infof("value %s", x);
   }
 }

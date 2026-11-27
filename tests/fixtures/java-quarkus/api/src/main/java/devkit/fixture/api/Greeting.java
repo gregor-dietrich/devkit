@@ -7,7 +7,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 public final class Greeting {
 
     /** Returns "Hello, world" for a blank {@code name}, otherwise "Hello, " and {@code name}. */
-    public String of(String name) {
+    public String of(final String name) {
         return name.isBlank() ? "Hello, world" : "Hello, " + name;
     }
 }

@@ -4,7 +4,7 @@ package devkit.fixture.core;
 public final class Greeter {
 
     /** Greets {@code name}, or the world when the name is blank. */
-    public String greet(String name) {
+    public String greet(final String name) {
         return name.isBlank() ? "Hello, world" : "Hello, " + name;
     }
 }

@@ -6,7 +6,7 @@ class LongLiteralsOnly {
 
   private static final Logger LOG = Logger.getLogger(LongLiteralsOnly.class);
 
-  void run(String id) {
+  void run(final String id) {
     LOG.warnf(
         "Line 00 of a long literal-only message, wrapped by the formatter at its width, "
             + "Line 01 of a long literal-only message, wrapped by the formatter at its width, "

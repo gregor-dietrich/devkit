@@ -680,6 +680,26 @@
         <module name="CommentsIndentation">
             <property name="tokens" value="SINGLE_LINE_COMMENT, BLOCK_COMMENT_BEGIN" />
         </module>
+        <!-- Prohibit reassigning method, constructor and lambda parameters (lambda parameters,
+             which FinalParameters below does not check, included); a record's compact
+             constructor may reassign its parameters. Catch and loop variable reassignment
+             are enforced by PMD's AvoidReassigningCatchVariables and AvoidReassigningLoopVariables. -->
+        <module name="ParameterAssignment" />
+        <!-- Require final on method, constructor and catch parameters. Methods without a body
+             (abstract, native, and interface methods without one), record components and Java
+             22+ unnamed '_' parameters are skipped. Enhanced-for variables are owned by
+             FinalLocalVariable below, and pattern variables stay unchecked to keep record
+             patterns readable. -->
+        <module name="FinalParameters">
+            <property name="tokens" value="METHOD_DEF, CTOR_DEF, LITERAL_CATCH" />
+        </module>
+        <!-- Require final on local and enhanced-for variables that are never reassigned. The
+             variables of a classic for loop's initializer, try-with-resources resources and
+             pattern variables are not checked, and Java 22+ unnamed '_' variables are skipped
+             (validateUnnamedVariables=false). -->
+        <module name="FinalLocalVariable">
+            <property name="validateEnhancedForLoopVariable" value="true" />
+        </module>
         <!-- https://checkstyle.org/config_filters.html#SuppressionXpathFilter -->
         <!-- Stays optional=true, unlike the SuppressionFilter above: most projects have no
              checkstyle-xpath-suppressions.xml, so requiring one would fail their build. -->

@@ -190,8 +190,8 @@
 #          each case of tests/fixtures/checkstyle-cases, in a copy below a
 #          src/test directory, to report the shared Checkstyle rules its
 #          directory is named after and nothing else, the allowed ones
-#          nothing, and the test exemptions of ConsoleOutput and LogManager to
-#          pass their test cases,
+#          nothing, and the test exemptions of ConsoleOutput, LogManager,
+#          FinalLocalVariable and FinalParameters to pass their test cases,
 #          and find-sec-bugs to run: an XML parser open to external entities
 #          and a JBoss Logging call of an untrusted value to fail lint, the
 #          JAX-RS endpoint marker excluded, with no analysis error. Expect
@@ -1013,7 +1013,7 @@ final class GreetingIs {
     private GreetingIs() {
     }
 
-    static void greetingIs(String expected, String name) {
+    static void greetingIs(final String expected, final String name) {
         assertEquals(expected, new Greeter().greet(name));
     }
 }
@@ -1059,7 +1059,7 @@ public final class Dup {
     }
 
     /** First copy. */
-    public static int first(int a, int b) {
+    public static int first(final int a, final int b) {
         int sum = 0;
         for (int i = a; i < b; i++) {
             if (i % 2 == 0) {
@@ -1075,7 +1075,7 @@ public final class Dup {
     }
 
     /** Second copy. */
-    public static int second(int a, int b) {
+    public static int second(final int a, final int b) {
         int sum = 0;
         for (int i = a; i < b; i++) {
             if (i % 2 == 0) {
@@ -1172,7 +1172,7 @@ public final class Logger {
      * @param type the logging class
      * @return the logger
      */
-    public static Logger getLogger(Class<?> type) {
+    public static Logger getLogger(final Class<?> type) {
         return LOG;
     }
 
@@ -1182,7 +1182,7 @@ public final class Logger {
      * @param format the format
      * @param param1 its argument
      */
-    public void infof(String format, Object param1) {
+    public void infof(final String format, final Object param1) {
         // Nothing to log in a stub.
     }
 
@@ -1192,7 +1192,7 @@ public final class Logger {
      * @param format the format
      * @param param1 its argument
      */
-    public void tracef(String format, long param1) {
+    public void tracef(final String format, final long param1) {
         // Nothing to log in a stub.
     }
 }
@@ -1213,7 +1213,7 @@ public final class Log {
      * @param format the format
      * @param param1 its argument
      */
-    public static void infof(String format, Object param1) {
+    public static void infof(final String format, final Object param1) {
         // Nothing to log in a stub.
     }
 }
@@ -1247,7 +1247,7 @@ public final class XmlReader {
      * @throws SAXException if the document is malformed
      */
     @Path("xml")
-    public Document read(InputStream in, String name)
+    public Document read(final InputStream in, final String name)
             throws IOException, ParserConfigurationException, SAXException {
         LOG.infof("reading %s", name);
         return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(in);
@@ -1258,7 +1258,7 @@ public final class XmlReader {
      *
      * @param name the name
      */
-    public void named(String name) {
+    public void named(final String name) {
         LOG.tracef(name, 1L);
     }
 
@@ -1267,7 +1267,7 @@ public final class XmlReader {
      *
      * @param n the number
      */
-    public void count(long n) {
+    public void count(final long n) {
         LOG.tracef("count %d", n);
     }
 
@@ -1276,7 +1276,7 @@ public final class XmlReader {
      *
      * @param name the name
      */
-    public void quarkus(String name) {
+    public void quarkus(final String name) {
         Log.infof("quarkus %s", name);
     }
 }
@@ -1379,7 +1379,7 @@ ui_pmd_recipe() {
     ONLY=ui make_says fail "$dir" lint "Rule:UnusedPrivateField" &&
     pmd_without "$dir/ui" UnusedPrivateField ui/target/devkit/pmd-ruleset-vaadin.xml &&
     ONLY=ui make_says pass "$dir" lint "Lint checks completed." &&
-    sed_into "$banner" 's/^public class Banner extends Div {/&\n\n    \/** Rethrows without the cause. *\/\n    void rethrow() {\n        try {\n            add(new Div("x"));\n        } catch (IllegalStateException e) {\n            throw new IllegalArgumentException("x");\n        }\n    }/' &&
+    sed_into "$banner" 's/^public class Banner extends Div {/&\n\n    \/** Rethrows without the cause. *\/\n    void rethrow() {\n        try {\n            add(new Div("x"));\n        } catch (final IllegalStateException e) {\n            throw new IllegalArgumentException("x");\n        }\n    }/' &&
     ONLY=ui make_says fail "$dir" lint "Rule:PreserveStackTrace"
 }
 
@@ -1456,7 +1456,7 @@ public final class Endpoint {
      * @param nodes the nodes
      * @return their number
      */
-    public int count(List<Node> nodes) {
+    public int count(final List<Node> nodes) {
         return nodes.size();
     }
 }
@@ -1466,10 +1466,11 @@ JAVA
     [[ $(grep '^import' "$src/devkit/fixture/Endpoint.java" | sed -n 2p) == 'import jakarta.ws.rs.Path;' ]]
 }
 
-# checkstyle_report REPORT DIR CASES [ID...]: REPORT, the Checkstyle result of the checkstyle_cases
-# copy in DIR, holds for each case file exactly the rule ids its directory is named after, less the
-# IDs for a src/test file (the ones the run exempts there), and none for allowed/. A file missing
-# from the report fails, as does a number of case files other than CASES.
+# checkstyle_report REPORT DIR CASES [RULE...]: REPORT, the Checkstyle result of the checkstyle_cases
+# copy in DIR, holds for each case file exactly the rules its directory is named after (ids, or
+# check names where a rule has none), less the RULEs for a src/test file (the ones the run exempts
+# there), and none for allowed/. A file missing from the report fails, as does a number of case
+# files other than CASES.
 checkstyle_report() {
   python3 -I - "$@" <<'PY'
 import sys
@@ -1514,11 +1515,12 @@ PY
 # execution runs, through the pinned Maven and mvn_checked.sh, so the cases need not compile. The
 # copy sits below a src/test directory, as a checkout may: the kit's own exemption of
 # SuppressWarningsNullAway must still hold only for the copy's src/test, and the documented test
-# exemptions for ConsoleOutput and LogManager, in a second run, must pass the test/ cases there as
-# well.
+# exemptions, in a second run, must pass the test/ cases there as well: ConsoleOutput and
+# LogManager by id, FinalLocalVariable and FinalParameters, which have none, by check.
 checkstyle_cases() {
-  local dir=$work/below/src/test/checkstyle-cases mvn kind cases java id
-  local exempt=(RegexpSinglelineJava.ConsoleOutput IllegalImport.LogManager)
+  local dir=$work/below/src/test/checkstyle-cases mvn kind cases java entry
+  local exempt=(id=RegexpSinglelineJava.ConsoleOutput id=IllegalImport.LogManager
+    checks=FinalLocalVariable checks=FinalParameters)
   cases=$(find "$root/tests/fixtures/checkstyle-cases" -name '*.java' | wc -l) &&
     mkdir -p "${dir%/*}" || return
   setup "$root/tests/fixtures/java-monolith" "$dir" &&
@@ -1540,16 +1542,16 @@ checkstyle_cases() {
     }
   }
   checkstyle_only && checkstyle_report "$dir/target/checkstyle-result.xml" "$dir" "$cases" || return
-  for id in "${exempt[@]}"; do
-    sed_into "$dir/checkstyle-suppressions.xml" 's#^</suppressions>#    <suppress id="'"$id"'" files="[\\\\/]src[\\\\/]test[\\\\/](?!.*[\\\\/]src[\\\\/](main|test)[\\\\/])" />\n&#' || return
+  for entry in "${exempt[@]}"; do
+    sed_into "$dir/checkstyle-suppressions.xml" 's#^</suppressions>#    <suppress '"${entry%%=*}"'="'"${entry#*=}"'" files="[\\\\/]src[\\\\/]test[\\\\/](?!.*[\\\\/]src[\\\\/](main|test)[\\\\/])" />\n&#' || return
   done
-  checkstyle_only && checkstyle_report "$dir/target/checkstyle-result.xml" "$dir" "$cases" "${exempt[@]}"
+  checkstyle_only && checkstyle_report "$dir/target/checkstyle-result.xml" "$dir" "$cases" "${exempt[@]#*=}"
 }
 
 # catch_without_cause: a sed that adds to Greeter a method whose catch throws a new exception
 # without the caught one as its cause (PMD's PreserveStackTrace).
 catch_without_cause() {
-  printf '%s' 's/^}$/\n    \/** Parses {@code text}, losing the cause. *\/\n    public int lossy(String text) {\n        try {\n            return Integer.parseInt(text);\n        } catch (NumberFormatException e) {\n            throw new IllegalArgumentException("bad number");\n        }\n    }\n}/'
+  printf '%s' 's/^}$/\n    \/** Parses {@code text}, losing the cause. *\/\n    public int lossy(final String text) {\n        try {\n            return Integer.parseInt(text);\n        } catch (final NumberFormatException e) {\n            throw new IllegalArgumentException("bad number");\n        }\n    }\n}/'
 }
 
 # many_branches: a sed that adds to Greeter a method of eleven if branches, over PMD's cyclomatic
@@ -1557,7 +1559,7 @@ catch_without_cause() {
 many_branches() {
   local body='' i
   for i in {1..11}; do body+="        if (n == $i) {\\n            return $i;\\n        }\\n"; done
-  printf '%s' "s/^}\$/\\n    \\/** Names a number. *\\/\\n    public int branchy(int n) {\\n${body}        return 0;\\n    }\\n}/"
+  printf '%s' "s/^}\$/\\n    \\/** Names a number. *\\/\\n    public int branchy(final int n) {\\n${body}        return 0;\\n    }\\n}/"
 }
 
 # pmd_recipe_keeps: a monolith copy that drops PMD's ConstructorCallsOverridableMethod through its
@@ -1617,7 +1619,7 @@ final class ParityIs {
     private ParityIs() {
     }
 
-    static void parityIs(String expected, int number) {
+    static void parityIs(final String expected, final int number) {
         assertEquals(expected, new Parity().of(number));
     }
 }
@@ -2237,7 +2239,7 @@ java_part() {
   check "java-multimodule: a dependency under an unlisted license fails every make test, until the module appends it to includedLicenses, and two dependencies under an allowed and a commercial license pass, and keep passing when the module excludes the commercial name, and the module fails once it also excludes the allowed one" \
     unlisted
   check "java-multimodule: dependencies under the common spellings of allowed licenses pass make test" spellings
-  check "java-monolith: each Checkstyle case reports the rules its directory names and nothing else, the allowed forms pass, and the documented test exemptions pass the ConsoleOutput and LogManager cases" \
+  check "java-monolith: each Checkstyle case reports the rules its directory names and nothing else, the allowed forms pass, and the documented test exemptions pass the ConsoleOutput, LogManager, FinalLocalVariable and FinalParameters cases" \
     checkstyle_cases
   negatives
 }

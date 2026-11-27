@@ -2,7 +2,7 @@ package cases;
 
 class PrintsInTest {
 
-  void run(String id) {
+  void run(final String id) {
     System.out.println(id);
   }
 }

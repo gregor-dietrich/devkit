@@ -2,7 +2,7 @@ package cases;
 
 class PrintStackTraceToSystemOut {
 
-  void run(Exception e) {
+  void run(final Exception e) {
     e.printStackTrace(System.out);
   }
 }

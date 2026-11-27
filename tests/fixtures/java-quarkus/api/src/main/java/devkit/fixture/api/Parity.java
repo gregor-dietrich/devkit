@@ -4,7 +4,7 @@ package devkit.fixture.api;
 public final class Parity {
 
     /** Returns "even" or "odd" for {@code number}. */
-    public String of(int number) {
+    public String of(final int number) {
         return number % 2 == 0 ? "even" : "odd";
     }
 }
