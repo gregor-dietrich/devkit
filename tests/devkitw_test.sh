@@ -56,8 +56,7 @@ git config --global user.signingKey "$work/key"
 # message mimics headers and a signature: the wrapper must still take it.
 # v0.0.10 is a signed tag of a blob.
 # $notag serves no v0.0.2 and $nomain no main (each only a ref ending in the
-# name), and
-# $sidemain's main is the side branch.
+# name), and $sidemain's main is the side branch.
 git init -q -b main "$work/src"
 cp "$wrapper" "$work/src/devkitw"
 git -C "$work/src" add devkitw
@@ -219,7 +218,8 @@ case_hit_offline() {
 case_wrong_commit() {
   pin "file://$bare" "" v0.0.1 "$c2"
   run path
-  one_line_error && [ ! -e "$cache/$c2" ] && no_temp_left
+  one_line_error && [[ $rc == 1 && $err == *"tag v0.0.1 is $c1, not the pinned $c2" ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
 }
 case_off_main() { # the tag resolves to the pin, but the commit is not on main
   pin "file://$bare" "" v0.0.3 "$c3"
@@ -358,6 +358,17 @@ case_tag_of_blob() { # fetched fine, but not a tag of a commit: not the url's fa
   one_line_error && [[ $err == *"tag v0.0.10 from file://$bare is not a tag of a commit" &&
     $err != *"cannot fetch"* && $err != *"$nowhere"* ]] &&
     [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_mirror_wrong_commit() { # the pin binds the mirror's tag as it binds url's
+  uncache "${cache:?}/$c1" "${cache:?}/$c2"
+  pin "$nowhere" "file://$bare" v0.0.1 "$c2" # annotated and signed, of c1
+  run path
+  one_line_error && [[ $rc == 1 && $err == *"tag v0.0.1 is $c1, not the pinned $c2" ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left || return 1
+  pin "$nowhere" "file://$bare" v0.0.4 "$c1" # lightweight, on c2
+  run path
+  one_line_error && [[ $rc == 1 && $err == *"tag v0.0.4 is $c2, not the pinned $c1" ]] &&
+    [ ! -e "$cache/$c1" ] && no_temp_left
 }
 case_repoint() {
   pin "file://$bare" "" v0.0.2 "$c2"
@@ -516,6 +527,8 @@ t "4h backslashes and control bytes in git's message stay inert" \
   case_hostile_text
 t "4i a long message keeps only its end" case_long_text
 t "4j a tag of a blob is not blamed on the fetch" case_tag_of_blob
+t "4k a mirror's tag of another commit fails and caches nothing" \
+  case_mirror_wrong_commit
 t "5 new pin repoints the link" case_repoint
 t "6 .devkit that is a directory fails" case_not_a_link
 t "7a missing devkit.toml fails" case_no_toml
