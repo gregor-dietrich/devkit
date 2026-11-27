@@ -49,7 +49,7 @@ BUNDLE_ARTIFACT = "vaadin-dev-bundle"
 
 # Pinned rather than "help:evaluate": the bare prefix resolves the plugin's latest release from
 # repository metadata, which floats and is re-fetched daily.
-HELP_EVALUATE = "org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate"
+HELP_EVALUATE = "org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate"
 # Pinned for the same reason: Maven 3.10's super POM no longer manages maven-dependency-plugin.
 DEPENDENCY_GET = "org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get"
 

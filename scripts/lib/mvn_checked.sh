@@ -18,8 +18,9 @@
 # PMD and CPD findings the parent prints (printFailingErrors) show with file and line. They go on
 # every call that does not ask for debug output, so a non-quiet call also sees those two loggers at
 # WARN, and a project's own setting of the same keys in MAVEN_ARGS or .mvn/maven.config is
-# overridden. Under -X or --debug (a whole word of MAVEN_ARGS or of the call's arguments) they are
-# left out, so the debug output is complete.
+# overridden. Under -X or --debug (one of the call's arguments, or a word of MAVEN_ARGS split on
+# whitespace alone: Maven 3.10.2's launcher also groups quoted words and strips the quotes, which
+# this does not) they are left out, so the debug output is complete.
 set -euo pipefail
 
 source=${BASH_SOURCE[0]}
@@ -36,7 +37,7 @@ loggers=(
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler=warn
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd=warn
 )
-# shellcheck disable=SC2086 # MAVEN_ARGS is a word list by Maven's own reading
+# shellcheck disable=SC2086 # MAVEN_ARGS is split on whitespace; the launcher's quote handling is not followed
 for word in ${MAVEN_ARGS:-} "$@"; do
     case $word in -X | --debug) loggers=() ;; esac
 done

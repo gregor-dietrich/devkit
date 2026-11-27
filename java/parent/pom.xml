@@ -35,17 +35,17 @@
     <dependency-check-plugin.version>13.0.0</dependency-check-plugin.version>
     <eclipse-formatter.version>4.41</eclipse-formatter.version>
     <enforcer-plugin.version>3.7.0</enforcer-plugin.version>
-    <error-prone.version>2.51.0</error-prone.version>
+    <error-prone.version>2.53.0</error-prone.version>
     <!-- find-sec-bugs, the security detectors SpotBugs loads beside its own. It builds against
          SpotBugs' plugin API, not the analyzer spotbugs.version names, so a bump of either is
          checked by tests/run.sh's find_sec_bugs case, which fails when the detectors stop
          running or report an analysis error. -->
     <findsecbugs.version>1.14.0</findsecbugs.version>
-    <flatten-plugin.version>1.8.0</flatten-plugin.version>
+    <flatten-plugin.version>1.10.0</flatten-plugin.version>
     <!-- Also drives the org.jacoco artifacts quarkus-jacoco uses. See dependencyManagement. -->
     <jacoco-plugin.version>0.8.16</jacoco-plugin.version>
-    <license-plugin.version>2.7.1</license-plugin.version>
-    <nullaway.version>0.14.3</nullaway.version>
+    <license-plugin.version>2.10.0</license-plugin.version>
+    <nullaway.version>0.14.4</nullaway.version>
     <pmd-plugin.version>3.28.0</pmd-plugin.version>
     <resources-plugin.version>3.5.0</resources-plugin.version>
     <spotbugs-plugin.version>4.10.5.0</spotbugs-plugin.version>
@@ -53,7 +53,7 @@
          fourth component, so Maven cannot derive one from the other): a release that bumps the
          plugin bumps this too. Also drives spotbugs-annotations. See dependencyManagement. -->
     <spotbugs.version>4.10.5</spotbugs.version>
-    <spotless-plugin.version>3.10.4</spotless-plugin.version>
+    <spotless-plugin.version>3.12.0</spotless-plugin.version>
     <surefire-plugin.version>3.6.1</surefire-plugin.version>
 
     <!-- The JDK and Maven versions the enforcer accepts. make passes the JDK range of
@@ -329,9 +329,11 @@
                      group pattern inside its own regex over groupId:artifactId, so (?=:)
                      ends the groupId where $ cannot. -->
                 <excludedGroups>^\Q${project.groupId}\E(?=:)</excludedGroups>
-                <!-- No excludedLicenses: every name the list below omits already fails, and
-                     with both set, plugin 2.7.1 throws a ConcurrentModificationException once
-                     two dependencies each declare an allowed name and the same excluded one.
+                <!-- No excludedLicenses: every name the list below omits already fails. Beside it
+                     a blacklist would only keep a name a project appends forbidden, or still
+                     check a project that empties the list: a second list, never complete, that
+                     a project turning failOnBlacklist off skips anyway. Both are left to the
+                     project.
                      Only these licenses are allowed. The plugin passes a dependency when any one
                      of its licenses is listed, as Maven reads a pom's licenses as alternatives,
                      and the exact, case-sensitive name is all it compares: one element per
@@ -470,8 +472,8 @@
                  joined with ':' (find-sec-bugs splits it on File.pathSeparator), and parent_check
                  refuses anything that drops it. The file holds no comments (the loader rejects them
                  and SpotBugs then fails to start) and is generated and checked by
-                 scripts/java/jboss_logging_sinks.py, from jboss-logging 3.6.1.Final and quarkus-core
-                 3.40.1.1, both from Maven Central: `python3 -I scripts/java/jboss_logging_sinks.py
+                 scripts/java/jboss_logging_sinks.py, from jboss-logging 3.6.3.Final and quarkus-core
+                 3.40.1.2, both from Maven Central: `python3 -I scripts/java/jboss_logging_sinks.py
                  <jboss-logging jar>:<quarkus-core jar> org.jboss.logging.Logger
                  org.jboss.logging.BasicLogger io.quarkus.logging.Log >
                  java/config/findsecbugs-crlf-jboss-logging.txt`. Regenerate it when a Quarkus a

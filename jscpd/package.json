@@ -1,7 +1,7 @@
 {
   "private": true,
   "dependencies": {
-    "jscpd": "5.4.1"
+    "jscpd": "5.4.3"
   },
   "engines": {
     "node": ">=22.22.2"

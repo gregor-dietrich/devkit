@@ -1168,15 +1168,17 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   "Unknown license" entry lets `failOnMissing` report a dependency with no
   license; a project that replaces the list keeps it, or such a dependency
   fails as forbidden instead. The parent sets no `excludedLicenses`: every name
-  the allowlist omits already fails, and one a project appends is allowed,
-  whatever it is. A project's own `excludedLicenses` therefore applies at any
-  level, in the execution, at plugin level or as the `license.excludedLicenses`
+  the allowlist omits already fails, and a blacklist beside it would guard only
+  a project that changes the list, and such a project can also turn
+  `failOnBlacklist` off. So a name a project appends is allowed, whatever it
+  is, and no blacklist remains for a project that empties the list. Since the
+  parent sets none, a project's own `excludedLicenses` applies at any level,
+  in the execution, at plugin level or as the `license.excludedLicenses`
   property; its names are separated by `|` and compared exactly, so none may
-  wrap over a line. Beside the allowlist, plugin 2.7.1 then throws a
-  `ConcurrentModificationException`, not a license message, when two or more
-  dependencies declare an allowed license and the same excluded name. The
-  project deletes that `excludedLicenses` and appends to the allowlist any name
-  it let through instead. A dependency whose pom names licenses that all apply,
+  wrap over a line. Excluding a name the allowlist does not hold leaves a
+  dependency that also has an allowed name passing, and excluding an allowed
+  name fails one under that name alone. A
+  dependency whose pom names licenses that all apply,
   or misstates its license, is declared in the override file below, whose line
   replaces every license of that artifact; the check then reads the declared
   name, so it must be a listed one. A dependency whose pom declares no license
@@ -1569,9 +1571,11 @@ repository, fails the build with
   command line: `-q` alone keeps ERROR only, so a failing build would name
   neither the javac warning `-Werror` fails on nor the PMD and CPD violations,
   and only per-logger keys survive `-q`. These two keys go on every call
-  except one asking for debug output (`-X` or `--debug` as a whole word of
-  `MAVEN_ARGS` or of the call's arguments; one in `.mvn/maven.config` does not
-  count), where they are left out so that the debug output is complete. A
+  except one asking for debug output (`-X` or `--debug` as one of the call's
+  arguments or as a word of `MAVEN_ARGS` split on whitespace alone, where
+  Maven 3.10.2's launcher also groups quoted words and strips the quotes; one
+  in `.mvn/maven.config` does not count), where they are left out so that the
+  debug output is complete. A
   non-quiet call therefore also sees those two loggers at `warn`, and a
   project's own setting of these keys in `MAVEN_ARGS` or `.mvn/maven.config`
   is overridden.
@@ -1661,14 +1665,15 @@ run the tools from `.venv`.
   records, when the root `pyproject.toml` sets no `[tool.vulture] paths`,
   when `uv.lock` pins no single usable uv version, lists a uv wheel
   without a sha256 hash, or records no wheel for uv at all (an sdist, git
-  or path source), when that uv is older than devkit's minimum, 0.13.6
+  or path source), when that uv is older than devkit's minimum, 0.13.10
   (a pre-release of it counts as older; it is the oldest uv devkit tests
-  its `uv sync` and `uv export` flags with; it includes the security floor
-  for the eMudhra emSign CA incident, 0.13.5: 0.13.4 drops the affected
-  emSign root from uv's embedded CA bundle, GHSA-hq85-5cpj-mr62, and 0.13.5
-  also rejects a chain through the compromised intermediate keys; and it is
-  the first uv that downloads CPython 3.14.10, 3.15.2, 3.13.18, 3.12.16 and
-  3.11.18),
+  its `uv sync` and `uv export` flags with; it includes the security floors
+  for GHSA-vjvj-3m3f-fgmm (0.13.10: ZIP payload obfuscation through
+  conflicting compressed sizes) and for the eMudhra emSign CA incident (0.13.5:
+  0.13.4 drops the affected emSign root from uv's embedded CA bundle,
+  GHSA-hq85-5cpj-mr62, and 0.13.5 also rejects a chain through the
+  compromised intermediate keys), and it downloads the updated CPython
+  3.11 to 3.15 builds),
   when devkit's copy of the uv `uv.lock` pins is not installed, when `.venv` is
   missing, when its Python's version differs from the pin (`major.minor`,
   or the patch too when the pin names one), when `uv sync --check --frozen
@@ -1691,9 +1696,10 @@ run the tools from `.venv`.
   other hashes gets its own. devkit never runs a `uv` on `PATH`, nor the
   one inside `.venv`, but the uv that writes `uv.lock` (`uv lock`, `uv
   add`) is the project's own, which devkit does not check: run it at
-  devkit's minimum or later, since one older than 0.13.5 lacks some or all
-  of the CA protections the minimum includes. The minimum covers uv's own
-  downloads only, and only while uv uses its embedded bundle (not a system
+  devkit's minimum or later, since one older than 0.13.10 lacks the ZIP fix
+  and one older than 0.13.5 some or all of the CA protections the minimum
+  includes. The CA protections cover uv's own downloads only, and only while
+  uv uses its embedded bundle (not a system
   store or `SSL_CERT_FILE`): pip, which installs the copy below, uses its own
   trust store, while `make audit`'s pip-audit, through the `certifi`
   `uv.lock` pins, is held to that target's certifi minimum, within the

@@ -30,12 +30,13 @@ ROOT: Path = Path(os.environ.get("PROJECT_ROOT", ".")).resolve()
 VERSION = re.compile(r"(?!.{65})(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)[0-9A-Za-z.+!-]*")
 HASH = re.compile(r"sha256:[0-9a-f]{64}")
 RELOCK = "add uv to the dev dependency group, then uv lock"
-# The oldest uv devkit's flags are tested with. It includes the security floor for the eMudhra emSign CA
-# incident, 0.13.5 (GHSA-hq85-5cpj-mr62 and the intermediate-key rejection after it), and is the first that
-# downloads CPython 3.14.10, 3.15.2, 3.13.18, 3.12.16 and 3.11.18; the fixtures' dev groups
-# pin it exactly, so a relock keeps it, which tests/uv_project_test.sh checks; docs/contract.md
-# ("Pins and drift") states it.
-UV_FLOOR = (0, 13, 6)
+# The oldest uv devkit's flags are tested with. It includes the security floors for
+# GHSA-vjvj-3m3f-fgmm (0.13.10: ZIP payload obfuscation through conflicting compressed sizes) and the
+# eMudhra emSign CA incident (0.13.5: GHSA-hq85-5cpj-mr62 and the intermediate-key rejection after
+# it), and the updated CPython 3.11-3.15 builds (pip 26.3, zlib 1.4, Expat 2.10.0); the fixtures'
+# dev groups pin it exactly, so a relock keeps it, which tests/uv_project_test.sh checks;
+# docs/contract.md ("Pins and drift") states it.
+UV_FLOOR = (0, 13, 10)
 # The first certifi without the compromised emSign ECC Root CA - G3, whose bundle make audit's pip-audit
 # trusts through requests; later releases restored only emSign roots the PSF advisory calls
 # unaffected (certifi #440). The fixtures lock it or later, which tests/uv_project_test.sh checks;

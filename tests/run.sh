@@ -453,14 +453,17 @@ shell_part() {
     checksums_reject '/\/maven-enforcer-plugin\/.*\.jar$/d' "maven-enforcer-plugin-" "make maven-checksums"
   check "parent: the checksums check rejects a file without find-sec-bugs' jar" \
     checksums_reject '/\/findsecbugs-plugin\/.*\.jar$/d' "com/h3xstream/findsecbugs/findsecbugs-plugin/" "make maven-checksums"
+  local quarkus vaadin
+  quarkus=$(parent_property quarkus.platform.version "$root/java/quarkus/pom.xml") vaadin=$(parent_property vaadin.version "$root/java/vaadin/pom.xml")
+  : "${quarkus:?quarkus.platform.version is not on one line in java/quarkus/pom.xml}" "${vaadin:?vaadin.version is not on one line in java/vaadin/pom.xml}"
   check "parent: the checksums check rejects a file without an imported BOM's .pom, naming it" \
-    checksums_reject '/\/platform\/quarkus-bom\/.*\.pom$/d' "io/quarkus/platform/quarkus-bom/3.40.1.1/quarkus-bom-3.40.1.1.pom" "make maven-checksums"
+    checksums_reject '/\/platform\/quarkus-bom\/.*\.pom$/d' "io/quarkus/platform/quarkus-bom/$quarkus/quarkus-bom-$quarkus.pom" "make maven-checksums"
   check "parent: the checksums check rejects a file without a build extension's jar, naming it" \
-    checksums_reject '/\/quarkus-maven-plugin\/.*\.jar$/d' "io/quarkus/platform/quarkus-maven-plugin/3.40.1.1/quarkus-maven-plugin-3.40.1.1.jar" "make maven-checksums"
+    checksums_reject '/\/quarkus-maven-plugin\/.*\.jar$/d' "io/quarkus/platform/quarkus-maven-plugin/$quarkus/quarkus-maven-plugin-$quarkus.jar" "make maven-checksums"
   check "parent: the checksums check rejects a file without the Vaadin BOM's .pom, naming it" \
-    checksums_reject '/\/vaadin-bom\/.*\.pom$/d' "com/vaadin/vaadin-bom/25.3.4/vaadin-bom-25.3.4.pom" "make maven-checksums"
+    checksums_reject '/\/vaadin-bom\/.*\.pom$/d' "com/vaadin/vaadin-bom/$vaadin/vaadin-bom-$vaadin.pom" "make maven-checksums"
   check "parent: the checksums check rejects a file without the Vaadin plugin's jar, naming it" \
-    checksums_reject '/\/vaadin-maven-plugin\/.*\.jar$/d' "com/vaadin/vaadin-maven-plugin/25.3.4/vaadin-maven-plugin-25.3.4.jar" "make maven-checksums"
+    checksums_reject '/\/vaadin-maven-plugin\/.*\.jar$/d' "com/vaadin/vaadin-maven-plugin/$vaadin/vaadin-maven-plugin-$vaadin.jar" "make maven-checksums"
   check "scripts: MVN_LAUNCHER, which skips the checksums check, is used only by get_maven.sh, mvn_checked.sh and maven_checksums.sh" \
     launcher_uses scripts/lib/get_maven.sh scripts/lib/mvn_checked.sh scripts/maven_checksums.sh
   check "parent: the checksums check rejects a file without the plugins check_frontend_deps.py runs" \
@@ -1789,7 +1792,8 @@ launcher_checks() {
     launcher_inputs
 }
 
-# launcher_inputs: every upper-case variable the pinned bin/mvn expands (outside a comment) is one it
+# launcher_inputs: every variable the pinned bin/mvn expands (outside a comment) whose name starts with
+# an upper-case letter or an underscore is one it
 # sets before reading, one listed here as harmless, or one that make gate and pre-push screen (outside
 # a comment), hooks_test.sh tests in a `VAR=` case and clean_env clears. The lists are reviewed against
 # one launcher, so a Maven bump fails here until they are reviewed again, naming any variable the new
@@ -1797,18 +1801,21 @@ launcher_checks() {
 # launcher input (env.MAVEN_REPO_CENTRAL relocates Central but cannot skip tests, and the checksums
 # file is origin-unaware).
 launcher_inputs() {
-  local mvn var file names unknown="" reviewed=3.10.0 screened="MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR"
-  # Set by the launcher itself before it reads them.
-  local own="PRG MAVEN_HOME JAVACMD CLASSWORLDS_JAR CLASSWORLDS_LAUNCHER JLINE_NATIVE_PATH MAVEN_PROJECTBASEDIR"
+  local mvn var file names unknown="" reviewed=3.10.2 screened="MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR"
+  # Set by the launcher itself before it reads them; the _ ones are its Cygwin and MinGW path
+  # conversion's.
+  local own="PRG MAVEN_HOME JAVACMD CLASSWORLDS_JAR CLASSWORLDS_LAUNCHER MAVEN_PROJECTBASEDIR"
+  own+=" _a _count _cygpath_bin _flag _np _path _probe_win"
   # HOME and MAVEN_SKIP_RC pick the rc files the screen checks; JAVA_HOME's JDK has its major version
   # checked by the parent's enforcer on every Maven call; CLASSPATH is read only under Cygwin or MinGW;
   # MAVEN_CONFIG reaches only MAVEN_CMD_LINE_ARGS, which Maven does not read (clean_env clears it all
-  # the same).
-  local harmless="HOME MAVEN_SKIP_RC JAVA_HOME CLASSPATH MAVEN_CONFIG"
+  # the same); MAVEN_DEBUG_SCRIPT only prints Maven's arguments to stderr; PWD is read only under
+  # Cygwin or MinGW, to probe cygpath.
+  local harmless="HOME MAVEN_SKIP_RC JAVA_HOME CLASSPATH MAVEN_CONFIG MAVEN_DEBUG_SCRIPT PWD"
   # uncommented: stdin without its full-line and trailing comments
   uncommented() { sed -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//'; }
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  names=" $(sed '/^[[:space:]]*#/d' "$mvn" | LC_ALL=C grep -oE '\$\{?[A-Z_][A-Z0-9_]*' | tr -d '{$' | LC_ALL=C sort -u | tr '\n' ' ')"
+  names=" $(sed '/^[[:space:]]*#/d' "$mvn" | LC_ALL=C grep -oE '\$\{?[A-Z_][A-Za-z0-9_]*' | tr -d '{$' | LC_ALL=C sort -u | tr '\n' ' ')"
   for var in $names; do
     [[ " $screened $own $harmless " == *" $var "* ]] || unknown="$unknown $var"
   done
@@ -2148,7 +2155,7 @@ java_part() {
   out_of_reactor
   check "java-multimodule: a dependency under a groupId that only starts with the project's is still license-checked, by every make test until an override declares its license" \
     foreign_group
-  check "java-multimodule: a dependency under an unlisted license fails every make test, until the module appends it to includedLicenses, and two dependencies under an allowed and a commercial license pass" \
+  check "java-multimodule: a dependency under an unlisted license fails every make test, until the module appends it to includedLicenses, and two dependencies under an allowed and a commercial license pass, and keep passing when the module excludes the commercial name, and the module fails once it also excludes the allowed one" \
     unlisted
   check "java-multimodule: dependencies under the common spellings of allowed licenses pass make test" spellings
   check "java-monolith: each Checkstyle case reports the rules its directory names and nothing else, the allowed forms pass, and the documented test exemptions pass the ConsoleOutput and LogManager cases" \
@@ -2247,11 +2254,14 @@ foreign_group() {
 # parent's first listed name, keeps passing only if the module's list is appended: without the
 # attribute the module's names replace the parent's whole list. A third, under an unlisted name
 # and the parent's first listed one, passes throughout: the plugin passes a dependency when any
-# one of its licenses is listed. Last, two dependencies each under the parent's first listed name
-# and "Commercial" pass: the parent sets no excludedLicenses, which plugin 2.7.1 would crash on
-# (ConcurrentModificationException) with two such dependencies.
+# one of its licenses is listed. Two dependencies each under the parent's first listed name and
+# "Commercial" pass.
+# Then the module excludes "Commercial" itself beside the parent's allowlist, and the two still pass on
+# their allowed name, where license-maven-plugin 2.7.1 threw a ConcurrentModificationException. Last,
+# it also excludes the parent's first listed name, and the build fails: a dependency under that name
+# alone has no allowed name left.
 unlisted() {
-  local proj=$work/unlisted first
+  local proj=$work/unlisted first out
   local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
   first=$(python3 -c 'import sys, xml.etree.ElementTree as ET
 print(ET.parse(sys.argv[1]).getroot().find(".//{http://maven.apache.org/POM/4.0.0}includedLicense").text)' \
@@ -2266,11 +2276,23 @@ print(ET.parse(sys.argv[1]).getroot().find(".//{http://maven.apache.org/POM/4.0.
   sed_into "$proj/app/pom.xml" "s|^</project>|  <build>\\n    <plugins>\\n      <plugin>\\n        <groupId>org.codehaus.mojo</groupId>\\n        <artifactId>license-maven-plugin</artifactId>\\n        <executions>\\n          <execution>\\n            <id>add-third-party</id>\\n            <configuration>\\n              <includedLicenses combine.children=\"append\">\\n                <includedLicense>FSL-1.1-ALv2</includedLicense>\\n              </includedLicenses>\\n            </configuration>\\n          </execution>\\n        </executions>\\n      </plugin>\\n    </plugins>\\n  </build>\\n&|" &&
     git -C "$proj" add app/pom.xml && git -C "$proj" commit -q -m append &&
     ONLY=app make_says pass "$proj" test || return
-  # Dual-licensed under an allowed and a commercial name, two of them: the pass the parent keeps by
-  # setting no excludedLicenses.
+  # Dual-licensed under an allowed and a commercial name, two of them: both pass.
   install_dep unlisted-dual-1 "$first" "Commercial" && install_dep unlisted-dual-2 "$first" "Commercial" &&
     depend_on "$proj" unlisted-dual-1 && depend_on "$proj" unlisted-dual-2 &&
-    ONLY=app make_says pass "$proj" test
+    ONLY=app make_says pass "$proj" test || return
+  # The module's own excludedLicenses beside the parent's includedLicenses, committed: the dual-licensed
+  # dependencies keep passing on their allowed name, and the plugin throws no ConcurrentModificationException.
+  sed_into "$proj/app/pom.xml" "s|^\\( *\\)</includedLicenses>|&\\n\\1<excludedLicenses>\\n\\1  <excludedLicense>Commercial</excludedLicense>\\n\\1</excludedLicenses>|" &&
+    git -C "$proj" add app/pom.xml && git -C "$proj" commit -q -m exclude || return
+  if out=$(ONLY=app make --no-print-directory -C "$proj" test 2>&1) && [[ $out != *ConcurrentModificationException* ]]; then :; else
+    printf '%s\n' "$out"
+    return 1
+  fi
+  # The parent's first listed name excluded too, committed: the module fails (unlisted-first, under
+  # that name alone, has no allowed name left; the plugin's message names no dependency).
+  sed_into "$proj/app/pom.xml" "s|^\\( *\\)<excludedLicense>Commercial</excludedLicense>|&\\n\\1<excludedLicense>$first</excludedLicense>|" &&
+    git -C "$proj" add app/pom.xml && git -C "$proj" commit -q -m exclude-first &&
+    ONLY=app make_says fail "$proj" test "There are some forbidden licenses used"
 }
 
 ruff_skips_devkit() { # ruff's walk of DIR lists files, none of them through the .devkit link
@@ -2564,7 +2586,7 @@ python_negatives() {
     py_touched workspace packages/core/pyproject.toml
   check "python-uv-single: a touched packaged root's pyproject.toml fails make test until make install" \
     py_touched single pyproject.toml \
-    's/^package = false/package = true\n\n[build-system]\nrequires = ["uv_build>=0.13.6,<0.14"]\nbuild-backend = "uv_build"/'
+    's/^package = false/package = true\n\n[build-system]\nrequires = ["uv_build>=0.13.10,<0.14"]\nbuild-backend = "uv_build"/'
   check "python-uv-single: a missing pinned uv copy fails make test, saying make install" py_no_uv
   check "python-uv-single: make test clears pytest's cache, so --lf in addopts runs every test" py_cache_cleared
   check "python-uv-single: make test ignores a stale .coverage under --cov-append and leaves it alone" \

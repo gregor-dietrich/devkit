@@ -125,7 +125,7 @@ GNU make, ssh-keygen (OpenSSH 8.1 or later), bash as `/bin/bash`, and python3
 (3.11 or later); fetching a devkit release on a cache miss also needs the
 running UID to have a passwd entry, which ssh-keygen requires (a container run
 with an arbitrary `-u` UID needs one added); a uv project pins CPython 3.11 or
-later in `.python-version` and uv 0.13.6 or later in `uv.lock` (and, for `make
+later in `.python-version` and uv 0.13.10 or later in `uv.lock` (and, for `make
 audit`, certifi 2026.10.18 or later), needs
 `sha256sum` or `shasum`, and, for the first
 `make install` of each uv `uv.lock` pins, python3's venv and pip and the
@@ -354,6 +354,46 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
+
+### Upgrading from v0.9.x
+
+Every Java target now runs Maven 3.10.2 rather than 3.10.0; the first target on
+a machine downloads and verifies it into the tools cache. Its launcher now
+parses `MAVEN_ARGS` itself: quotes group words and are removed, and wildcards
+are no longer expanded, where 3.10.0's split it on whitespace and kept quotes
+as they were. The parent now runs
+Error Prone 2.53.0 rather than 2.51.0, NullAway 0.14.4 rather than 0.14.3,
+flatten-maven-plugin 1.10.0 rather than 1.8.0, license-maven-plugin 2.10.0
+rather than 2.7.1, and spotless-maven-plugin 3.12.0 rather than 3.10.4 (the
+Eclipse formatter stays 4.41). Under `-Werror`, a check Error Prone 2.53.0 or
+NullAway 0.14.4 adds or tightens can fail compilation on code that passed
+before: a new finding is fixed with the bump, or suppressed where the contract
+allows it. Run `make clean` once after the bump so stale classes are
+recompiled.
+
+With license-maven-plugin 2.10.0, a project's own `excludedLicenses` beside the
+parent's allowlist no longer ends in the `ConcurrentModificationException`
+2.7.1 threw, so the v0.6.x step that deleted it no longer applies. Excluding a
+name the allowlist does not hold leaves a dependency that also has an allowed
+name passing, and excluding an allowed name fails one under that name alone.
+
+The Quarkus parent now pins Quarkus 3.40.1.2 (LTS) rather than 3.40.1.1. The
+Vaadin parent now pins Vaadin 25.3.6 rather than 25.3.4 and Node v24.22.3
+rather than v24.22.1; projects inheriting the Vaadin parent regenerate their
+committed frontend files so `check_frontend_deps` stays in step.
+
+`lint-md` now runs markdownlint 0.42 (from markdownlint-cli 0.50.1) rather than
+0.41 (0.49.1), which can report new Markdown findings. The Python duplication
+gate now runs jscpd 5.4.3 rather than 5.4.1; if clone token counts shift for an
+accepted pair in `devkit.toml`, re-measure its `max-tokens` ceiling with the
+bump.
+
+In a uv project, devkit now requires uv 0.13.10 or later (fixing
+GHSA-vjvj-3m3f-fgmm and updating the CPython 3.11 to 3.15 builds): `make
+check`, `make install`, `make test` and `make audit` fail, naming that minimum,
+on a `uv.lock` pinning an older uv or a pre-release of it. Require
+`uv>=0.13.10` in the dev group and run `uv lock --upgrade-package uv` with uv
+0.13.10 or later, then `make install`.
 
 ### Upgrading from v0.8.x
 

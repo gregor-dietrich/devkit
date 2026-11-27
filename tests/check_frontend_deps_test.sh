@@ -78,7 +78,7 @@ array_package_lock() { echo '[]' > "$proj/${frontend:-.}/package-lock.json"; }
   declare -f jar_path jar dev_jar
   cat << 'EOF'
 [[ $(pwd -P) == "$(cd "$PROJECT_ROOT" && pwd -P)" ]] || exit 1
-help=org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate
+help=org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate
 pom=$(cd "$PROJECT_ROOT/${frontend:-.}" && pwd -P)/pom.xml
 case "$*" in
   "-B -q -N $help -Dexpression=settings.localRepository -DforceStdout")

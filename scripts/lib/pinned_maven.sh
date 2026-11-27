@@ -10,13 +10,14 @@
 # Bumping: download apache-maven-<version>-bin.tar.gz with its .sha512 and .asc from Maven
 # Central; verify the .asc against https://downloads.apache.org/maven/KEYS and the .sha512; record
 # the tarball's sha256 here; run `make maven-checksums`, as the default lifecycle plugins a Maven
-# binds change with it; review the variables its bin/mvn reads, and the Java-side facts
-# launcher_inputs' harmless list and comment rest on (MAVEN_CONFIG, env.MAVEN_REPO_CENTRAL), then
-# raise `reviewed=` in tests/run.sh's launcher_inputs.
+# binds change with it; review the variables its bin/mvn reads and, in a diff against the previous
+# release's bin/mvn, how it reads the ones launcher_inputs lists as screened, and the Java-side
+# facts launcher_inputs' harmless list and comment rest on (MAVEN_CONFIG, env.MAVEN_REPO_CENTRAL),
+# then raise `reviewed=` in tests/run.sh's launcher_inputs.
 set -euo pipefail
 
-version=3.10.0
-sha256=a46cc51bc74fa23fd267c7a0b9132b146dcf526da60d31aa5174e565632e9e0e
+version=3.10.2
+sha256=8ba13121794243e604dbca50439f6ae649ce602675a167129556fd502947b249
 
 # Relative to this file, not $DEVKIT: maven_checksums.sh and the tests run it without DEVKIT.
 # shellcheck source=SCRIPTDIR/fetch.sh

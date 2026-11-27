@@ -34,7 +34,7 @@ certifi() { printf '[[package]]\nname = "certifi"\nversion = "%s"\nsource = { re
 # uv HASH...: the uv entry, one wheel per HASH; "none" is a wheel without one
 uv() {
   local hash field
-  printf '[[package]]\nname = "uv"\nversion = "0.13.6"\nsource = { registry = "https://pypi.org/simple" }\nwheels = [\n'
+  printf '[[package]]\nname = "uv"\nversion = "0.13.10"\nsource = { registry = "https://pypi.org/simple" }\nwheels = [\n'
   for hash; do
     field=", hash = \"sha256:$hash\""
     [[ $hash != none ]] || field=
@@ -66,21 +66,21 @@ single=$(package app 'virtual = "."')
 
 # uv-version
 lock "$single" "$(uv "$h1")"
-expect "uv-version prints the locked uv's version" 0 "0.13.6" uv-version
-lock "$single" $'[[package]]\nversion = "0.13.6"\nname = "uv"\nsource = { registry = "https://pypi.org/simple" }' \
+expect "uv-version prints the locked uv's version" 0 "0.13.10" uv-version
+lock "$single" $'[[package]]\nversion = "0.13.10"\nname = "uv"\nsource = { registry = "https://pypi.org/simple" }' \
   "$(package zzz 'registry = "https://pypi.org/simple"')"
-expect "uv-version reads a uv entry whose version precedes its name" 0 "0.13.6" uv-version
+expect "uv-version reads a uv entry whose version precedes its name" 0 "0.13.10" uv-version
 lock "$single" "$(package uvicorn 'registry = "https://pypi.org/simple"')"
 expect "a lock without a uv entry fails" 1 "uv.lock pins no uv package" uv-version
-lock "$single" "$(uv "$h1")" "$(uv "$h2" | sed 's/0\.13\.6/0.14.1/')"
-expect "two uv entries fail" 1 "uv.lock pins uv more than once (0.13.6, 0.14.1)" uv-version
+lock "$single" "$(uv "$h1")" "$(uv "$h2" | sed 's/0\.13\.10/0.14.1/')"
+expect "two uv entries fail" 1 "uv.lock pins uv more than once (0.13.10, 0.14.1)" uv-version
 lock "$single" "$(uv "$h1" | sed 's|^version = .*|version = "../0.1"|')"
 expect "a uv version unfit for a path fails" 1 "no usable version" uv-version
-for below in 0!0.13.5 0.13.5 0.13.6rc1 0.13.6.dev1 0.13.6a1 0.13.6b1 0.13.6c1 0.13.6pre1 0.13.6-alpha1 0.13.5.post1 0.13.5+local 0.12.99 0.9; do
+for below in 0!0.13.9 0.13.9 0.13.10rc1 0.13.10.dev1 0.13.10a1 0.13.10b1 0.13.10c1 0.13.10pre1 0.13.10-alpha1 0.13.9.post1 0.13.9+local 0.12.99 0.9; do
   lock "$single" "$(uv "$h1" | sed "s|^version = .*|version = \"$below\"|")"
-  expect "uv $below is below the minimum" 1 "uv.lock pins uv $below, below devkit's minimum 0.13.6; require uv>=0.13.6" uv-version
+  expect "uv $below is below the minimum" 1 "uv.lock pins uv $below, below devkit's minimum 0.13.10; require uv>=0.13.10" uv-version
 done
-for ok in 0.13.6+local 0.13.6.post1 0.13.6.post1.dev1 0.13.7rc1 0.13.10 0.14.0 1.0 0!0.14.0 0!1.0 1!0.1; do
+for ok in 0.13.10 0.13.10+local 0.13.10.post1 0.13.10.post1.dev1 0.13.11rc1 0.13.12 0.14.0 1.0 0!0.14.0 0!1.0 1!0.1; do
   lock "$single" "$(uv "$h1" | sed "s|^version = .*|version = \"$ok\"|")"
   expect "uv $ok meets the minimum" 0 "$ok" uv-version
 done
@@ -120,11 +120,11 @@ expect "an unusable certifi version fails" 1 "no usable version" certifi-version
 # uv-requirements
 lock "$single" "$(uv "$h1" "$h2")"
 expect "uv-requirements pins uv by every wheel hash" 0 \
-  "uv==0.13.6 \\"$'\n'"    --hash=sha256:$h1 \\"$'\n'"    --hash=sha256:$h2" uv-requirements
+  "uv==0.13.10 \\"$'\n'"    --hash=sha256:$h1 \\"$'\n'"    --hash=sha256:$h2" uv-requirements
 lock "$single" "$(uv "$h1" none)"
-expect "a wheel without a hash fails" 1 "no sha256 hash for every uv 0.13.6 wheel" uv-requirements
+expect "a wheel without a hash fails" 1 "no sha256 hash for every uv 0.13.10 wheel" uv-requirements
 lock "$single" "$(uv)"
-expect "a uv without wheels fails" 1 "no sha256 hash for every uv 0.13.6 wheel" uv-requirements
+expect "a uv without wheels fails" 1 "no sha256 hash for every uv 0.13.10 wheel" uv-requirements
 
 # members
 lock "$single" "$(uv "$h1")"

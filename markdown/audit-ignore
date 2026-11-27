@@ -8,7 +8,4 @@
 # which exits before it reads any configuration or file argument, and in
 # tests/markdown_isolation_test.sh with a JSONC config, devkit's own control
 # files and no --ignore.
-GHSA-r3ph-w7gj-g6xm js-yaml only markdownlint-cli's YAML config reader requires it, lazily, and lint.mjs never runs the CLI
-GHSA-r4xh-jqrq-34v2 smol-toml only markdownlint-cli's TOML config reader requires it, lazily, and lint.mjs never runs the CLI
 GHSA-238p-pmpm-9mq7 katex micromark-extension-math loads it with markdownlint's math parser, but only its HTML renderer calls katex, and nothing calls that
-GHSA-g3hv-75wg-m249 minimatch only markdownlint-cli requires it, to apply its --ignore patterns, and lint.mjs never runs the CLI
