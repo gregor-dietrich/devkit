@@ -902,7 +902,8 @@ swap_signers() {
       printf '%s\n' "$line"
     fi
   done <"$1" >"$1.new"
-  changed=$(diff "$1" "$1.new" | grep -c '^[<>]' || :)
+  # Unified, the one format busybox diff has: two header lines, then -/+ lines.
+  changed=$(diff -U0 "$1" "$1.new" | tail -n +3 | grep -c '^[-+]' || :)
   [[ $changed == 2 && $(grep -c '^signers=' "$1") == 1 &&
     $(grep -c "^signers='.*'\$" "$1") == 1 ]] || { # one line, one key
     echo "swap_signers: $1 must change in only its signers= line" >&2
