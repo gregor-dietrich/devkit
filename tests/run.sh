@@ -26,7 +26,8 @@
 #          tests/java_clean_test.sh,
 #          tests/duplication_test.sh, tests/anchored_match_test.sh,
 #          tests/markdown_isolation_test.sh, tests/closure_audit_test.sh,
-#          tests/tag_test.sh and tests/git_tooling_test.sh,
+#          tests/tag_test.sh, tests/release_snippet_test.sh and
+#          tests/git_tooling_test.sh,
 #          and that no includedLicense of the parent is empty or holds a line
 #          break, a tab, a double space or edge whitespace, that no name is
 #          listed twice and that the allowlist names the licenses devkit's
@@ -86,13 +87,17 @@
 #          bump without make maven-checksums fails here), and that
 #          MVN_LAUNCHER and pinned_maven.sh are used only where they may be;
 #          make lint-repo, not this, gates devkit's own tree. Needs git
-#          >= 2.34 (SSH signing), make, shellcheck, ssh-keygen (OpenSSH 8.1
+#          >= 2.35 (SSH signing is 2.34's, but 2.34.1 still creates a tag whose
+#          signing failed: tests/tag_test.sh and
+#          tests/release_snippet_test.sh fail there), make, shellcheck,
+#          ssh-keygen (OpenSSH 8.1
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
 #          (pgrep, ps), tar, sha256sum or shasum,
 #          python3 >= 3.11, and node (at or above engines.node in
 #          markdown/package.json and jscpd/package.json) with npm, which
 #          installs markdownlint-cli and jscpd from the npm registry on
-#          first use.
+#          first use. zsh is optional: with it, tests/release_snippet_test.sh
+#          runs its cases under zsh as well.
 #   floor  install the uv the python-uv-single fixture's uv.lock pins (the
 #          python part's copy, when it ran first), have it create venvs of
 #          CPython 3.11 (the helpers' floor) and 3.15 (newest_python, the
@@ -362,6 +367,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "markdown isolation tests" "$root/tests/markdown_isolation_test.sh"
   check "closure_audit tests" "$root/tests/closure_audit_test.sh"
   check "tag tests" "$root/tests/tag_test.sh"
+  check "release snippet tests" "$root/tests/release_snippet_test.sh"
   check "git tooling tests" "$root/tests/git_tooling_test.sh"
 }
 
