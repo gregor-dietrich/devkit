@@ -121,7 +121,11 @@ include .devkit/make/java-maven.mk
   wrote to stderr, on that one line, each run of ASCII control characters
   (line ends included) and spaces becoming one space, the UTF-8 encoded
   U+0080-U+009F replaced too, trimmed, and `git fetch exited N` when nothing
-  is left. When every remote tried failed, the line names each with its own
+  is left. A fetch that GNU's or uutils' `timeout` stopped (below) reads
+  `timed out after 300 seconds` first, in place of `git fetch exited 124`;
+  one that busybox's stopped carries the shell's own note (such as
+  `Terminated`) after what git wrote.
+  When every remote tried failed, the line names each with its own
   message, separated by semicolons. A fetched tag that is not a tag of a
   commit is named as such, with its remote. A raw byte 0x80-0x9F outside UTF-8
   passes through. Where `ssh-keygen` fails for another reason than a bad
@@ -138,12 +142,22 @@ include .devkit/make/java-maven.mk
   `http.<url>.extraHeader`, or from `~/.netrc`, and a remote that rejects
   them counts as unreachable. ssh runs in batch mode unless the
   environment sets `GIT_SSH_COMMAND`, which then brings its own prompting
-  and timeouts.
+  and timeouts, within the 300 seconds below.
 - A dead connection does not hang a fetch: HTTPS aborts below 1000
   bytes/s for 20 seconds, and the default ssh command gives up on a connect
   after 10 seconds and on a server that stops answering its keepalives
   within about half a minute. A server that keeps answering while git
-  stalls is not bounded.
+  stalls, or keeps sending at 1000 bytes/s or more, is bounded only where
+  `PATH` holds a `timeout` command (GNU coreutils, uutils, busybox) no later
+  than the directory `git` comes from: `devkitw` then stops each git command
+  of the fetch after 300 seconds, whatever `GIT_SSH_COMMAND` says and the
+  time at its prompt included. A miss whose `url` and `mirror` both stall
+  then fails within about 15 minutes: a fetch and an `ls-remote` from `url`,
+  then a fetch from `mirror`. The stop ends git alone: a process git started
+  (its ssh, its HTTPS helper and what they run) may outlive it, and a server
+  may keep sending to that process. busybox's `timeout` does not stop a git
+  that ignores SIGTERM, as one does when `devkitw` was started with that
+  signal ignored. Without such a `timeout` command the fetch is not bounded.
 - Two things are trusted. The release key decides which tags are releases;
   `main` on the remote that answers (`url`, or `mirror` when `url` is
   unreachable) decides which commits may be. A pinned commit needs both. The
@@ -159,9 +173,9 @@ include .devkit/make/java-maven.mk
   of `devkitw` predating the signature check accepts any tag on `main`, and
   one predating the `main` check accepts any tagged commit; a signature does
   not stop a tag's deletion; the tools `devkitw` runs (`git`, `ssh-keygen`,
-  `sed`, `grep`, `head`, `tail`, `cut`, …) come from `PATH`; and a pin chosen
-  to evade `lint-devkitw` brings its own gates, so only the wrapper's own
-  checks hold against it.
+  `timeout`, `sed`, `grep`, `head`, `tail`, `cut`, …) come from `PATH`; and a
+  pin chosen to evade `lint-devkitw` brings its own gates, so only the
+  wrapper's own checks hold against it.
 - Every cache devkit fills under `${XDG_CACHE_HOME:-$HOME/.cache}/devkit/`
   (the checkout, and the tools below) is read-only, its directories
   included, so that an edit through `.devkit` or the cache fails instead of

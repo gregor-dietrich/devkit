@@ -42,9 +42,11 @@ root=${XDG_CACHE_HOME:-$HOME/.cache}/devkit
 case $root in /*) ;; *) die "cache root $root is not an absolute path" ;; esac
 dir=$root/$commit mark=.devkit-commit # the marker holds "<commit> <version>"
 
-# g ARGS...: git in the temp dir, without hooks, credential helpers or prompts.
+# g ARGS...: git in the temp dir, without hooks, credential helpers or prompts,
+# and under $to (set before the first call) where a timeout(1) is found.
 g() {
-  git -c core.hooksPath=/dev/null -c credential.helper= \
+  # shellcheck disable=SC2086 # $to is a command with its arguments, or empty
+  $to git -c core.hooksPath=/dev/null -c credential.helper= \
     -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 -C "$tmp" "$@"
 }
 
@@ -106,10 +108,35 @@ elif [ -z "$cached" ]; then
   # shellcheck disable=SC2046
   unset $(git rev-parse --local-env-vars)
   # ConnectTimeout bounds the connect and handshake; the keepalives drop a
-  # connection whose server stops answering. A live server whose git stalls
-  # is not bounded, over ssh or (above 1000 bytes/s) over HTTPS.
+  # connection whose server stops answering. A live server whose git stalls,
+  # over ssh or (at 1000 bytes/s or more) over HTTPS, is bounded by $to alone.
   : "${GIT_SSH_COMMAND:=ssh -o BatchMode=yes -o ConnectTimeout=10 \
     -o ServerAliveInterval=10 -o ServerAliveCountMax=2}"
+  # Where a timeout(1) is found, each git that g runs is stopped after 300
+  # seconds. It counts only when PATH holds it no later than git's directory:
+  # an earlier directory could replace git anyway, a later one gets to run
+  # nothing new, which is also why the probe runs git and not true.
+  # --foreground (GNU) leaves git the terminal, for an interrupt and for an ssh
+  # that prompts; busybox's has no such option and needs none. Either way the
+  # stop reaches git alone: what git started (its ssh, its HTTPS helper and
+  # what they run) may live on, and a server may keep sending to it. Without
+  # such a timeout(1) nothing bounds that server.
+  to='' tp='' p=:$PATH: gd=$(command -v git)
+  case $gd in */*) gd=${gd%/*} ;; *) gd=$p ;; esac # no directory: no match
+  case $p in
+    *":$gd:"*) # $p becomes PATH up to git's directory
+      p=${p%%":$gd:"*}:$gd
+      tp=$(PATH=${p#:} command -v timeout) || :
+      ;;
+  esac
+  for o in '--foreground 300' 300; do
+    # shellcheck disable=SC2086 # $o is an option and a duration, or a duration
+    # -x: busybox sh finds a file it cannot run, then runs a later one.
+    if [ -x "$tp" ] && timeout $o git --version >/dev/null 2>&1; then
+      to="timeout $o"
+      break
+    fi
+  done
   # Fail rather than prompt. GIT_TERMINAL_PROMPT=0 does not stop git asking an
   # askpass (GIT_ASKPASS, core.askPass, SSH_ASKPASS); an empty GIT_ASKPASS does.
   export GIT_SSH_COMMAND GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=
@@ -133,6 +160,8 @@ elif [ -z "$cached" ]; then
   fails=
   for remote in "$url" ${mirror:+"$mirror"}; do
     rc=0
+    # A fresh file: what a stopped fetch started may still write to the last.
+    rm -f "${vr}fetch"
     g fetch -q --no-tags -- "$remote" "refs/tags/$version:refs/tags/$version" \
       refs/heads/main:refs/devkit/main 2>"${vr}fetch" || rc=$?
     [ "$rc" != 0 ] || break
@@ -140,6 +169,11 @@ elif [ -z "$cached" ]; then
       LC_ALL=C sed -e "s/^$cb*//" -e "s/$c1/ /g" -e 's/  */ /g') || msg=
     msg=${msg# }
     msg=${msg% }
+    # 124 is GNU timeout's status for a command it stopped; $to ends in the
+    # seconds. busybox's leaves 143, as any SIGTERM does, and the shell's own
+    # note ("Terminated") after what git wrote: g's stderr is the shell's too.
+    [ -z "$to" ] || [ "$rc" != 124 ] ||
+      msg="timed out after ${to##* } seconds${msg:+: $msg}"
     msg=${msg:-git fetch exited $rc}
     if [ "$remote" = "$url" ] &&
       g ls-remote -q -- "$url" "refs/tags/$version" refs/heads/main \

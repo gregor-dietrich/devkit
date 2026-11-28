@@ -136,6 +136,46 @@ exec git "$@"'
 echo noise >&2; exit 255'
   fake oldkeygen ssh-keygen 'echo "unknown option -- Y" >&2; exit 1'
   fake nopasswd ssh-keygen 'echo "No user exists for uid 12345" >&2; exit 255'
+  # timeout(1) stand-ins, each recording its arguments. stalled: GNU-like, and
+  # stops a fetch from $bare after git wrote a line.
+  fake stalled timeout 'echo "$*" >>"${0%/*}/args"
+case " $* " in *" fetch "*"file://'"$bare"'"*) echo "remote: partial" >&2; exit 124 ;; esac
+[ "$1" != --foreground ] || shift
+shift; exec "$@"'
+  # plaintimeout: busybox-like, refusing an option on both streams.
+  fake plaintimeout timeout 'case $1 in -*) echo "timeout: unrecognized option"; echo "timeout: usage" >&2; exit 1 ;; esac
+echo "$*" >>"${0%/*}/args"; shift; exec "$@"'
+  # termed: busybox-like, and every fetch dies of SIGTERM, as a stopped one does.
+  fake termed timeout 'case $1 in -*) exit 1 ;; esac
+case " $* " in *" fetch "*) kill -TERM $$ ;; esac
+shift; exec "$@"'
+  # notimeout: one that fails every call, on both streams.
+  fake notimeout timeout 'echo "$*" >>"${0%/*}/args"; echo "timeout: not found"; echo "timeout: not found" >&2; exit 127'
+  # no124: no working timeout, and a git whose fetch exits 124 on its own.
+  fake no124 git 'PATH=${PATH#*:}; case " $* " in *" fetch "*) exit 124 ;; esac
+exec git "$@"'
+  cp "$work/notimeout/timeout" "$work/no124/"
+  # leftover: GNU-like. The url's stopped fetch leaves a process that writes to
+  # its stderr once the mirror's fetch runs, which waits for it; every
+  # ls-remote is stopped. Each wait gives up after 10 seconds.
+  fake leftover timeout '[ "$1" != --foreground ] || shift
+shift; d=${0%/*}
+await() { n=0; until [ -e "$d/$1" ] || [ $n = 200 ]; do sleep 0.05; n=$((n+1)); done; }
+case " $* " in
+*" fetch "*stalls.git*) (await mirror; i=0
+  while [ $i -lt 40 ]; do printf "URL-TEXT " >&2; i=$((i+1)); done; : >"$d/written") &
+  exit 124 ;;
+*" ls-remote "*) exit 124 ;;
+*" fetch "*) : >"$d/mirror"; await written; echo "mirror says no" >&2; exit 128 ;;
+esac
+exec "$@"'
+  # gitfirst: only a git, so every timeout comes later on PATH than git does.
+  fake gitfirst git 'PATH=${PATH#*:}; exec git "$@"'
+  fake latetimeout timeout 'echo "$*" >>"${0%/*}/args"; [ "$1" != --foreground ] || shift
+shift; exec "$@"'
+  # noexec: a timeout that cannot be run, which busybox sh finds all the same.
+  mkdir -p "$work/noexec"
+  : >"$work/noexec/timeout"
 }
 # A PATH of only what the wrapper runs before it fetches: no ssh-keygen.
 mkdir -p "$work/nokeygen"
@@ -479,6 +519,78 @@ s.serve_forever()' "$work/hit"
   one_line_error && [ -e "$work/hit" ] && [ ! -e "$work/askpass/called" ] &&
     no_temp_left
 }
+probes=$'--foreground 300 git --version\n300 git --version' # what a miss tries
+case_fetch_timeout() { # the stop leads the reason, before what git wrote; no mirror
+  uncache "${cache:?}/$c2"
+  rm -f "$work/stalled/args"
+  pin "file://$bare" "file://$sidemain" v0.0.2 "$c2" # the mirror would serve it
+  run_with "$work/stalled" path
+  one_line_error &&
+    [[ $err == "devkitw: fetch from file://$bare failed: timed out after 300 seconds: remote: partial" ]] &&
+    grep -q '^--foreground 300 git .* fetch ' "$work/stalled/args" &&
+    grep -q '^--foreground 300 git .* ls-remote ' "$work/stalled/args" &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_timeout_plain() { # every git runs under it; the option's usage error stays unseen
+  uncache "${cache:?}/$c2"
+  rm -f "$work/plaintimeout/args"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/plaintimeout" path
+  local sub
+  ok_at "$c2" && [ -z "$err" ] && ! grep -qv '^300 ' "$work/plaintimeout/args" &&
+    for sub in init fetch cat-file rev-parse merge-base checkout; do
+      grep -q "^300 git .* $sub " "$work/plaintimeout/args" || return 1
+    done
+}
+case_no_timeout() { # both probes fail, unseen: git runs without it
+  uncache "${cache:?}/$c2"
+  rm -f "$work/notimeout/args"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/notimeout" path
+  ok_at "$c2" && [ -z "$err" ] &&
+    [[ $(cat "$work/notimeout/args" 2>/dev/null) == "$probes" ]]
+}
+case_fetch_termed() { # 143 is any SIGTERM: the line does not claim a timeout
+  uncache "${cache:?}/$c2"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/termed" path
+  one_line_error && [[ $err == "devkitw: fetch from file://$bare failed: "* &&
+    $err != *"timed out"* ]] && [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_own_124() { # a timeout(1) beside git is probed; without one, a 124 is git's own
+  uncache "${cache:?}/$c2"
+  rm -f "$work/no124/args"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/no124" path
+  one_line_error &&
+    [[ $err == "devkitw: fetch from file://$bare failed: git fetch exited 124" ]] &&
+    [[ $(cat "$work/no124/args" 2>/dev/null) == "$probes" ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_leftover() { # the url's leftover writes while the mirror's fetch runs
+  uncache "${cache:?}/$c2"
+  rm -f "$work/leftover/mirror" "$work/leftover/written"
+  local u=file://$work/stalls.git
+  pin "$u" "$nowhere" v0.0.2 "$c2"
+  run_with "$work/leftover" path
+  one_line_error &&
+    [[ $err == *"$u: timed out after 300 seconds; $nowhere: mirror says no" ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_late_timeout() { # a timeout(1) after git's directory on PATH is never run
+  uncache "${cache:?}/$c2"
+  rm -f "$work/latetimeout/args"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/gitfirst:$work/latetimeout" path
+  ok_at "$c2" && [ -z "$err" ] && [ ! -e "$work/latetimeout/args" ]
+}
+case_noexec_timeout() { # nor behind one before git that cannot be run
+  uncache "${cache:?}/$c2"
+  rm -f "$work/latetimeout/args"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/noexec:$work/gitfirst:$work/latetimeout" path
+  ok_at "$c2" && [ -z "$err" ] && [ ! -e "$work/latetimeout/args" ]
+}
 case_version_mismatch() { # c1 is cached as v0.0.1; v0.0.1b tags it too
   pin "file://$bare" "" v0.0.1 "$c1"
   run path
@@ -546,6 +658,18 @@ t "13 a concurrent relink leaves one link and nothing in the cache" \
 t "14 neither git hooks nor git's stdout reach the path" case_git_quiet
 t "15 ssh runs in batch mode" case_ssh_batch
 t "15b a rejected credential fails without asking an askpass" case_askpass
+t "15c a fetch that timeout(1) stops fails in one line, naming the bound" \
+  case_fetch_timeout
+t "15d a timeout(1) without --foreground runs plain, around every git" \
+  case_timeout_plain
+t "15e without a working timeout(1) the fetch runs unbounded" case_no_timeout
+t "15f a fetch that dies of SIGTERM is not called a timeout" case_fetch_termed
+t "15g a 124 of git's own is not called a timeout" case_own_124
+t "15h a stopped fetch's leftover stays out of the mirror's message" \
+  case_leftover
+t "15i a timeout(1) later on PATH than git is not run" case_late_timeout
+t "15j nor one behind a timeout before git that cannot be run" \
+  case_noexec_timeout
 t "16 a cached commit under another version fails until refetched" \
   case_version_mismatch
 
