@@ -77,7 +77,10 @@ break a gate silently.
   `DEVKIT_MAVEN_MIRROR` rule decides where its requests go and keeps a
   credential out of what it prints;
   the git hooks and the record that lets `pre-push` skip
-  (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`); and
+  (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
+  the tagging snippet in the README's "Releasing" section, which signs and
+  pushes the tag every wrapper trusts, and `tests/release_snippet_test.sh`,
+  which runs it; and
   `.gitea/workflows/`.
 
 ## Gates
