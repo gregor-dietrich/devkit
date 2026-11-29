@@ -24,11 +24,18 @@
 # versions report each other's copies as stale.
 #
 # A hook devkit did not write (no stamp line) is never overwritten.
+#
+# When a regular, non-symlink .git-blame-ignore-revs exists at the project root,
+# `install` also configures blame.ignoreRevsFile in the clone's git config
+# without overwriting an existing clone-local setting, and `status` notes when
+# it is unconfigured.
 
 # Inherited shell functions go first, as in scripts/gate.sh: a broken sed or cat
 # would render a wrong hook, and status would compare under the same one.
 while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)
 set -euo pipefail
+shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match
+unset GIT_CONFIG
 
 cd "$PROJECT_ROOT"
 
@@ -171,6 +178,100 @@ remove_orphan() {
     fi
 }
 
+# blame_ignore_state: classify $top/.git-blame-ignore-revs and git's
+# blame.ignoreRevsFile config for this clone (read-only; assumes locate set
+# top). Ignores transient command-scope config and never prints raw values.
+blame_ignore_state() {
+    blame_file=absent
+    blame_rc=ok
+    blame_clone_set=no
+    blame_clone_has_ours=no
+    blame_effective_has_ours=no
+    if [[ -L $top/.git-blame-ignore-revs ]]; then
+        blame_file=non-regular
+        return 0
+    elif [[ -f $top/.git-blame-ignore-revs ]]; then
+        blame_file=regular
+    elif [[ -e $top/.git-blame-ignore-revs ]]; then
+        blame_file=non-regular
+        return 0
+    else
+        return 0
+    fi
+    local seen_rc="" scope val
+    while IFS= read -r -d '' scope && IFS= read -r -d '' val; do
+        if [[ $scope == __rc__ ]]; then
+            seen_rc=$val
+            break
+        fi
+        [[ $scope != command ]] || continue
+        if [[ $scope == local || $scope == worktree ]]; then
+            blame_clone_set=yes
+            if [[ -z $val ]]; then
+                blame_clone_has_ours=no
+            elif [[ $val == .git-blame-ignore-revs ]]; then
+                blame_clone_has_ours=yes
+            fi
+        fi
+        if [[ -z $val ]]; then
+            blame_effective_has_ours=no
+        elif [[ $val == .git-blame-ignore-revs ]]; then
+            blame_effective_has_ours=yes
+        fi
+    done < <(rc=0; git config --show-scope -z --get-all blame.ignoreRevsFile 2>/dev/null || rc=$?; printf '__rc__\0%s\0' "$rc")
+    if [[ $seen_rc != 0 && $seen_rc != 1 ]]; then
+        blame_rc=error
+        return 0
+    fi
+}
+
+# configure_blame_ignore: point blame.ignoreRevsFile at .git-blame-ignore-revs
+# for this clone when a regular file exists and no clone-local value is set.
+configure_blame_ignore() {
+    blame_ignore_state
+    case $blame_file in
+        absent) return 0 ;;
+        non-regular)
+            echo "WARNING: .git-blame-ignore-revs is not a regular file; leaving blame.ignoreRevsFile alone."
+            return 0
+            ;;
+    esac
+    if [[ $blame_rc == error ]]; then
+        echo "ERROR: cannot read blame.ignoreRevsFile from git config." >&2
+        return 1
+    fi
+    if [[ $blame_clone_set == yes ]]; then
+        if [[ $blame_clone_has_ours == yes ]]; then
+            echo "blame.ignoreRevsFile already configured."
+        else
+            echo "WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."
+        fi
+        return 0
+    fi
+    local target_scope=--local wt_cfg="" wt_rc=0
+    wt_cfg=$(git config --local --get --bool extensions.worktreeConfig 2>/dev/null) || wt_rc=$?
+    if [[ $wt_rc -gt 1 ]]; then
+        echo "ERROR: cannot read extensions.worktreeConfig from git config." >&2
+        return 1
+    fi
+    [[ $wt_cfg != true ]] || target_scope=--worktree
+    if ! git config "$target_scope" blame.ignoreRevsFile .git-blame-ignore-revs; then
+        echo "ERROR: cannot set blame.ignoreRevsFile in this clone's git config." >&2
+        return 1
+    fi
+    echo "Configured blame.ignoreRevsFile = .git-blame-ignore-revs."
+    return 0
+}
+
+# report_blame_ignore: advisory NOTE when .git-blame-ignore-revs exists and
+# neither clone-local nor effective config points at it.
+report_blame_ignore() {
+    blame_ignore_state
+    if [[ $blame_file == regular && $blame_rc == ok && $blame_clone_set == no && $blame_effective_has_ours == no ]]; then
+        echo "NOTE: .git-blame-ignore-revs exists, but blame.ignoreRevsFile is not configured in this clone; run 'make hooks' so git blame ignores its commits."
+    fi
+}
+
 install_hooks() {
     local hook content target suffix moved project failed=0
     git rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
@@ -225,6 +326,7 @@ install_hooks() {
         write_copy "$target" "$content" "$hook hook"
         remove_orphan "$target$side" "$hook"
     done
+    configure_blame_ignore || failed=1
     return "$failed"
 }
 
@@ -276,6 +378,7 @@ report_hooks() {
         echo "WARNING: the installed git hooks$stale differ from what the pinned devkit installs; run 'make hooks' to refresh them (worktrees pinned to other devkit versions share them and report them stale too)."
     [[ -z $noexec ]] ||
         echo "WARNING: the installed git hooks$noexec are not executable, so git skips them; run 'make hooks' to restore them."
+    report_blame_ignore
 }
 
 case ${1-} in

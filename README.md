@@ -111,14 +111,17 @@ written against it. In short, a project:
 
 Then run `make hooks` once per clone: it installs the
 [git hooks](docs/contract.md#git-hooks) that run `make lint-repo` before a
-commit and `make lint-repo test` before a push. `make gate` runs that push
-gate and records a clean, passing HEAD, so the next push skips it.
+commit and `make lint-repo test` before a push, and configures
+`blame.ignoreRevsFile` when the project root holds `.git-blame-ignore-revs`.
+`make gate` runs that push gate and records a clean, passing HEAD, so the
+next push skips it.
 
 `make check` then fails when `.devkit` does not resolve to the pinned
-checkout, warns when a git hook is missing or stale, and runs the language
-checks (`make lint`, not `make check`, fails on a committed `devkitw` older
-than the pin's); every target that runs Maven fails while the root pom does
-not inherit the parent as the contract requires. `make lint` runs the
+checkout, warns when a git hook is missing or stale, notes an unconfigured
+`.git-blame-ignore-revs`, and runs the language checks (`make lint`, not
+`make check`, fails on a committed `devkitw` older than the pin's); every
+target that runs Maven fails while the root pom does not inherit the parent as
+the contract requires. `make lint` runs the
 [repository gates](docs/contract.md#repository-gates) first, over the
 whole repository, then the language gates. Requirements: git (2.36 or later),
 GNU make, ssh-keygen (OpenSSH 8.1 or later), bash as `/bin/bash`, and python3
@@ -371,6 +374,17 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
+### Upgrading from v0.10.x
+
+When `.git-blame-ignore-revs` at the project root is a regular file (not a
+symlink), `make hooks` now sets `blame.ignoreRevsFile` to
+`.git-blame-ignore-revs` in the clone's git config (leaving any existing
+clone-local setting alone), and `make check` prints a `NOTE` when it is
+unconfigured. Projects that keep `.git-blame-ignore-revs` run `make hooks`
+once per clone after the bump. Once configured, `git blame` fails on checkouts
+without `.git-blame-ignore-revs`; pass `git blame --no-ignore-revs-file`
+there.
+
 ### Upgrading from v0.9.x
 
 Every Java target now runs Maven 3.10.2 rather than 3.10.0; the first target on
@@ -413,8 +427,12 @@ example) now exempts its files from the new checks it matches too: narrow it.
 A parameter the code reassigns takes a local variable in its place, by hand:
 `final` on it would not compile. Then add `final` across the repository in a
 commit of its own, once the rest of this note's steps pass (for example with
-the IDE's batch clean-up, then `make format` and `make lint`), and list that
-commit in `.git-blame-ignore-revs`. A project that wants to exempt its test
+the IDE's batch clean-up, then `make format` and `make lint`), list that
+commit in `.git-blame-ignore-revs`, merge its pull request with a merge
+commit (never squash or rebase: git silently ignores a hash missing from the
+clone), and run `make hooks` per clone (from v0.11.0; run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` in earlier releases)
+so `blame.ignoreRevsFile` points at it. A project that wants to exempt its test
 sources from `FinalLocalVariable` (or `FinalParameters`) adds an entry to its
 `checkstyle-suppressions.xml` (each module's, on the parent's default), with
 the lookahead from [Maven configuration](docs/contract.md#maven-configuration):
@@ -687,8 +705,12 @@ then java, javax, jakarta, org, com, the rest). A file importing `jakarta`
 together with `org`, `com` or other packages outside `java` and `javax` changes
 under `make format`, so `make lint`, `make test`, `make coverage` and `make
 install` (Spotless checks at `verify`) fail on it until `make format` has run
-once. Run it in a commit of its own and list that commit in
-`.git-blame-ignore-revs`.
+once. Run it in a commit of its own, list that commit in
+`.git-blame-ignore-revs`, merge its pull request with a merge commit (never
+squash or rebase: git silently ignores a hash missing from the clone), and run
+`make hooks` per clone (from v0.11.0; run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` in earlier releases)
+so `blame.ignoreRevsFile` points at it.
 
 The shared Checkstyle config reports findings it did not before, so `make
 lint` can fail on code that passed. Its rules are in

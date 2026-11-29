@@ -28,6 +28,7 @@ devkit is written against this page; change it here first.
 | `.gitleaksignore` | Optional: the fingerprints of gitleaks findings the project has triaged, read by `lint-secrets` |
 | `.markdownlint.jsonc` | Optional: the project's markdownlint configuration, at the root; a `[markdown.profiles]` entry names another one per subtree (see Repository gates) |
 | `.markdownlintignore` | Optional: the Markdown files `lint-md` skips, at the root |
+| `.git-blame-ignore-revs` | Optional: revisions for `git blame` to ignore, configured per clone by `make hooks` (see [Git hooks](#git-hooks)) |
 
 ```toml
 [devkit]
@@ -633,6 +634,26 @@ one is missing or stale. A hook it did not write is never overwritten.
   `<hook>.legacy` or `<hook>.old` is refreshed there. A copy is always a
   regular file: a symlink in its place is replaced, never written through,
   and `make check` reports it as stale.
+- When `.git-blame-ignore-revs` at the project root is a regular file (not
+  a symlink), `make hooks` sets `blame.ignoreRevsFile` to
+  `.git-blame-ignore-revs` in this clone's git config (`--worktree` when
+  `extensions.worktreeConfig` is enabled, writing the worktree config;
+  `--local` otherwise, writing the shared `.git/config`). When the file is
+  absent, nothing is written; when `.git-blame-ignore-revs` is already active
+  in local or worktree config (not cleared by a later `""`), `make hooks`
+  leaves it alone and reports it as already configured without warning; when
+  the file is not a regular file (a symlink or directory, for example,
+  checked at `make hooks` time only) or local or worktree config sets
+  something else (another path, multiple paths without
+  `.git-blame-ignore-revs`, or `""`), `make hooks` warns and leaves the
+  config alone. `make hooks` fails when it cannot read or write
+  `blame.ignoreRevsFile` or `extensions.worktreeConfig`. Once configured,
+  `git blame` fails on any checkout lacking `.git-blame-ignore-revs` (older
+  commits, `git bisect`, or a sibling worktree without
+  `extensions.worktreeConfig`); pass `git blame --no-ignore-revs-file` there.
+  Git silently ignores hashes absent from the clone, so a pull request
+  carrying a commit listed in `.git-blame-ignore-revs` must be merged with a
+  merge commit, never squashed or rebased.
 - The notices run no make target and nothing the work tree supplies: they
   read `devkit.toml` as data, and of `.devkit` only the link, so a
   checkout, merge or rewrite runs no code the branch brings. The gates run
@@ -863,7 +884,13 @@ one is missing or stale. A hook it did not write is never overwritten.
   above) and no clean filter or `ident` attribute applies to a tracked file.
 - `check-hooks` never fails and is silent with `CI=true`. Every worktree of
   a clone shares one hooks directory, so worktrees pinned to different
-  devkit versions report each other's copies as stale.
+  devkit versions report each other's copies as stale. When a regular,
+  non-symlink `.git-blame-ignore-revs` exists and `blame.ignoreRevsFile` is
+  neither set in the clone's local or worktree config nor effective with
+  `.git-blame-ignore-revs` (ignoring transient `command`-scope config), it
+  prints a `NOTE` to run `make hooks`; it emits no blame `NOTE` under layout
+  refusals (the project below the git top level or `core.hooksPath` outside
+  the git directory) or on a git config read error.
 - `git commit --no-verify` and `git push --no-verify` skip the gates once;
   CI stays the backstop. The screens in the hooks and in `make gate` guard
   against state set for another reason or by accident, not against a

@@ -41,11 +41,12 @@ check-devkit: ## verify .devkit links to the pin
 		|| { echo "check-devkit: .devkit does not resolve to $(DEVKIT)" >&2; exit 1; }
 
 # Advisory: says when a hook is missing or differs from what `make hooks`
-# installs from the pinned devkit, and never fails.
+# installs from the pinned devkit, or when .git-blame-ignore-revs is
+# unconfigured, and never fails.
 check-hooks:
 	@"$(DEVKIT)/scripts/hooks.sh" status
 
-hooks: ## install the git hooks (pre-commit: lint-repo; pre-push: lint-repo and test)
+hooks: ## install the git hooks (pre-commit: lint-repo; pre-push: lint-repo and test) and configure blame.ignoreRevsFile when .git-blame-ignore-revs exists
 	@"$(DEVKIT)/scripts/hooks.sh" install
 
 gate: ## run the push gate (lint-repo, test) and record a passing clean HEAD, which pre-push then skips

@@ -1946,6 +1946,343 @@ case_gate_worktree() { # a linked worktree's record is its own
   [[ $rc == 0 && $out != *skipping* ]] && logged "$both"
 }
 
+# blame.ignoreRevsFile configuration and advisory status.
+case_blame_absent() {
+  fresh
+  install
+  [[ $rc == 0 && -z $err && $out != *blame.ignoreRevsFile* ]] || return 1
+  local cfg_rc=0
+  g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || cfg_rc=$?
+  [[ $cfg_rc -eq 1 ]] || return 1
+  status
+  quiet
+}
+case_blame_regular() {
+  fresh
+  echo "line one" >"$clone/blamed"
+  g add blamed
+  g commit -q -m "initial blamed"
+  local first_sha reformat_sha
+  first_sha=$(g rev-parse HEAD)
+  echo "line one reformatted" >"$clone/blamed"
+  g commit -qa -m "reformat blamed"
+  reformat_sha=$(g rev-parse HEAD)
+  printf '%s\n' "$reformat_sha" >"$clone/.git-blame-ignore-revs"
+  g add .git-blame-ignore-revs
+  g commit -q -m "add blame ignore revs"
+  install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+  [[ $(g blame --porcelain blamed | sed -n '1s/ .*//p') == "$first_sha" ]] || return 1
+  install
+  [[ $rc == 0 && -z $err && $out == *"blame.ignoreRevsFile already configured."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile | wc -l) -eq 1 ]] || return 1
+  status
+  quiet
+}
+case_blame_non_regular() {
+  local kind
+  for kind in valid-link dangling-link dir; do
+    fresh
+    install
+    case $kind in
+      valid-link)
+        printf '%s\n' "$(g rev-parse HEAD)" >"$work/case/target"
+        ln -s "$work/case/target" "$clone/.git-blame-ignore-revs"
+        ;;
+      dangling-link)
+        ln -s "$work/case/nowhere" "$clone/.git-blame-ignore-revs"
+        ;;
+      dir)
+        mkdir "$clone/.git-blame-ignore-revs"
+        ;;
+    esac
+    install
+    [[ $rc == 0 && -z $err &&
+      $out == *"WARNING: .git-blame-ignore-revs is not a regular file; leaving blame.ignoreRevsFile alone."* ]] || return 1
+    ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+    status
+    quiet || return 1
+  done
+}
+case_blame_local_overrides() {
+  local mode expected_msg
+  for mode in custom multi empty multi-ours reset-ours; do
+    fresh
+    install
+    printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+    case $mode in
+      custom)
+        g config --local blame.ignoreRevsFile .my-revs
+        expected_msg="WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."
+        ;;
+      multi)
+        g config --local --add blame.ignoreRevsFile .my-revs
+        g config --local --add blame.ignoreRevsFile .other-revs
+        expected_msg="WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."
+        ;;
+      empty)
+        g config --local blame.ignoreRevsFile ""
+        expected_msg="WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."
+        ;;
+      multi-ours)
+        g config --local --add blame.ignoreRevsFile .my-revs
+        g config --local --add blame.ignoreRevsFile .git-blame-ignore-revs
+        expected_msg="blame.ignoreRevsFile already configured."
+        ;;
+      reset-ours)
+        g config --local --add blame.ignoreRevsFile .git-blame-ignore-revs
+        g config --local --add blame.ignoreRevsFile ""
+        expected_msg="WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."
+        ;;
+    esac
+    local before
+    before=$(g config --local --get-all blame.ignoreRevsFile; printf .)
+    install
+    [[ $rc == 0 && -z $err && $out == *"$expected_msg"* ]] || return 1
+    [[ $mode != multi-ours || $out != *"WARNING:"* ]] || return 1
+    g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+    [[ $(g config --local --get-all blame.ignoreRevsFile; printf .) == "$before" ]] || return 1
+    status
+    quiet || return 1
+  done
+}
+case_blame_global() {
+  local global_cfg=$work/case/global-gitconfig
+  # 1. Global custom path, local unset: status emits NOTE, install sets local and leaves global untouched.
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  git config --file "$global_cfg" blame.ignoreRevsFile /other/revs
+  run env GIT_CONFIG_GLOBAL="$global_cfg" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  [[ $rc == 0 && -z $err &&
+    $out == "NOTE: .git-blame-ignore-revs exists, but blame.ignoreRevsFile is not configured in this clone; run 'make hooks' so git blame ignores its commits." ]] || return 1
+  run env GIT_CONFIG_GLOBAL="$global_cfg" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+  [[ $(git config --file "$global_cfg" --get-all blame.ignoreRevsFile) == /other/revs ]] || return 1
+
+  # 2. Global sets .git-blame-ignore-revs, local unset: status silent, install still sets local.
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  git config --file "$global_cfg" blame.ignoreRevsFile .git-blame-ignore-revs
+  run env GIT_CONFIG_GLOBAL="$global_cfg" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  quiet || return 1
+  run env GIT_CONFIG_GLOBAL="$global_cfg" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+
+  # 3. Global sets .git-blame-ignore-revs, local sets "" opt-out: install warns, status silent.
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  git config --file "$global_cfg" blame.ignoreRevsFile .git-blame-ignore-revs
+  g config --local blame.ignoreRevsFile ""
+  run env GIT_CONFIG_GLOBAL="$global_cfg" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  quiet || return 1
+  run env GIT_CONFIG_GLOBAL="$global_cfg" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err &&
+    $out == *"WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."* ]] || return 1
+  g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 &&
+    [[ $(g config --local --get-all blame.ignoreRevsFile; printf .) == $'\n.' ]]
+}
+case_blame_command_scope() {
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  run env GIT_CONFIG_PARAMETERS="'blame.ignoreRevsFile=.git-blame-ignore-revs'" \
+    PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  [[ $rc == 0 && -z $err &&
+    $out == "NOTE: .git-blame-ignore-revs exists, but blame.ignoreRevsFile is not configured in this clone; run 'make hooks' so git blame ignores its commits." ]] || return 1
+  run env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=blame.ignoreRevsFile GIT_CONFIG_VALUE_0=.git-blame-ignore-revs \
+    PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  [[ $rc == 0 && -z $err &&
+    $out == "NOTE: .git-blame-ignore-revs exists, but blame.ignoreRevsFile is not configured in this clone; run 'make hooks' so git blame ignores its commits." ]] || return 1
+  run env GIT_CONFIG_PARAMETERS="'blame.ignoreRevsFile=.git-blame-ignore-revs'" \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=blame.ignoreRevsFile GIT_CONFIG_VALUE_0=.git-blame-ignore-revs \
+    PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+
+  # GIT_CONFIG_PARAMETERS cannot steer extensions.worktreeConfig in either direction.
+  fresh
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  g add .git-blame-ignore-revs
+  g commit -q -m "add ignore file"
+  g worktree add -q "$work/case/wt"
+  run env GIT_CONFIG_PARAMETERS="'extensions.worktreeConfig=true'" \
+    PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+  [[ ! -e $clone/.git/worktrees/wt/config.worktree ]] || return 1
+
+  fresh
+  g config core.repositoryformatversion 1
+  g config extensions.worktreeConfig true
+  g worktree add -q -b wt "$work/case/wt"
+  printf '%s\n' "$(g rev-parse HEAD)" >"$work/case/wt/.git-blame-ignore-revs"
+  run env GIT_CONFIG_PARAMETERS="'extensions.worktreeConfig=false'" \
+    PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(git -C "$work/case/wt" config --worktree --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+
+  # Exported GIT_CONFIG=/dev/null does not hide a pre-existing clone-local override.
+  local val
+  for val in .my-revs ""; do
+    fresh
+    install
+    printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+    g config --local blame.ignoreRevsFile "$val"
+    local before
+    before=$(g config --local --get-all blame.ignoreRevsFile; printf .)
+    run env GIT_CONFIG=/dev/null PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+    quiet || return 1
+    run env GIT_CONFIG=/dev/null PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+    [[ $rc == 0 && -z $err &&
+      $out == *"WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."* ]] || return 1
+    g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+    [[ $(g config --local --get-all blame.ignoreRevsFile; printf .) == "$before" ]] || return 1
+  done
+}
+case_blame_refusal_guards() {
+  fresh
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  g config core.hooksPath "$work/case/shared"
+  install
+  [[ $rc == 1 && -z $out && $err == *"git config core.hooksPath"* ]] || return 1
+  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  status
+  [[ $rc == 0 && -z $err &&
+    $out == "NOTE: core.hooksPath sends this clone's hooks to $work/case/shared, outside its git directory, so devkit's git hooks are not installed; 'make hooks' says what to do." &&
+    $out != *blame.ignoreRevsFile* ]] || return 1
+
+  fresh
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  mkdir "$clone/sub"
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/sub/.git-blame-ignore-revs"
+  run env PROJECT_ROOT="$clone/sub" "$root/scripts/hooks.sh" install
+  [[ $rc == 1 && -z $out && $err == "ERROR: make hooks needs the project at the git top level ($clone); hooks there would do nothing." ]] || return 1
+  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  run env PROJECT_ROOT="$clone/sub" "$root/scripts/hooks.sh" status
+  [[ $rc == 0 && -z $err &&
+    $out == "NOTE: this project is below the git top level ($clone), where devkit's git hooks would do nothing, so they are not installed." &&
+    $out != *blame.ignoreRevsFile* ]]
+}
+case_blame_worktrees() {
+  # Default (no extensions.worktreeConfig): install from linked worktree writes shared .git/config.
+  fresh
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  g add .git-blame-ignore-revs
+  g commit -q -m "add ignore file"
+  g worktree add -q "$work/case/wt"
+  run env PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+  [[ ! -e $clone/.git/worktrees/wt/config.worktree ]] || return 1
+
+  # With extensions.worktreeConfig=true: writes worktree config only; sibling worktree without file keeps working.
+  fresh
+  g config core.repositoryformatversion 1
+  g config extensions.worktreeConfig true
+  g worktree add -q -b wt "$work/case/wt"
+  printf '%s\n' "$(g rev-parse HEAD)" >"$work/case/wt/.git-blame-ignore-revs"
+  run env PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
+  [[ $(git -C "$work/case/wt" config --worktree --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
+  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  run g blame file
+  [[ $rc == 0 && -z $err ]] || return 1
+
+  # When local already has .git-blame-ignore-revs and worktree is unset: already configured without duplicating.
+  git -C "$work/case/wt" config --worktree --unset-all blame.ignoreRevsFile
+  g config --local blame.ignoreRevsFile .git-blame-ignore-revs
+  run env PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err && $out == *"blame.ignoreRevsFile already configured."* ]] || return 1
+  ! git -C "$work/case/wt" config --worktree --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  [[ $(git -C "$work/case/wt" config --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]]
+}
+case_blame_config_error() {
+  # Direct blame_ignore_state read error (exit > 1 from git config) fails install closed and keeps status quiet.
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  local shim=$work/case/shim
+  mkdir -p "$shim"
+  # shellcheck disable=SC2016 # expanded when the shim runs, not here
+  printf '#!/bin/bash\nif [[ $1 == config && " $* " == *" blame.ignoreRevsFile"* ]]; then exit 128; fi\nexec %q "$@"\n' \
+    "$(command -v git)" >"$shim/git"
+  chmod +x "$shim/git"
+  run env PATH="$shim:$PATH" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 1 && $err == *"ERROR: cannot read blame.ignoreRevsFile from git config."* ]] || return 1
+  run env PATH="$shim:$PATH" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  quiet || return 1
+
+  # extensions.worktreeConfig read error (exit > 1 from git config) fails install closed.
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  shim=$work/case/shim
+  mkdir -p "$shim"
+  # shellcheck disable=SC2016 # expanded when the shim runs, not here
+  printf '#!/bin/bash\nif [[ $1 == config && " $* " == *" --local --get --bool extensions.worktreeConfig"* ]]; then exit 128; fi\nexec %q "$@"\n' \
+    "$(command -v git)" >"$shim/git"
+  chmod +x "$shim/git"
+  run env PATH="$shim:$PATH" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 1 && $err == *"ERROR: cannot read extensions.worktreeConfig from git config."* ]] || return 1
+
+  # blame.ignoreRevsFile write error fails install closed.
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  shim=$work/case/shim
+  mkdir -p "$shim"
+  # shellcheck disable=SC2016 # expanded when the shim runs, not here
+  printf '#!/bin/bash\nif [[ $1 == config && " $* " == *" --local blame.ignoreRevsFile .git-blame-ignore-revs"* ]]; then exit 4; fi\nexec %q "$@"\n' \
+    "$(command -v git)" >"$shim/git"
+  chmod +x "$shim/git"
+  run env PATH="$shim:$PATH" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 1 && $err == *"ERROR: cannot set blame.ignoreRevsFile in this clone's git config."* ]]
+}
+case_blame_status_note() {
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  status
+  [[ $rc == 0 && -z $err &&
+    $out == "NOTE: .git-blame-ignore-revs exists, but blame.ignoreRevsFile is not configured in this clone; run 'make hooks' so git blame ignores its commits." &&
+    $out != *$'\n'* ]] || return 1
+  CI=true status
+  quiet || return 1
+  install
+  [[ $rc == 0 && -z $err ]] || return 1
+  status
+  quiet
+}
+case_blame_nocasematch() {
+  local global_cfg=$work/case/global-gitconfig
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  git config --file "$global_cfg" blame.ignoreRevsFile .GIT-BLAME-IGNORE-REVS
+  run env BASHOPTS=nocasematch GIT_CONFIG_GLOBAL="$global_cfg" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  [[ $rc == 0 && -z $err &&
+    $out == "NOTE: .git-blame-ignore-revs exists, but blame.ignoreRevsFile is not configured in this clone; run 'make hooks' so git blame ignores its commits." ]] || return 1
+
+  fresh
+  install
+  printf '%s\n' "$(g rev-parse HEAD)" >"$clone/.git-blame-ignore-revs"
+  g config --local blame.ignoreRevsFile .GIT-BLAME-IGNORE-REVS
+  run env BASHOPTS=nocasematch PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+  [[ $rc == 0 && -z $err &&
+    $out == *"WARNING: blame.ignoreRevsFile is already set in this clone's git config; leaving it alone."* &&
+    $out != *"already configured."* ]] || return 1
+  [[ $(g config --local --get-all blame.ignoreRevsFile) == .GIT-BLAME-IGNORE-REVS ]] || return 1
+  run env BASHOPTS=nocasematch PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+  quiet
+}
+
 t "install writes five executable stamped copies" case_install
 t "a second install changes nothing and says so" case_idempotent
 t "a stale or non-executable copy is refreshed" case_stale_refreshed
@@ -2057,6 +2394,17 @@ t "make gate: outer make flags do not reach the stages" case_gate_outer_flags
 t "make gate warns when the record path is a directory, and exits 0" case_gate_record_directory
 t "make gate records nothing in a reftable repository" case_gate_reftable
 t "make gate's record is per worktree" case_gate_worktree
+t "absent .git-blame-ignore-revs leaves blame.ignoreRevsFile unset and status silent" case_blame_absent
+t "regular .git-blame-ignore-revs configures blame.ignoreRevsFile, ignores listed commit in git blame, and is idempotent" case_blame_regular
+t "symlink or directory at .git-blame-ignore-revs warns and leaves blame.ignoreRevsFile unset" case_blame_non_regular
+t "pre-existing clone-local blame.ignoreRevsFile settings are respected without overwriting" case_blame_local_overrides
+t "global blame.ignoreRevsFile interacts properly with status and install" case_blame_global
+t "transient command-scope blame.ignoreRevsFile is ignored by status and install" case_blame_command_scope
+t "refusal guards block install without configuring blame.ignoreRevsFile and emit no status blame note" case_blame_refusal_guards
+t "linked worktrees configure shared or worktree blame.ignoreRevsFile appropriately" case_blame_worktrees
+t "git config read or write error fails install closed and emits no status blame note" case_blame_config_error
+t "status emits advisory NOTE for unconfigured .git-blame-ignore-revs, silent under CI=true and after install" case_blame_status_note
+t "BASHOPTS=nocasematch does not fold blame.ignoreRevsFile path comparisons" case_blame_nocasematch
 
 [[ $fails == 0 ]] || {
   echo "$fails case(s) failed"
