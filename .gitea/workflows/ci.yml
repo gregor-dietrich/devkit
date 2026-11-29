@@ -13,9 +13,14 @@
 # the shell and python jobs' unprivileged legs run their parts as a user
 # created for the leg, which takes the sealed caches' non-root paths that root
 # never takes (#95, #203): the floor and python parts are the ones that run the
-# real sealed uv. No job needs the checkout's token (lint-repo's release fetch
-# sets its own header, and every test remote is local), so no checkout leaves it
-# for later steps.
+# real sealed uv. The long steps carry a timeout-minutes of their own, at least
+# twice the step's slowest recent run (java about 40 minutes, shell about 16): a
+# backstop behind tests/run.sh's per-check limit for the test steps, and the
+# only bound for make lint-repo and make audit (#266). It is on the step because
+# act_runner enforces a step's timeout-minutes and only logs a job's; the other
+# setup steps stay bounded by the runner's own timeout alone. No job needs the checkout's token
+# (lint-repo's release fetch sets its own header, and every test remote is
+# local), so no checkout leaves it for later steps.
 # Accepted risk: the runner may share one tool cache across jobs, as
 # act_runner's container mode does by default (not checked on this runner). If
 # it does, root in a pull request's job can replace the node setup-node cached,
@@ -64,6 +69,7 @@ jobs:
             "Authorization: Basic $(printf 'ci:%s' "$TOKEN" | base64 -w0)"
           ./devkitw path
       - run: make lint-repo GATES=${{ matrix.gates }}
+        timeout-minutes: 15
 
   audit:
     runs-on: ubuntu-latest
@@ -77,6 +83,7 @@ jobs:
           check-latest: true # not an older 22.x the runner has cached
       - run: apt-get update -qq && apt-get install -y -qq make
       - run: make audit
+        timeout-minutes: 10
 
   shell:
     runs-on: ubuntu-latest
@@ -92,13 +99,15 @@ jobs:
         with:
           node-version: "22" # the newest 22.x, at or above engines.node in markdown/ and jscpd/package.json
           check-latest: true # not an older 22.x the runner has cached
-      - run: apt-get update -qq && apt-get install -y -qq make shellcheck procps python3-venv # make: hooks_test; procps: pgrep, ps for kill_test; python3-venv: the floor part's uv bootstrap
+      - run: apt-get update -qq && apt-get install -y -qq make shellcheck procps python3-venv # make: hooks_test; procps: pgrep, pkill, ps for kill_test and tests/run.sh; python3-venv: the floor part's uv bootstrap
       - run: tests/run.sh shell floor
         if: matrix.user == 'root'
+        timeout-minutes: 45
       # runuser keeps the environment but makes HOME the user's own; PATH is passed on explicitly, in
       # case login.defs has runuser reset it, so the user finds setup-node's node.
       - name: tests/run.sh shell floor, as an unprivileged user
         if: matrix.user == 'unprivileged'
+        timeout-minutes: 45
         run: |
           useradd -m ci
           chown -R ci: .
@@ -120,6 +129,7 @@ jobs:
           node-version: "22" # the newest 22.x, at or above markdown/package.json's engines.node
           check-latest: true # not an older 22.x the runner has cached
       - run: tests/run.sh java
+        timeout-minutes: 90
 
   python:
     runs-on: ubuntu-latest
@@ -141,9 +151,11 @@ jobs:
       - run: apt-get update -qq && apt-get install -y -qq python3-venv # the bootstrap's throwaway venv
       - run: tests/run.sh python
         if: matrix.user == 'root'
+        timeout-minutes: 20
       # As the shell job's unprivileged leg: HOME becomes the user's, PATH finds setup-node's node (jscpd).
       - name: tests/run.sh python, as an unprivileged user
         if: matrix.user == 'unprivileged'
+        timeout-minutes: 20
         run: |
           useradd -m ci
           chown -R ci: .

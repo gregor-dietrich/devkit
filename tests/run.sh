@@ -5,9 +5,13 @@
 # order, whatever the command line's: floor follows python, whose first make
 # install must bootstrap uv. floor, java and python share one temp dir (TMPDIR
 # is honoured); java and python also share the tree under test, published once
-# by whichever runs first.
+# by whichever runs first. A check still running after check_limit seconds ends
+# as a timed-out FAIL that prints the make output its make_says calls had
+# captured, and ends the run.
 #   shell  that PARENTS (scripts/java/parent_check.py) lists two or more
-#          existing files, shellcheck every script, that every
+#          existing files, that a check outliving check_limit ends the run as
+#          timed out, prints what make printed and leaves no process behind
+#          (check_times_out), shellcheck every script, that every
 #          tests/*_test.sh setting GIT_CONFIG_GLOBAL points it at its own
 #          $work/gitconfig, keeps the caller's git template, XDG git files and
 #          system attributes out and git's automatic gc and maintenance off
@@ -97,7 +101,7 @@
 #          tests/release_snippet_test.sh fails there too), make, shellcheck,
 #          ssh-keygen (OpenSSH 8.1
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
-#          (pgrep, ps), tar, sha256sum or shasum,
+#          (pgrep, pkill, ps), tar, sha256sum or shasum,
 #          python3 >= 3.11, and node (at or above engines.node in
 #          markdown/package.json and jscpd/package.json) with npm, which
 #          installs markdownlint-cli and jscpd from the npm registry on
@@ -109,10 +113,9 @@
 #          newest stable, for the anchored-match gate that runs on the
 #          project's Python; a check fails when the pinned uv lists a newer
 #          stable minor), check each version, compile every scripts/**/*.py
-#          and tests/*.py under each, and run every shell-part test (not
-#          the shellcheck run, not the parent checks) under each. uv uses an
-#          installed CPython of the minor before it downloads one. The floor's
-#          isolation: no uv
+#          and tests/*.py under each, and run every shell-part test (the
+#          shell_tests files) under each. uv uses an installed CPython of the
+#          minor before it downloads one. The floor's isolation: no uv
 #          configuration file (--no-config: the venvs are made under the temp
 #          dir, where uv would otherwise read a uv.toml from a parent
 #          directory), XDG_*, the
@@ -255,7 +258,7 @@
 #          another Node version, naming both.
 #          audit runs only without an NVD key, where it must refuse to
 #          start; kill not at all here (the shell part tests it). Needs
-#          JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
+#          procps (ps, pkill), JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
 #          and ssh-keygen (OpenSSH 8.1 or later), to sign and verify the tag,
 #          curl, tar, sha256sum or shasum, node with npm and the network (the
 #          default DEVKIT_MAVEN_MIRROR list, of which Maven Central alone
@@ -305,8 +308,8 @@
 #          ONLY=packages/app tests app alone, lint
 #          ONLY=packages/app passes over a format break in core that lint
 #          fails, and JUNIT_DIR=reports writes one report per member into the
-#          project. Needs git >= 2.36 (SSH signing; lint-secrets' remerge),
-#          make, ssh-keygen (OpenSSH 8.1 or later), python3 >= 3.11 with venv
+#          project. Needs procps (ps, pkill), git >= 2.36 (SSH signing;
+#          lint-secrets' remerge), make, ssh-keygen (OpenSSH 8.1 or later), python3 >= 3.11 with venv
 #          and pip, curl, tar, sha256sum or shasum and the network (PyPI, its
 #          advisory API, api.osv.dev, github.com, and uv's Python downloads
 #          when no CPython of the pin is installed), and node with npm for
@@ -323,22 +326,109 @@ shopt -s globstar
 root=$(cd "$(dirname "$0")/.." && pwd)
 fails=0
 # Set by prepare and publish, which skip when they are set, so none may come from the caller's environment.
-work='' label_prefix='' tag='' bare='' commit=''
+work='' label_prefix='' tag='' bare='' commit='' check_dir=''
 newest_python=3.15 # the newest stable CPython; floor_newest_stable fails when the pinned uv offers a newer one
+# Seconds a check may run, then its process tree gets TERM and, check_grace seconds later, KILL. The slowest check
+# takes about 40 s on a developer machine and a CI runner is a few times slower, so this is generous: a check beyond
+# it is hung, and ending the run beats holding it open for hours.
+check_limit=600 check_grace=10
 # shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
 . "$root/scripts/lib/tree.sh"
 
 uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # the caches are read-only, directories too
-check() { # check LABEL COMMAND...: run COMMAND and report how it went
-  local label=$1 start=$SECONDS rc=0
+# The parent of every check's scratch directory (check_dir), removed at exit with $work. Only this shell cleans up: a
+# subshell signalled before it resets its traps (the watchdog, when check ends the check at once) runs the inherited one.
+# check's watchdog needs both, and without them it fails silently (a check would wait out check_limit).
+{ command -v ps && command -v pkill; } >/dev/null || {
+  echo "ERROR: tests/run.sh needs procps (ps, pkill)." >&2
+  exit 1
+}
+checks=$(mktemp -d) self=$$
+cleanup() { [[ $BASHPID != "$self" ]] || uncache ${work:+"$work"} "$checks"; }
+trap cleanup EXIT
+
+# descendants PID...: the given pids and every process below them, from the ps table (POSIX ps options, as procps
+# and macOS take them), each parent before its children. The roots print even when ps fails.
+descendants() {
+  ps -A -o pid= -o ppid= | awk -v roots="$*" '
+    { kids[$2] = kids[$2] " " $1 }
+    END {
+      n = split(roots, q, " ")
+      for (i = 1; i <= n; i++) {
+        print q[i]
+        m = split(kids[q[i]], c, " ")
+        for (j = 1; j <= m; j++) q[++n] = c[j]
+      }
+    }'
+}
+
+# make_logs DIR: the files make_says wrote into DIR, one per make run, in order.
+make_logs() { compgen -G "$1/make.*" || :; }
+
+# check_watchdog PARENT PID DIR: after check_limit seconds, TERM the check job PID and what it started (all at once),
+# then KILL what remains check_grace seconds later. It stays in run.sh's process group, so the tree is found by parent
+# pids: a process that detaches (setsid, a double fork that reparents it to init) is out of reach. The sleeps are
+# waited for, so a TERM to the watchdog ends its sleep with it. It leaves when PARENT, the shell running check, is
+# gone, so an orphan watchdog signals nothing. Accepted: the KILL pass signals the pids it remembered from the TERM
+# pass, and one of them could be reused within check_grace (a pid counter wrapping in seconds). Errexit is inherited:
+# nothing here may end it early.
+check_watchdog() {
+  local parent=$1 pid=$2 dir=$3 tree
+  # Kills the watchdog's children (its sleep), whichever has started, and reaps them.
+  trap 'pkill -P "$BASHPID" 2>/dev/null || :; wait; exit 0' TERM INT
+  sleep "$check_limit" &
+  wait
+  : >"$dir/timed_out" || :
+  kill -0 "$parent" 2>/dev/null || exit 0
+  tree=$(descendants "$pid") || : # what TERM orphans to init is only found again through this list
+  # shellcheck disable=SC2086 # a list of pids
+  kill -TERM $tree 2>/dev/null || :
+  sleep "$check_grace" &
+  wait
+  kill -0 "$parent" 2>/dev/null || exit 0
+  # shellcheck disable=SC2046,SC2086 # lists of pids
+  kill -KILL $(descendants $tree) 2>/dev/null || :
+}
+
+check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds and report how it went
+  local label=$1 start=$SECONDS rc=0 dir pid watch parent=$BASHPID files i
   shift
-  "$@" || rc=$?
+  dir=$(mktemp -d "$checks/check.XXXXXX")
+  # In run.sh's own process group, so a Ctrl-C, Ctrl-Z, Ctrl-\ or hangup reaches the check as it always did. Without
+  # job control bash makes an asynchronous job ignore INT and QUIT, which a function COMMAND would keep (it would run
+  # on after a Ctrl-C), so the job restores them. COMMAND runs on the left of ||, as it did when check ran it
+  # directly, so errexit stays off inside it.
+  { trap - INT QUIT; check_dir=$dir "$@" || exit $?; } &
+  pid=$!
+  check_watchdog "$parent" "$pid" "$dir" &
+  watch=$!
+  wait "$pid" 2>/dev/null || rc=$?
+  if [[ -e $dir/timed_out ]]; then
+    wait "$watch" 2>/dev/null || : # it ends after its KILL pass
+    rc=timeout
+  else
+    kill "$watch" 2>/dev/null || : # the watchdog ends its own sleep
+    wait "$watch" 2>/dev/null || :
+  fi
   if [[ $rc == 0 ]]; then
     echo "PASS ${label_prefix-}$label ($((SECONDS - start))s)"
+  elif [[ $rc == timeout ]]; then
+    echo "FAIL ${label_prefix-}$label (timed out after ${check_limit}s)"
+    fails=$((fails + 1))
+    # What the check's make_says calls had captured by then, one run after the other.
+    mapfile -t files < <(make_logs "$dir")
+    for i in "${!files[@]}"; do
+      printf '    -- make run %d\n' "$((i + 1))"
+      sed 's/^/    /' "${files[i]}"
+    done
+    echo "The run stops at the first timed-out check ($fails failed so far)."
+    rm -rf "$dir"
+    exit 1
   else
     echo "FAIL ${label_prefix-}$label (exit $rc, $((SECONDS - start))s)"
     fails=$((fails + 1))
   fi
+  rm -rf "$dir"
 }
 
 # git_isolated [FILE...]: each test file (default: every tests/*_test.sh) that sets GIT_CONFIG_GLOBAL
@@ -437,10 +527,45 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "git tooling tests" "$root/tests/git_tooling_test.sh"
 }
 
+# check_times_out: a check that outlives check_limit ends the run with a timed-out FAIL that prints what the check's
+# make_says had captured, and leaves no process of the check (its JVM stand-in, built as in kill_test.sh, which ignores
+# TERM so that the KILL pass is what ends it) or watchdog behind.
+check_times_out() {
+  (
+    # shellcheck disable=SC2030 # the subshell counts its own fails, which the checks inside it add to
+    local dir out rc=0 start=$SECONDS fails=0 check_limit=2 check_grace=2 found self=$BASHPID
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/devkit-timeout.XXXXXX")
+    # Guarded as cleanup is: the checks' watchdogs, signalled early, would run the inherited trap.
+    trap '[[ $BASHPID != "$self" ]] || { pkill -KILL -f "$dir" 2>/dev/null || :; rm -rf "$dir"; }' EXIT
+    mkdir "$dir/bin"
+    ln -s "$(command -v sleep)" "$dir/bin/java"
+    # The stand-in ignores TERM and its parent does not, so TERM orphans it and only the remembered list finds it.
+    printf 'all:\n\t@echo marker-line\n\t@bash -c '\''(trap "" TERM; exec "%s/bin/java" 300) & wait'\''\n' "$dir" >"$dir/Makefile"
+    out=$(check "stuck" make_says pass "$dir" all) || rc=$?
+    [[ $rc == 1 && $out == *"FAIL stuck (timed out after 2s)"* && $out == *"-- make run 1"* && $out == *"    marker-line"* &&
+      $out == *"stops at the first timed-out check (1 failed so far)"* ]] || {
+      printf '%s\n(status %s)\n' "$out" "$rc"
+      exit 1
+    }
+    ((SECONDS - start < 30)) || { echo "returned after $((SECONDS - start))s"; exit 1; }
+    found=0
+    pgrep -f "$dir" >/dev/null || found=$?
+    [[ $found == 1 ]] || { echo "pgrep -f $dir exited $found: a process naming it survived, or pgrep failed"; exit 1; }
+    # A check that ends in time leaves no watchdog behind (a limit no other sleep has).
+    fails=0 check_limit=7331
+    check "quick" true >"$dir/out"
+    [[ $(<"$dir/out") == "PASS quick "* && $fails == 0 ]] || { cat "$dir/out"; exit 1; }
+    found=0
+    pgrep -fx "sleep 7331" >/dev/null || found=$?
+    [[ $found == 1 ]] || { echo "pgrep exited $found: a watchdog survived a check that passed, or pgrep failed"; exit 1; }
+  )
+}
+
 shell_part() {
   local poms
   check "parent: PARENTS in parent_check.py parses to two or more existing parent POMs" parent_poms_parse
   mapfile -t poms < <(parent_poms)
+  check "run.sh: a check that outlives its limit ends the run as timed out, prints what make printed, and leaves no process behind" check_times_out
   check "shellcheck" shellcheck_all
   check "tests: every test that sets GIT_CONFIG_GLOBAL points it at its own \$work/gitconfig and keeps the caller's git template, XDG git files and system attributes out and git's automatic gc and maintenance off" git_isolated
   check "tests: the git isolation check rejects a test that keeps GIT_TEMPLATE_DIR" \
@@ -1061,8 +1186,17 @@ unchanged() {
 }
 
 make_says() { # make_says pass|fail DIR TARGET TEXT...: make TARGET ends so, saying each TEXT
-  local out ended=pass text
-  out=$(make --no-print-directory -C "$2" "$3" 2>&1) || ended=fail
+  local out ended=pass text log files=()
+  # Inside check the output stays in its check_dir, where a timed-out check's output can still be read.
+  if [[ -n $check_dir ]]; then
+    mapfile -t files < <(make_logs "$check_dir")
+    printf -v log '%s/make.%04d' "$check_dir" "${#files[@]}"
+  else
+    log=$(mktemp "${TMPDIR:-/tmp}/devkit-make.XXXXXX")
+  fi
+  make --no-print-directory -C "$2" "$3" >"$log" 2>&1 || ended=fail
+  out=$(<"$log")
+  [[ -n $check_dir ]] || rm -f "$log"
   for text in "${@:4}"; do [[ $out == *"$text"* ]] || ended="$ended, without '$text'"; done
   [[ $ended == "$1" ]] || {
     printf '%s\n' "$out"
@@ -2116,7 +2250,6 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
 prepare() { # once per run: the temp dir and a clean environment
   [[ -z $work ]] || return 0
   work=$(mktemp -d) tag=v$(parent_version "$root") bare=$work/devkit.git
-  trap 'uncache "$work"' EXIT
   clean_env
   # No system or user git attributes either (a machine-wide merge=union would resolve the conflict test's merge).
   mkdir "$work/xdg-config"
@@ -2129,6 +2262,7 @@ prepare() { # once per run: the temp dir and a clean environment
 isolated() { # isolated COMMAND...: run COMMAND in a subshell, so that no later part inherits its environment; $work/fails carries the count back
   (
     "$@"
+    # shellcheck disable=SC2031 # check_times_out's subshell keeps its own fails
     echo "$fails" >"$work/fails"
   )
   fails=$(<"$work/fails")
