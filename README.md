@@ -252,7 +252,8 @@ A bump of `quarkus.platform.version` also regenerates
 `java/config/findsecbugs-crlf-jboss-logging.txt`, as the comment in
 `java/parent/pom.xml` beside the sinks property describes, whenever the log
 types gained methods. A bump of `vaadin.version` also moves
-`vaadin.node.version` to the new release's `FrontendTools.DEFAULT_NODE_VERSION`.
+`vaadin.node.version` to the new release's `FrontendTools.DEFAULT_NODE_VERSION`;
+the java part of `tests/run.sh` fails when the two disagree.
 
 A bump of the `jscpd/` closure can change the tokens jscpd counts for a
 clone, and so push a consumer's accepted pair past its `max-tokens` without

@@ -22,7 +22,7 @@
 #          tests/markdown_test.sh, tests/hooks_test.sh,
 #          tests/uv_project_test.sh, tests/get_uv_test.sh,
 #          tests/pinned_maven_test.sh, tests/mvn_checked_test.sh,
-#          tests/formatter_lockfile_test.sh,
+#          tests/formatter_lockfile_test.sh, tests/vaadin_node_version_test.sh,
 #          tests/sealed_dir_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
@@ -109,9 +109,10 @@
 #          newest stable, for the anchored-match gate that runs on the
 #          project's Python; a check fails when the pinned uv lists a newer
 #          stable minor), check each version, compile every scripts/**/*.py
-#          under each, and run every shell-part test (not the shellcheck run,
-#          not the parent checks) under each. uv uses an installed CPython of
-#          the minor before it downloads one. The floor's isolation: no uv
+#          and tests/*.py under each, and run every shell-part test (not
+#          the shellcheck run, not the parent checks) under each. uv uses an
+#          installed CPython of the minor before it downloads one. The floor's
+#          isolation: no uv
 #          configuration file (--no-config: the venvs are made under the temp
 #          dir, where uv would otherwise read a uv.toml from a parent
 #          directory), XDG_*, the
@@ -245,7 +246,13 @@
 #          of the formatter version the parent pins, whose lockfile
 #          spotless-lib-extra (from ~/.m2, after the fixtures ran) embeds
 #          (scripts/java/formatter_lockfile.py), so that a bump of
-#          eclipse-formatter.version without make maven-checksums fails.
+#          eclipse-formatter.version without make maven-checksums fails. Expect
+#          vaadin.node.version in java/vaadin/pom.xml to be the
+#          FrontendTools.DEFAULT_NODE_VERSION that javap reads from the
+#          flow-build-tools shaded jar the committed checksums list (in ~/.m2
+#          after the fixtures ran, its SHA-256 verified;
+#          tests/vaadin_node_version.py), and the check to fail on a copy with
+#          another Node version, naming both.
 #          audit runs only without an NVD key, where it must refuse to
 #          start; kill not at all here (the shell part tests it). Needs
 #          JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
@@ -399,6 +406,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "kill tests" "$root/tests/kill_test.sh"
   check "check_frontend_deps tests" "$root/tests/check_frontend_deps_test.sh"
   check "formatter_lockfile tests" "$root/tests/formatter_lockfile_test.sh"
+  check "vaadin_node_version tests" "$root/tests/vaadin_node_version_test.sh"
   check "parent_check tests" "$root/tests/parent_check_test.sh"
   check "check_pins tests" "$root/tests/check_pins_test.sh"
   check "check_decisions tests" "$root/tests/check_decisions_test.sh"
@@ -2318,6 +2326,10 @@ java_part() {
     spotbugs_exclusions_match "$root/java/parent/pom.xml" "$HOME/.m2/repository"
   check "parent: the committed checksums list the artifacts of the formatter version Spotless runs, whose lockfile spotless-lib-extra embeds" \
     python3 -I "$root/scripts/java/formatter_lockfile.py" "$root/java/parent/pom.xml" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256"
+  check "vaadin parent: vaadin.node.version is the pinned Vaadin's FrontendTools.DEFAULT_NODE_VERSION" \
+    vaadin_node_version
+  check "vaadin parent: the Node version check rejects another vaadin.node.version, naming both" \
+    vaadin_node_reject
   out_of_reactor
   check "java-multimodule: a dependency under a groupId that only starts with the project's is still license-checked, by every make test until an override declares its license" \
     foreign_group
@@ -2327,6 +2339,28 @@ java_part() {
   check "java-monolith: each Checkstyle case reports the rules its directory names and nothing else, the allowed forms pass, and the documented test exemptions pass the ConsoleOutput, LogManager, FinalLocalVariable and FinalParameters cases" \
     checkstyle_cases
   negatives
+}
+
+# vaadin_node_version [POM]: vaadin.node.version of POM (default java/vaadin/pom.xml) is the
+# FrontendTools.DEFAULT_NODE_VERSION of the flow-build-tools shaded jar checksums.sha256 lists. The
+# listing is the union of the fixtures' closures (java-quarkus' ui, through its Quarkus deployment
+# route: vaadin-quarkus-deployment -> flow-plugin-base -> flow-build-tools:shaded) and the
+# production plugin's closure scripts/maven_checksums.sh resolves (vaadin-maven-plugin:help), so
+# exactly one such line means both routes agree. The helper also verifies the jar's hash.
+vaadin_node_version() {
+  python3 -I "$root/tests/vaadin_node_version.py" "${1:-$root/java/vaadin/pom.xml}" "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository"
+}
+
+# vaadin_node_reject: vaadin_node_version fails on a copy of java/vaadin/pom.xml with another Node, naming it and the default.
+vaadin_node_reject() {
+  local copy=$work/vaadin-node-pom.xml out
+  sed 's|<vaadin.node.version>[^<]*<|<vaadin.node.version>v0.0.0<|' "$root/java/vaadin/pom.xml" >"$copy" &&
+    ! cmp -s "$copy" "$root/java/vaadin/pom.xml" || return
+  if out=$(vaadin_node_version "$copy" 2>&1); then
+    echo "vaadin_node_version passed with vaadin.node.version v0.0.0"
+    return 1
+  fi
+  [[ $out == *"vaadin.node.version is v0.0.0, but flow-build-tools "*" defaults to v"* ]] || { printf '%s\n' "$out"; return 1; }
 }
 
 flattened() { # flattened DIR: DIR holds installed poms, none naming a devkit parent (groupId de.vptr.devkit) or an unresolved ${...}
@@ -2840,7 +2874,7 @@ floor_venv() { # floor_venv VERSION DIR: a CPython VERSION venv at DIR, whose py
 }
 
 compile_helpers() { # every Python helper compiles under the python3 on PATH, writing no bytecode
-  python3 -I -c 'import sys; [compile(open(f, "rb").read(), f, "exec") for f in sys.argv[1:]]' "$root"/scripts/**/*.py
+  python3 -I -c 'import sys; [compile(open(f, "rb").read(), f, "exec") for f in sys.argv[1:]]' "$root"/scripts/**/*.py "$root"/tests/*.py
 }
 
 floor_newest_stable() { # the pinned uv offers no stable CPython minor newer than $newest_python
@@ -2870,11 +2904,11 @@ floor_checks() {
   cd "$work"
   check "floor: the pinned uv offers no stable CPython newer than $newest_python" floor_newest_stable
   if floor_venv 3.11 "$work/floor-venv"; then
-    PATH=$work/floor-venv/bin:$PATH label_prefix='python3 3.11: ' check "scripts/**/*.py compile" compile_helpers
+    PATH=$work/floor-venv/bin:$PATH label_prefix='python3 3.11: ' check "scripts/**/*.py and tests/*.py compile" compile_helpers
     PATH=$work/floor-venv/bin:$PATH label_prefix='python3 3.11: ' shell_tests
   fi
   if floor_venv "$newest_python" "$work/newest-venv"; then
-    PATH=$work/newest-venv/bin:$PATH label_prefix="python3 $newest_python: " check "scripts/**/*.py compile" compile_helpers
+    PATH=$work/newest-venv/bin:$PATH label_prefix="python3 $newest_python: " check "scripts/**/*.py and tests/*.py compile" compile_helpers
     PATH=$work/newest-venv/bin:$PATH label_prefix="python3 $newest_python: " shell_tests
   fi
 }

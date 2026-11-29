@@ -16,7 +16,7 @@ break a gate silently.
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*` and `maven_checksums.sh`, devkit's own `make audit` and `make maven-checksums`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests it runs, and the consumer fixtures in `fixtures/` |
+| `tests/` | `run.sh`, the shell tests and Python helpers it runs, and the consumer fixtures in `fixtures/` |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
 ## Rules
