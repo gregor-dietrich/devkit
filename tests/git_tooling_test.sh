@@ -4,16 +4,20 @@
 # file in the reset's way, leaving origin untouched, and otherwise resets and
 # pushes it; rebase rebases locally and leaves the remote alone.
 # Per case, a fresh bare origin and a clone of it; git reads no user or system
-# config. Prints PASS/FAIL per case.
+# config, ignore or attributes file, and not the caller's template directory,
+# and runs no automatic gc or maintenance. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
-unset $(git rev-parse --local-env-vars) CI REVISION GIT_CEILING_DIRECTORIES SSH_AUTH_SOCK
+unset $(git rev-parse --local-env-vars) CI REVISION GIT_CEILING_DIRECTORIES SSH_AUTH_SOCK GIT_TEMPLATE_DIR
 export HOME=$work/home GIT_CONFIG_NOSYSTEM=1
-export GIT_CONFIG_GLOBAL=$HOME/.gitconfig # never the caller's, nor XDG's
+export GIT_CONFIG_GLOBAL=$work/gitconfig # never the caller's, nor XDG's
+git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
+git config --file "$work/gitconfig" gc.auto 0
+export GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=$work/xdg-config
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 export LC_ALL=C

@@ -36,5 +36,11 @@ expect "api gui" gui "api gui" "ERROR: ONLY api\\ gui contains whitespace; separ
 expect "api gui" gui $'api\ngui' "ERROR: ONLY \$'api\\ngui' contains whitespace; separate MODULES entries with commas only. (exit 1)"
 expect "api gui" gui "api, gui" "ERROR: ONLY api\\,\\ gui contains whitespace; separate MODULES entries with commas only. (exit 1)"
 expect "api gui" gui "gui,gui/,api,:gui" "gui,api|gui api|true"
+# Nested module directories: an entry is the whole MODULES path, spelled as -pl takes it.
+expect "modules/api modules/gui" modules/gui "" "|modules/api modules/gui|true"
+expect "modules/api modules/gui" modules/gui "modules/api" "modules/api|modules/api|false"
+expect "modules/api modules/gui" modules/gui "./modules/gui/,:modules/api" "modules/gui,modules/api|modules/gui modules/api|true"
+expect "modules/api modules/gui" modules/gui "api" "ERROR: ONLY entry 'api' is not one of MODULES (modules/api modules/gui). (exit 1)"
+expect "modules/api modules/gui" modules/gui "modules" "ERROR: ONLY entry 'modules' is not one of MODULES (modules/api modules/gui). (exit 1)"
 
 [[ $fails == 0 ]]

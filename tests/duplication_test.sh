@@ -20,8 +20,11 @@ export DEVKIT=$root
 node_closure "$root/jscpd" jscpd "duplication tests" >/dev/null
 jscpd=$NODE_TOOL
 # shellcheck disable=SC2046 # one argument per variable name
-unset $(git rev-parse --local-env-vars) XDG_CONFIG_HOME
-export XDG_CACHE_HOME=$work/cache GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset $(git rev-parse --local-env-vars) GIT_TEMPLATE_DIR
+export XDG_CACHE_HOME=$work/cache GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
+git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
+git config --file "$work/gitconfig" gc.auto 0
+export GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=$work/xdg-config
 export PROJECT_ROOT=$work/proj
 proj=$PROJECT_ROOT fails=0
 
@@ -211,7 +214,7 @@ expect "a .ignore above the project does not apply" 1 run "$jscpd" -- "$clone"
 rm "$work/.ignore"
 mkdir -p "$work/home/.config/git" "$work/xdg/git"
 echo b.py | tee "$work/home/.config/git/ignore" >"$work/xdg/git/ignore"
-HOME=$work/home expect "the user's git excludes in HOME do not apply" 1 run "$jscpd" -- "$clone"
+HOME=$work/home XDG_CONFIG_HOME='' expect "the user's git excludes in HOME do not apply" 1 run "$jscpd" -- "$clone"
 XDG_CONFIG_HOME=$work/xdg expect "the user's git excludes in XDG_CONFIG_HOME do not apply" 1 run "$jscpd" -- "$clone"
 NODE_OPTIONS="--require=$work/missing.js" expect "NODE_OPTIONS does not reach jscpd's Node.js" 1 run "$jscpd" -- "$clone"
 echo b.py >"$proj/.gitignore"

@@ -14,9 +14,12 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 trap 'uncache "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
-unset $(git rev-parse --local-env-vars) GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+unset $(git rev-parse --local-env-vars) GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML GIT_TEMPLATE_DIR
 export HOME=$work/home XDG_CACHE_HOME=$work/cache GIT_CEILING_DIRECTORIES=$work
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 # no signing, no hooks from the user
+export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1 # no signing, no hooks from the user
+git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
+git config --file "$work/gitconfig" gc.auto 0
+export GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=$work/xdg-config
 export GIT_AUTHOR_NAME=devkit GIT_AUTHOR_EMAIL=devkit@example.invalid
 export GIT_COMMITTER_NAME=devkit GIT_COMMITTER_EMAIL=devkit@example.invalid
 export LOG=$work/log # every stub and the fake gitleaks append a line here

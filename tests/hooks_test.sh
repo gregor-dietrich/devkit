@@ -4,7 +4,8 @@
 # a pin, .devkit linking to it, and a Makefile whose lint-repo and test
 # targets log to $HOOK_LOG, fail when FAIL names them, and test also runs the
 # shell code in DURING. DEVKIT is this repository; git reads no user or system
-# config. Prints PASS/FAIL per case.
+# config, ignore or attributes file, and not the caller's template directory,
+# and runs no automatic gc or maintenance. Prints PASS/FAIL per case.
 set -euo pipefail
 # An inherited shell function could replace git or any command of the cases' own
 # calls, so it goes before the first external command.
@@ -19,11 +20,14 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
-unset $(git rev-parse --local-env-vars) CI FAIL GIT_CEILING_DIRECTORIES
+unset $(git rev-parse --local-env-vars) CI FAIL GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR
 # What the hooks and make gate react to: an ambient one would change the cases.
 unset ONLY MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS PYTEST_ADDOPTS PYTEST_PLUGINS COVERAGE_RCFILE COVERAGE_FORCE_CONFIG PYTHONOPTIMIZE MAVEN_SKIP_RC BASH_ENV \
   X Y D SEL NOPE F d p r MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEFILES
-export HOME=$work/home GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export HOME=$work/home GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
+git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
+git config --file "$work/gitconfig" gc.auto 0
+export GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=$work/xdg-config
 export GIT_AUTHOR_NAME=devkit GIT_AUTHOR_EMAIL=devkit@example.invalid
 export GIT_COMMITTER_NAME=devkit GIT_COMMITTER_EMAIL=devkit@example.invalid
 export DEVKIT=$root HOOK_LOG=$work/hook.log LC_ALL=C
@@ -1542,7 +1546,11 @@ case_gate_ident() { # ident collapses $Id: sha $ to $Id$, so a same-size edit in
   rm "$clone/file" && g checkout -q -- file
   # shellcheck disable=SC2016 # the literal keyword
   [[ $(<"$clone/file") == '$Id: '*' $' ]] || return 1
-  sed -i 's/[0-9a-f]\{40\}/0000000000000000000000000000000000000000/' "$clone/file"
+  local before
+  before=$(<"$clone/file")
+  # -i.bak: BSD sed takes the word after a bare -i as the backup suffix.
+  sed -i.bak 's/[0-9a-f]\{40\}/0000000000000000000000000000000000000000/' "$clone/file" && rm "$clone/file.bak"
+  [[ $(<"$clone/file") != "$before" ]] || return 1 # the same-size edit happened
   [[ -z $(g --no-optional-locks status --porcelain) ]] || return 1
   norecord "git reads tracked files through a clean filter or the ident attribute (it can hide an edit): ident attribute"
 }

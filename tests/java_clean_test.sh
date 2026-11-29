@@ -7,7 +7,8 @@
 # sources it must keep: for a monolith whose frontend is the project root, for
 # MODULES whose frontend is gui, and for the same MODULES with ONLY=api, which
 # must remove api's logs only, keep gui's logs and frontend output, and pass
-# -pl api to mvn (the whole-reactor cases pass no -pl). A curl stub that fails
+# -pl api to mvn (the whole-reactor cases pass no -pl), and the last two again
+# with the modules nested (modules/api, modules/gui). A curl stub that fails
 # sits first on PATH, so a drift of the cache layout from the pin cannot reach
 # the network (the case would fail). Prints PASS/FAIL per path. No Maven, no
 # network.
@@ -97,5 +98,7 @@ run_case() {
 run_case monolith . "" ""
 run_case modules gui "api gui" ""
 run_case only-api gui "api gui" api
+run_case nested modules/gui "modules/api modules/gui" ""
+run_case nested-only-api modules/gui "modules/api modules/gui" modules/api
 
 [[ $fails == 0 ]]

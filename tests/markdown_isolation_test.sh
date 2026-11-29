@@ -11,8 +11,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
-unset $(git rev-parse --local-env-vars) $(compgen -e | grep -i '^markdownlint_' || :)
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset $(git rev-parse --local-env-vars) $(compgen -e | grep -i '^markdownlint_' || :) GIT_TEMPLATE_DIR
+export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
+git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
+git config --file "$work/gitconfig" gc.auto 0
+export GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=$work/xdg-config
 export GIT_AUTHOR_NAME=devkit GIT_AUTHOR_EMAIL=devkit@example.invalid
 export GIT_COMMITTER_NAME=devkit GIT_COMMITTER_EMAIL=devkit@example.invalid
 proj=$work/proj fails=0 extra=()

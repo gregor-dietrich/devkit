@@ -7,7 +7,8 @@
 # public key (one case uses a copy of the real devkitw instead); the snippet
 # signs with that key through DEVKIT_RELEASE_KEY, passing the signing format
 # and key itself. git reads no user or system config, ignore or attributes
-# file, and not the caller's template directory. Prints PASS/FAIL per case.
+# file, and not the caller's template directory, and runs no automatic gc or
+# maintenance. Prints PASS/FAIL per case.
 # Needs git 2.35 or later (2.34.1 signs with SSH, but still creates a tag
 # whose signing failed, and its %(contents:subject) keeps the signature
 # block), ssh-keygen (OpenSSH 8.1 or later) and python3; zsh is optional, and
@@ -20,7 +21,9 @@ trap 'rm -rf "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
 unset $(git rev-parse --local-env-vars) GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR XDG_CONFIG_HOME SSH_AUTH_SOCK
 export HOME=$work/home GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1
-export GIT_CONFIG_GLOBAL=$HOME/.gitconfig # never the caller's, nor XDG's
+export GIT_CONFIG_GLOBAL=$work/gitconfig # never the caller's, nor XDG's
+git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
+git config --file "$work/gitconfig" gc.auto 0
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 export LC_ALL=C

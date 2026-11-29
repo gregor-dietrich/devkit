@@ -7,7 +7,12 @@
 # is honoured); java and python also share the tree under test, published once
 # by whichever runs first.
 #   shell  that PARENTS (scripts/java/parent_check.py) lists two or more
-#          existing files, shellcheck every script, then tests/devkitw_test.sh,
+#          existing files, shellcheck every script, that every
+#          tests/*_test.sh setting GIT_CONFIG_GLOBAL points it at its own
+#          $work/gitconfig, keeps the caller's git template, XDG git files and
+#          system attributes out and git's automatic gc and maintenance off
+#          (and that the check rejects each gap),
+#          then tests/devkitw_test.sh,
 #          tests/select_modules_test.sh, tests/make_test.sh,
 #          tests/devkit_makefile_test.sh,
 #          tests/kill_test.sh, tests/check_frontend_deps_test.sh,
@@ -329,6 +334,59 @@ check() { # check LABEL COMMAND...: run COMMAND and report how it went
   fi
 }
 
+# git_isolated [FILE...]: each test file (default: every tests/*_test.sh) that sets GIT_CONFIG_GLOBAL
+# also unsets GIT_TEMPLATE_DIR, exports GIT_ATTR_NOSYSTEM=1, and exports XDG_CONFIG_HOME under its own
+# $work, or unsets it beside an own HOME. GIT_CONFIG_GLOBAL keeps out the caller's config only: git
+# still reads $XDG_CONFIG_HOME/git/ignore and attributes (unset, $HOME/.config/git's),
+# /etc/gitattributes, and copies GIT_TEMPLATE_DIR's hooks into every repository it inits. Each such
+# file also points GIT_CONFIG_GLOBAL at its own $work/gitconfig and writes maintenance.auto false and
+# gc.auto 0 into that file by path: git starts automatic maintenance after commits, fetches, merges
+# and pushes into a local repository, which detaches a process that stays a zombie holding its pid
+# under a PID 1 that does not reap (a CI job container's), until fork fails. Names what each file
+# misses. It matches the values, and reads top-level lines, so it cannot see that no later line undoes
+# a setting. prepare does the same for the template, attributes and XDG files of the java and python
+# parts, and publish writes the two settings.
+git_isolated() {
+  local file missing bad=0
+  (($#)) || set -- "$root"/tests/*_test.sh
+  for file; do
+    grep -q 'GIT_CONFIG_GLOBAL=' "$file" || continue
+    missing=()
+    # No \b: BSD grep -E need not have it. "(.* )?" keeps XDG_CACHE_HOME= from counting as HOME=.
+    grep -Eq '^unset (.* )?GIT_TEMPLATE_DIR( |$)' "$file" || missing+=("unset GIT_TEMPLATE_DIR")
+    grep -Eq '^export (.* )?GIT_ATTR_NOSYSTEM=1( |$)' "$file" || missing+=("export GIT_ATTR_NOSYSTEM=1")
+    # shellcheck disable=SC2016 # the literal $work the test files write
+    grep -Eq '^export (.* )?GIT_CONFIG_GLOBAL=\$work/gitconfig( |$)' "$file" || missing+=("export GIT_CONFIG_GLOBAL=\$work/gitconfig")
+    # shellcheck disable=SC2016 # the literal $work the test files write
+    grep -Eq '^git config --file "\$work/gitconfig" maintenance\.auto false( |$)' "$file" ||
+      missing+=("git config --file \"\$work/gitconfig\" maintenance.auto false")
+    # shellcheck disable=SC2016 # the literal $work the test files write
+    grep -Eq '^git config --file "\$work/gitconfig" gc\.auto 0( |$)' "$file" ||
+      missing+=("git config --file \"\$work/gitconfig\" gc.auto 0")
+    # shellcheck disable=SC2016 # the literal $work the test files write
+    grep -Eq '^export (.* )?XDG_CONFIG_HOME=\$work/' "$file" ||
+      { grep -Eq '^unset (.* )?XDG_CONFIG_HOME( |$)' "$file" && grep -Eq '^export (.* )?HOME=' "$file"; } ||
+      missing+=("export XDG_CONFIG_HOME=\$work/... (or unset it beside an own HOME)")
+    ((${#missing[@]} == 0)) || {
+      printf -v missing '%s, ' "${missing[@]}"
+      echo "${file#"$root"/}: git isolation lacks ${missing%, }" >&2
+      bad=1
+    }
+  done
+  return $bad
+}
+
+# git_isolated_rejects SED TEXT [FILE]: git_isolated fails on a copy of FILE (default tests/tag_test.sh)
+# run through SED (which must change it), saying TEXT.
+git_isolated_rejects() {
+  local dir err status file=$root/tests/${3:-tag_test.sh}
+  dir=$(mktemp -d) && sed "$1" "$file" >"$dir/x_test.sh" && ! cmp -s "$dir/x_test.sh" "$file" &&
+    ! err=$(git_isolated "$dir/x_test.sh" 2>&1) && [[ $err == *"$2"* ]]
+  status=$?
+  rm -rf "$dir"
+  return $status
+}
+
 shellcheck_all() {
   (cd "$root" && shellcheck -x devkitw scripts/**/*.sh tests/*.sh)
 }
@@ -376,6 +434,23 @@ shell_part() {
   check "parent: PARENTS in parent_check.py parses to two or more existing parent POMs" parent_poms_parse
   mapfile -t poms < <(parent_poms)
   check "shellcheck" shellcheck_all
+  check "tests: every test that sets GIT_CONFIG_GLOBAL points it at its own \$work/gitconfig and keeps the caller's git template, XDG git files and system attributes out and git's automatic gc and maintenance off" git_isolated
+  check "tests: the git isolation check rejects a test that keeps GIT_TEMPLATE_DIR" \
+    git_isolated_rejects 's/ GIT_TEMPLATE_DIR / /' "unset GIT_TEMPLATE_DIR"
+  check "tests: the git isolation check rejects a test without GIT_ATTR_NOSYSTEM=1" \
+    git_isolated_rejects 's/ GIT_ATTR_NOSYSTEM=1//' "export GIT_ATTR_NOSYSTEM=1"
+  check "tests: the git isolation check rejects a test that unsets XDG_CONFIG_HOME without its own HOME" \
+    git_isolated_rejects 's/^export HOME=[^ ]* /export /' "export XDG_CONFIG_HOME"
+  # shellcheck disable=SC2016 # literal $work and $HOME in the test file
+  check "tests: the git isolation check rejects a test whose XDG_CONFIG_HOME is not under its own \$work" \
+    git_isolated_rejects 's|XDG_CONFIG_HOME=\$work/xdg-config|XDG_CONFIG_HOME=\$HOME/.config|' "export XDG_CONFIG_HOME" check_pins_test.sh
+  check "tests: the git isolation check rejects a test without maintenance.auto false (git's automatic gc and maintenance)" \
+    git_isolated_rejects '/^git config --file .* maintenance\.auto false/d' "maintenance.auto false"
+  check "tests: the git isolation check rejects a test without gc.auto 0 (git's automatic gc and maintenance)" \
+    git_isolated_rejects '/^git config --file .* gc\.auto 0/d' "gc.auto 0"
+  # shellcheck disable=SC2016 # literal $work and $HOME in the test file
+  check "tests: the git isolation check rejects a test whose GIT_CONFIG_GLOBAL is not its own \$work/gitconfig" \
+    git_isolated_rejects 's|GIT_CONFIG_GLOBAL=\$work/gitconfig|GIT_CONFIG_GLOBAL=$HOME/.gitconfig|' "export GIT_CONFIG_GLOBAL=\$work/gitconfig"
   shell_tests
   check "parent: no includedLicense entry is empty or holds a line break, a tab, a double space or edge whitespace, none is listed twice, and the allowlist names the required licenses" \
     license_lists_whole "$root/java/parent/pom.xml"
@@ -919,7 +994,9 @@ publish() { # at most once per run
   [[ -z $commit ]] || return 0
   local src=$work/src key=$work/release-key
   listed "$root" "$src"
-  export GIT_CONFIG_GLOBAL=/dev/null # from here on: no url rewrites, no signing config
+  export GIT_CONFIG_GLOBAL=$work/gitconfig # from here on: no url rewrites, no signing config, no automatic gc or maintenance
+  git config --file "$work/gitconfig" maintenance.auto false
+  git config --file "$work/gitconfig" gc.auto 0
   ssh-keygen -q -t ed25519 -N '' -C '' -f "$key"
   swap_signers "$src/devkitw" "$key.pub"
   git -C "$src" init -q -b main
@@ -2035,6 +2112,7 @@ prepare() { # once per run: the temp dir and a clean environment
   clean_env
   # No system or user git attributes either (a machine-wide merge=union would resolve the conflict test's merge).
   mkdir "$work/xdg-config"
+  unset GIT_TEMPLATE_DIR # git init would copy its hooks into every fixture and the tree under test
   export XDG_CACHE_HOME=$work/cache GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=$work/xdg-config
   export GIT_AUTHOR_NAME=devkit GIT_AUTHOR_EMAIL=devkit@example.invalid
   export GIT_COMMITTER_NAME=devkit GIT_COMMITTER_EMAIL=devkit@example.invalid

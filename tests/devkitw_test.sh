@@ -12,9 +12,12 @@ work=$(mktemp -d)
 uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # sealed trees
 trap 'uncache "$work"' EXIT
 # shellcheck disable=SC2046 # word splitting is intended
-unset $(git rev-parse --local-env-vars) GIT_SSH_COMMAND SSH_AUTH_SOCK http_proxy all_proxy ALL_PROXY
+unset $(git rev-parse --local-env-vars) GIT_SSH_COMMAND SSH_AUTH_SOCK http_proxy all_proxy ALL_PROXY GIT_TEMPLATE_DIR
 export HOME=$work/home XDG_CACHE_HOME=$work/cache GIT_CONFIG_NOSYSTEM=1
-export GIT_CONFIG_GLOBAL=$HOME/.gitconfig # never the caller's, nor XDG's
+export GIT_CONFIG_GLOBAL=$work/gitconfig # never the caller's, nor XDG's
+git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
+git config --file "$work/gitconfig" gc.auto 0
+export GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=$work/xdg-config
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 mkdir -p "$HOME" "$work/proj" "$work/empty"
