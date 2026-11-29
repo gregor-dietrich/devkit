@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Hermetic tests for scripts/tag.sh: the tag shape, the suggestion, and the
-# refusals (HEAD not the tip of origin's default branch, a dirty tree), and
-# for scripts/untag.sh's default. Per case, a fresh bare origin and a clone of
-# it; tags are really signed, with a throwaway SSH key. git reads no user or
-# system config, ignore or attributes file, and not the caller's template
-# directory, and runs no automatic gc or maintenance. Prints PASS/FAIL per
-# case. Needs git 2.35 or later (2.34.1 signs with SSH, but still creates a tag
-# whose signing failed) and ssh-keygen (OpenSSH 8.1 or later).
+# Hermetic tests for scripts/tag.sh: the tag shape, the suggestion, the
+# refusals (a git older than 2.36 or of unreadable version, HEAD not the tip of
+# origin's default branch, a dirty tree or one whose status cannot be read, a
+# tag without a signature block), the push (the full ref, no followed tags) and
+# its failure paths, and scripts/untag.sh's default. Per case, a fresh bare
+# origin and a clone of it; tags are really signed, with a throwaway SSH key,
+# except in the cases that sign through a stub OpenPGP or X.509 program and
+# those whose stub git drops -s. git reads no user or system config, ignore or
+# attributes file, and not the caller's template directory, and runs no
+# automatic gc or maintenance. Some cases put a stub git first on PATH. Prints
+# PASS/FAIL per case. Needs git 2.36 or later and ssh-keygen (OpenSSH 8.1 or
+# later).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -57,6 +61,29 @@ run_in() { # run_in FILE [VAR=value...]: $script in the clone, reading FILE; set
 untouched() { [[ "$(tags "$origin")|$(tags "$clone")" == "$before" ]]; } # no tag created, locally or on origin
 refused() { [[ $rc != 0 && $err == *"$1"* ]] && untouched; }
 has_tag() { [[ " $(tags "$origin")" == *" $1 "* && " $(tags "$clone")" == *" $1 "* ]]; }
+realgit=$(command -v git)
+mkdir -p "$work/bin"
+cat >"$work/bin/git" <<STUB
+#!/bin/sh
+# Test stub: STUB_VERSION answers git version (empty: no output, exit 1);
+# STUB_NOSIGN drops -s from git tag, leaving a tag without a signature block, as
+# a signer that exits 0 without signing would; STUB_LOCK is created after git
+# tag, so that deleting the tag fails. Every call is logged to STUB_LOG.
+echo "\$*" >>"\$STUB_LOG"
+case \$1 in version | --version) [ -n "\$STUB_VERSION" ] || exit 1; echo "\$STUB_VERSION"; exit 0 ;; esac
+if [ "\$1" = tag ] && [ -n "\${STUB_NOSIGN:-}" ]; then
+  for a; do shift; [ "\$a" = -s ] || set -- "\$@" "\$a"; done
+fi
+"$realgit" "\$@"
+rc=\$?
+if [ "\$1" = tag ] && [ -n "\${STUB_LOCK:-}" ]; then : >"\$STUB_LOCK"; fi
+exit \$rc
+STUB
+chmod +x "$work/bin/git"
+stub() { # stub VAR=value...: run "1.0.0" with the stub git first on PATH, logging to $work/gitlog
+  : >"$work/gitlog"
+  run "1.0.0" PATH="$work/bin:$PATH" STUB_LOG="$work/gitlog" "$@"
+}
 fails=0
 t() { # t NAME COMMAND...: report whether COMMAND succeeds
   local name=$1
@@ -161,12 +188,85 @@ case_sign_fails() { # a tag that cannot be signed is not created, nor pushed
   run "1.0.0"
   [[ $rc != 0 ]] && untouched
 }
-case_push_fails() { # a rejected push leaves no tag behind, locally either
+case_push_fails() { # a rejected push leaves no tag behind, locally either, and origin may hold it
   fresh
   printf '#!/bin/sh\nexit 1\n' >"$origin/hooks/pre-receive"
   chmod +x "$origin/hooks/pre-receive"
   run "1.0.0"
-  refused "Push failed"
+  refused "Push failed" && [[ $err == *"deleted again"* && $err == *"git ls-remote origin refs/tags/1.0.0"* ]]
+}
+case_push_delete_fails() { # a local tag that cannot be deleted after a failed push is not reported deleted
+  fresh
+  printf '#!/bin/sh\n: >"%s"\nexit 1\n' "$clone/.git/refs/tags/1.0.0.lock" >"$origin/hooks/pre-receive"
+  chmod +x "$origin/hooks/pre-receive"
+  run "1.0.0"
+  [[ $rc != 0 && $err == *"Push failed"* && $err == *"deleting the local tag failed (git tag -d 1.0.0)"* && $err != *"deleted again"* &&
+    $err == *"git ls-remote origin refs/tags/1.0.0"* &&
+    "$(tags "$clone")" == "1.0.0 " && -z $(tags "$origin") ]]
+}
+case_old_git() { # a git older than 2.36 is refused before anything is fetched or tagged
+  fresh
+  stub STUB_VERSION="git version 2.34.1"
+  refused "make tag needs git 2.36 or later; this is git version 2.34.1." && [[ $(<"$work/gitlog") == "version" ]]
+}
+case_git_version() { # case_git_version VERSION ok|no: the forms of git's version, as the floor reads them
+  fresh
+  stub STUB_VERSION="$1"
+  if [[ $2 == ok ]]; then [[ $rc == 0 ]] && has_tag 1.0.0; else refused "make tag needs git 2.36 or later"; fi
+}
+case_unreadable_git() { # a git version that cannot be read is refused
+  fresh
+  stub STUB_VERSION=
+  refused "make tag needs git 2.36 or later; this is an unreadable git version."
+}
+case_follow_tags() { # push.followTags=true does not send other local annotated tags
+  fresh
+  g config push.followTags true
+  g tag -a -m x stray HEAD
+  run "1.0.0"
+  [[ $rc == 0 ]] && has_tag 1.0.0 && [[ " $(tags "$origin")" != *" stray "* ]]
+}
+case_stub_signer() { # case_stub_signer FORMAT ARMOR: tags signed through a stub gpg.FORMAT program are pushed
+  fresh
+  cat >"$work/gpg" <<'GPG'
+#!/bin/sh
+cat >/dev/null # read the payload first, as gpg does: git fails the signing when its write hits a closed pipe
+echo "[GNUPG:] SIG_CREATED " >&2
+printf -- '-----BEGIN %s-----\n\nabc\n-----END %s-----\n' "$STUB_ARMOR" "$STUB_ARMOR"
+GPG
+  chmod +x "$work/gpg"
+  g config gpg.format "$1"
+  g config "gpg.$1.program" "$work/gpg"
+  g config user.signingKey stubkey
+  run "1.0.0" STUB_ARMOR="$2"
+  [[ $rc == 0 ]] && has_tag 1.0.0 && [[ $(g cat-file tag 1.0.0) == *"-----BEGIN $2-----"* ]]
+}
+case_unsigned() { # a git that creates a tag without signing it gets nothing pushed
+  fresh
+  stub STUB_VERSION="git version 2.47.3" STUB_NOSIGN=1
+  refused "Tag 1.0.0 carries no signature" && [[ $err == *"deleted again"* ]]
+}
+case_unsigned_delete_fails() { # an unsigned tag that cannot be deleted is not reported deleted
+  fresh
+  stub STUB_VERSION="git version 2.47.3" STUB_NOSIGN=1 STUB_LOCK="$clone/.git/refs/tags/1.0.0.lock"
+  [[ $rc != 0 && $err == *"carries no signature"* && $err == *"deleting the local tag failed"* && $err != *"deleted again"* &&
+    "$(tags "$clone")" == "1.0.0 " && -z $(tags "$origin") ]]
+}
+case_branch_named() { # a branch named like the tag, on origin and here, does not stop the push
+  fresh
+  g branch 1.0.0
+  g push -q origin 1.0.0
+  run "1.0.0"
+  [[ $rc == 0 ]] && has_tag 1.0.0 &&
+    [[ $(g rev-parse refs/heads/1.0.0) == "$(git -C "$origin" rev-parse refs/heads/1.0.0)" &&
+    $(g rev-parse refs/heads/1.0.0) == "$(g rev-parse main)" ]]
+}
+case_status_fails() { # a git status that fails is not a clean tree
+  fresh
+  g config status.renames bogus # of the commands tag.sh runs, only git status reads it
+  ! g status --porcelain >/dev/null 2>&1 || return 1
+  run "1.0.0"
+  refused "Cannot read the working tree's status"
 }
 case_untag_eof() { # untag at end of input deletes nothing
   local script=untag.sh
@@ -256,7 +356,26 @@ t "tags not release-shaped are ignored" case_ignores_unshaped
 t "a v-prefixed tag ranks above a bare one in the suggestion" case_mixed_prefix
 t "an answer without a trailing newline is taken" case_eof_partial
 t "a tag that cannot be signed is not created" case_sign_fails
-t "a rejected push leaves no local tag" case_push_fails
+t "a rejected push leaves no local tag and says origin may hold it" case_push_fails
+t "a local tag that cannot be deleted after a failed push is not reported deleted" case_push_delete_fails
+t "a git older than 2.36 is refused before anything is fetched" case_old_git
+t "git 2.9.5 is refused" case_git_version "git version 2.9.5" no
+t "git 1.99.0 is refused" case_git_version "git version 1.99.0" no
+t "an unparsable git version is refused" case_git_version "something else" no
+t "git 2.35.8 is refused" case_git_version "git version 2.35.8" no
+t "git 3.0.0 is taken" case_git_version "git version 3.0.0" ok
+t "a git version that cannot be read is refused" case_unreadable_git
+t "git 2.36.0 is taken" case_git_version "git version 2.36.0" ok
+t "a git version with an Apple suffix is taken" case_git_version "git version 2.39.5 (Apple Git-154)" ok
+t "a git version with a windows suffix is taken" case_git_version "git version 2.45.1.windows.1" ok
+t "a tag that carries no signature is deleted and not pushed" case_unsigned
+t "an unsigned tag that cannot be deleted is not reported deleted" case_unsigned_delete_fails
+t "push.followTags does not push other local tags" case_follow_tags
+t "a tag signed with an OpenPGP signature block is pushed" case_stub_signer openpgp "PGP SIGNATURE"
+t "a tag signed with an OpenPGP message block is pushed" case_stub_signer openpgp "PGP MESSAGE"
+t "a tag signed with an X.509 signed-message block is pushed" case_stub_signer x509 "SIGNED MESSAGE"
+t "a branch named like the tag does not stop the push" case_branch_named
+t "a failing git status refuses" case_status_fails
 t "a typed version is taken" case_typed
 t "REVISION skips the prompt" case_revision
 t "an empty REVISION prompts" case_empty_revision_prompts

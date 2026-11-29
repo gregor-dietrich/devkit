@@ -377,6 +377,11 @@ If the release changed `devkitw`, the consumer also copies the new wrapper;
 
 ### Upgrading from v0.10.x
 
+`make tag` now refuses a git older than 2.36, devkit's stated requirement,
+which it did not check before, and refuses a tag created without a signature
+instead of pushing it. A consumer whose release machine runs an older git
+upgrades it.
+
 When `.git-blame-ignore-revs` at the project root is a regular file (not a
 symlink), `make hooks` now sets `blame.ignoreRevsFile` to
 `.git-blame-ignore-revs` in the clone's git config (leaving any existing

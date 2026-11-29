@@ -92,9 +92,9 @@
 #          bump without make maven-checksums fails here), and that
 #          MVN_LAUNCHER and pinned_maven.sh are used only where they may be;
 #          make lint-repo, not this, gates devkit's own tree. Needs git
-#          >= 2.35 (SSH signing is 2.34's, but 2.34.1 still creates a tag whose
-#          signing failed: tests/tag_test.sh and
-#          tests/release_snippet_test.sh fail there), make, shellcheck,
+#          >= 2.36 (make tag refuses an older git, so tests/tag_test.sh fails
+#          there; 2.34.1 still creates a tag whose signing failed, so
+#          tests/release_snippet_test.sh fails there too), make, shellcheck,
 #          ssh-keygen (OpenSSH 8.1
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
 #          (pgrep, ps), tar, sha256sum or shasum,

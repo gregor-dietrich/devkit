@@ -277,8 +277,18 @@ include .devkit/make/python-uv.mk
   of the whole name, so a `v`-prefixed tag ranks above any bare one: a
   project keeps to one prefix. Before the prompt, and under `REVISION` too,
   it refuses unless HEAD is the tip as the remote reports it now and the
-  working tree is clean, untracked files included. `untag` offers the
-  highest such tag, an rc before its final, and no default without one.
+  working tree is clean, untracked files included, and refuses when the
+  working tree's status cannot be read; first of all, before touching the
+  network, it refuses a git older than 2.36 or whose version it cannot read.
+  Once tagged, it refuses a tag without a signature block (a signer that
+  exited 0 without signing; the block is checked for, not verified): that
+  tag is deleted again where git can delete it, and nothing is pushed. The
+  push sends only that tag, by its full ref, so a branch of the same name does
+  not matter and no followed tags go along; after a failed push the local tag
+  is deleted again too, and `make tag` says origin may hold the tag anyway.
+  Where the local tag cannot be deleted, `make tag` says so and names the
+  command. `untag` offers the highest such tag, an rc before its final, and no
+  default without one.
 - `branch` prompts for a target and a source (default `origin/main`), fetches,
   and creates the target at the source, or resets an existing one (local or
   only on origin) to it. It refuses first while tracked files have uncommitted

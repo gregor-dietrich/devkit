@@ -9,6 +9,14 @@ cd "$PROJECT_ROOT"
 # shellcheck source=SCRIPTDIR/lib/release_tag.sh
 . "$DEVKIT/scripts/lib/release_tag.sh"
 
+# devkit's floor is git 2.36; 10# keeps a leading zero from reading as octal.
+GIT_VERSION=$(git version) || GIT_VERSION=
+if [[ ! "$GIT_VERSION" =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]] ||
+    ((10#${BASH_REMATCH[1]} < 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} < 36))); then
+    echo "make tag needs git 2.36 or later; this is ${GIT_VERSION:-an unreadable git version}." >&2
+    exit 1
+fi
+
 # Fetching origin brings the tags on its branches for the suggestion.
 git fetch origin
 
@@ -24,7 +32,11 @@ if [[ "$(git rev-parse HEAD)" != "$REMOTE_TIP" ]]; then
     echo "HEAD is not the tip of origin's default branch${REMOTE_BRANCH:+ ${REMOTE_BRANCH}}: check out and pull it." >&2
     exit 1
 fi
-if [[ -n "$(git status --porcelain --untracked-files=all --ignore-submodules=none)" ]]; then
+STATUS=$(git status --porcelain --untracked-files=all --ignore-submodules=none) || {
+    echo "Cannot read the working tree's status (git status failed)." >&2
+    exit 1
+}
+if [[ -n "$STATUS" ]]; then
     echo "The working tree is not clean (untracked files included): commit or stash." >&2
     exit 1
 fi
@@ -59,10 +71,28 @@ fi
 
 echo "Creating and pushing tag ${VERSION}..."
 
+# Deletes the local tag; prints the clause for the message saying how that went.
+drop_local_tag() {
+    if git tag -d "$VERSION" >/dev/null; then
+        echo "the local tag ${VERSION} is deleted again"
+    else
+        echo "deleting the local tag failed (git tag -d ${VERSION})"
+    fi
+}
+
 git tag -a -s "${VERSION}" -m "Release ${VERSION}" "$REMOTE_TIP"
-git push origin "${VERSION}" || {
-    git tag -d "${VERSION}" >/dev/null
-    echo "Push failed; the local tag ${VERSION} is deleted again." >&2
+# A signer that exits 0 without signing leaves a tag with no signature block; push only one that has
+# one (present, not verified). Read first, then match: grep -q's early exit would SIGPIPE cat-file,
+# which pipefail reads as unsigned. No replace ref may show another object than the one pushed.
+TAG_OBJECT=$(git --no-replace-objects -c core.useReplaceRefs=false cat-file tag "refs/tags/${VERSION}") || TAG_OBJECT=
+if ! grep -qxE -e '-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----' <<<"$TAG_OBJECT"; then
+    echo "Tag ${VERSION} carries no signature; $(drop_local_tag), nothing pushed." >&2
+    exit 1
+fi
+# The full ref: a branch of the same name must not make the push ambiguous.
+# --no-follow-tags: push.followTags=true would send other local annotated tags too.
+git push --no-follow-tags origin "refs/tags/${VERSION}" || {
+    echo "Push failed; $(drop_local_tag). Origin may hold the tag anyway: check git ls-remote origin refs/tags/${VERSION} before retrying." >&2
     exit 1
 }
 
