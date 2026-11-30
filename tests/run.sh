@@ -201,10 +201,9 @@
 #          maven.multiModuleProjectDirectory too, a NullAway suppression to
 #          fail lint in main sources, also in a checkout below a src/test
 #          directory, and pass in tests, make test with the integration tests
-#          on (MAVEN_ARGS=-DskipITs=false) to pass, and the parent's
-#          exclusions on the SpotBugs analyzer to equal the plugin pom's own,
-#          each case of tests/fixtures/checkstyle-cases, in a copy below a
-#          src/test directory, to report the shared Checkstyle rules its
+#          on (MAVEN_ARGS=-DskipITs=false) to pass, each case of
+#          tests/fixtures/checkstyle-cases, in a copy below a src/test
+#          directory, to report the shared Checkstyle rules its
 #          directory is named after and nothing else, the allowed ones
 #          nothing, and the test exemptions of ConsoleOutput, LogManager,
 #          FinalLocalVariable and FinalParameters to pass their test cases,
@@ -249,9 +248,13 @@
 #          stays dropped and PMD's other rules stay in force. Expect the
 #          committed java/checksums/checksums.sha256 to list every artifact
 #          of the formatter version the parent pins, whose lockfile
-#          spotless-lib-extra (from ~/.m2, after the fixtures ran) embeds
-#          (scripts/java/formatter_lockfile.py), so that a bump of
-#          eclipse-formatter.version without make maven-checksums fails. Expect
+#          spotless-lib-extra (from ~/.m2, after the fixtures ran, its SHA-256
+#          verified) embeds (scripts/java/formatter_lockfile.py), so that a
+#          bump of eclipse-formatter.version without make maven-checksums
+#          fails. Expect the parent's SpotBugs analyzer dependency to exclude
+#          what spotbugs-maven-plugin's own pom (from ~/.m2, its SHA-256
+#          verified) excludes, and that check to refuse a pom whose hash
+#          differs or that the checksums do not list. Expect
 #          vaadin.node.version in java/vaadin/pom.xml to be the
 #          FrontendTools.DEFAULT_NODE_VERSION that javap reads from the
 #          flow-build-tools shaded jar the committed checksums list (in ~/.m2
@@ -2408,13 +2411,34 @@ integration_tests() {
   make_says pass "$1" test "Tests completed." && [[ -f $1/target/failsafe-reports/devkit.fixture.GreeterIT.txt ]]
 }
 
-# spotbugs_exclusions_match PARENT_POM M2: PARENT_POM's declaration of the analyzer as a plugin dependency,
-# which replaces the plugin's own, excludes the same artifacts as the plugin's own declaration, in the
-# plugin's pom in the local repository M2 (a later plugin release may add an exclusion).
-spotbugs_exclusions_match() {
+# spotbugs_pom [PARENT_POM]: the repository-relative path of spotbugs-maven-plugin's pom at the parent's
+# spotbugs-plugin.version; fails when the parent sets none.
+spotbugs_pom() {
   local plugin
-  plugin=$(parent_property spotbugs-plugin.version "$1") && [[ -n $plugin ]] || return
-  python3 -I -c 'import sys, xml.etree.ElementTree as ET
+  plugin=$(parent_property spotbugs-plugin.version "$@") && [[ -n $plugin ]] || return
+  echo "com/github/spotbugs/spotbugs-maven-plugin/$plugin/spotbugs-maven-plugin-$plugin.pom"
+}
+
+# spotbugs_exclusions_match PARENT_POM M2 CHECKSUMS: PARENT_POM's declaration of the analyzer as a plugin
+# dependency, which replaces the plugin's own, excludes the same artifacts as the plugin's own declaration, in the
+# plugin's pom in the local repository M2 (a later plugin release may add an exclusion). That pom's bytes are parsed
+# only after their SHA-256 matched the one CHECKSUMS lists: M2 may hold a copy no checked build resolved. The
+# bytecode cache of the module it imports from tests/ goes under $work, not into the checkout.
+spotbugs_exclusions_match() {
+  local rel
+  rel=$(spotbugs_pom "$1") || { echo "spotbugs_exclusions_match: $1 sets no spotbugs-plugin.version" >&2; return 1; }
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import hashlib, sys, xml.etree.ElementTree as ET
+from pathlib import Path
+sys.path.insert(0, sys.argv[5])
+from vaadin_node_version import fail, listed
+rel = sys.argv[3]
+pom, checksums = Path(sys.argv[2], rel), Path(sys.argv[4])
+sums = listed(checksums)
+rel in sums or fail(f"{checksums} does not list {rel}")
+pom.is_file() or fail(f"{pom} does not exist; build a java project so Maven resolves it")
+data = pom.read_bytes()
+actual = hashlib.sha256(data).hexdigest()
+actual == sums[rel] or fail(f"{pom} has SHA-256 {actual}, but {checksums} lists {sums[rel]}")
 ns = {"m": "http://maven.apache.org/POM/4.0.0"}
 name = lambda e: e.findtext("m:artifactId", "", ns)
 def excluded(deps):
@@ -2423,12 +2447,44 @@ def excluded(deps):
         sys.exit(f"{len(found)} declarations of the SpotBugs analyzer where one is expected")
     return {(e.findtext("m:groupId", "", ns), name(e)) for e in found[0].iterfind("m:exclusions/m:exclusion", ns)}
 parent = ET.parse(sys.argv[1]).getroot()
-own = ET.parse(sys.argv[2]).getroot()
+own = ET.fromstring(data)
 ours = excluded(d for p in parent.iterfind(".//m:plugin", ns) if name(p) == "spotbugs-maven-plugin"
                 for d in p.iterfind("m:dependencies/m:dependency", ns))
 theirs = excluded(own.iterfind("m:dependencies/m:dependency", ns))
 sys.exit(f"the parent excludes {sorted(ours)!r}, the plugin {sorted(theirs)!r}") if ours != theirs else None' \
-    "$1" "$2/com/github/spotbugs/spotbugs-maven-plugin/$plugin/spotbugs-maven-plugin-$plugin.pom"
+    "$1" "$2" "$rel" "$3" "$root/tests"
+}
+
+# spotbugs_exclusions_reject CASE: spotbugs_exclusions_match refuses spotbugs-maven-plugin's pom (at the parent's
+# spotbugs-plugin.version) in $work/exclusions-CASE, a repository of its own, saying so in one line that names it:
+# edited, a copy from ~/.m2 with a comment added, whose hash differs (both hashes named); unlisted, a copy, against
+# the committed checksums without its line; missing, no copy at all.
+spotbugs_exclusions_reject() {
+  local repo=$work/exclusions-$1 sums=$root/java/checksums/checksums.sha256 rel out listed want
+  rel=$(spotbugs_pom "$root/java/parent/pom.xml") ||
+    { echo "spotbugs_exclusions_reject: the parent sets no spotbugs-plugin.version" >&2; return 1; }
+  listed=$(grep -F "  $rel" "$sums" | cut -d' ' -f1)
+  [[ -n $listed && $listed != *$'\n'* ]] ||
+    { echo "spotbugs_exclusions_reject: $sums does not list $rel exactly once" >&2; return 1; }
+  mkdir -p "$repo/${rel%/*}" || return
+  [[ $1 == missing ]] || cp "$HOME/.m2/repository/$rel" "$repo/$rel" || return
+  case $1 in
+    edited)
+      sed_into "$repo/$rel" 's|</project>|<!-- edited --></project>|' || return
+      ! cmp -s "$repo/$rel" "$HOME/.m2/repository/$rel" ||
+        { echo "spotbugs_exclusions_reject: the edit left $rel unchanged" >&2; return 1; }
+      want=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+        "$repo/$rel") && want="$repo/$rel has SHA-256 $want, but $sums lists $listed" || return ;;
+    unlisted)
+      grep -vF "  $rel" "$sums" >"$repo.sums" ||
+        { echo "spotbugs_exclusions_reject: $sums has no line left without $rel" >&2; return 1; }
+      sums=$repo.sums want="$sums does not list $rel" ;;
+    missing) want="$repo/$rel does not exist" ;;
+    *) echo "spotbugs_exclusions_reject: no case $1" >&2; return 1 ;;
+  esac
+  ! out=$(spotbugs_exclusions_match "$root/java/parent/pom.xml" "$repo" "$sums" 2>&1) ||
+    { echo "spotbugs_exclusions_reject: the check passed" >&2; return 1; }
+  [[ $out == *"$want"* ]] || { printf 'expected %s in:\n%s\n' "$want" "$out"; return 1; }
 }
 
 # analyzer_version XML: SpotBugs' report XML names the parent's spotbugs.version as its analyzer.
@@ -2488,7 +2544,13 @@ java_part() {
   check "java-quarkus: make coverage's report misses no instruction, branch or line of api's Greeting, a final bean ArC rewrites, which only a @QuarkusTest exercises" \
     quarkus_test_covered "$work/java-quarkus"
   check "parent: the SpotBugs analyzer dependency excludes what the plugin's own declaration of it excludes" \
-    spotbugs_exclusions_match "$root/java/parent/pom.xml" "$HOME/.m2/repository"
+    spotbugs_exclusions_match "$root/java/parent/pom.xml" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256"
+  check "parent: the SpotBugs exclusions check refuses the plugin's pom whose bytes differ from its listed hash, naming the pom and both hashes" \
+    spotbugs_exclusions_reject edited
+  check "parent: the SpotBugs exclusions check refuses the plugin's pom the checksums do not list, naming the pom" \
+    spotbugs_exclusions_reject unlisted
+  check "parent: the SpotBugs exclusions check refuses a listed pom missing from the local repository, naming it" \
+    spotbugs_exclusions_reject missing
   check "parent: the committed checksums list the artifacts of the formatter version Spotless runs, whose lockfile spotless-lib-extra embeds" \
     python3 -I "$root/scripts/java/formatter_lockfile.py" "$root/java/parent/pom.xml" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256"
   check "vaadin parent: vaadin.node.version is the pinned Vaadin's FrontendTools.DEFAULT_NODE_VERSION" \

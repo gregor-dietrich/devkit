@@ -6,13 +6,15 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=SCRIPTDIR/../scripts/lib/sha256.sh
+. "$root/scripts/lib/sha256.sh"
 check=$root/scripts/java/formatter_lockfile.py
 work=$(mktemp -d)
 trap 'rm -rf -- "${work:?}"' EXIT
 fails=0 repo=$work/repo
 lib=com/diffplug/spotless/spotless-lib-extra/9.9/spotless-lib-extra-9.9.jar
 lockfile_entry=com/diffplug/spotless/extra/eclipse_jdt_formatter/v1.2.lockfile
-hash=$(printf '%064d' 0)
+zeros=$(printf '%064d' 0)
 
 # pom PROPERTY-LINE ECLIPSE-VERSION: the stub parent POM, $work/pom.xml
 pom() {
@@ -39,11 +41,16 @@ with zipfile.ZipFile(path, "w") as jar:
         jar.writestr(sys.argv[2], "# Spotless formatter based on Eclipse-JDT 1.2\norg.eclipse.jdt:core:3.0\nnet.x.y:lib:5.1\n\n")
 PY
 }
-# sums LINE...: the checksums file, one "hash  path" line per path
+# sums PATH...: the checksums file, one "hash  path" line per path: the SHA-256 of the file the
+# repository holds there, zeros for one it does not (the check reads only the spotless-lib-extra jar)
 sums() {
   : >"$work/sums"
-  local path
-  for path; do printf '%s  %s\n' "$hash" "$path" >>"$work/sums"; done
+  local path hash
+  for path; do
+    hash=$zeros
+    [[ ! -f $repo/$path ]] || hash=$(sha256_of "$repo/$path")
+    printf '%s  %s\n' "$hash" "$path" >>"$work/sums"
+  done
 }
 good_sums() { sums "$lib" org/eclipse/jdt/core/3.0/core-3.0.jar net/x/y/lib/5.1/lib-5.1.jar; }
 # expect LABEL WANT-STATUS WANT-TEXT: run the check on the case's files
@@ -66,7 +73,15 @@ jar "$lockfile_entry"
 good_sums
 expect "a lockfile whose coordinates are all listed passes, silently" 0 ""
 
+listed=$(sha256_of "$repo/$lib")
+echo x >>"$repo/$lib"
+expect "a jar whose bytes differ from its listed hash fails naming it and both hashes" 1 \
+  "$repo/$lib has SHA-256 $(sha256_of "$repo/$lib"), but $work/sums lists $listed"
+jar "$lockfile_entry"
+good_sums
+
 jar ""
+good_sums
 expect "a jar without the version's lockfile fails naming P2" 1 "embeds no lockfile for eclipse-formatter.version 1.2"
 jar "$lockfile_entry"
 

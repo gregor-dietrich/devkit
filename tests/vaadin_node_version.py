@@ -13,13 +13,16 @@ production plugin's closure that scripts/maven_checksums.sh resolves (vaadin-mav
 exactly one flow-build-tools line means both routes agree. The check verifies the file's SHA-256
 against the listing, reads DEFAULT_NODE_VERSION from its FrontendTools class with javap, and fails
 unless that is vaadin.node.version. A missing property, listing, jar or constant fails it; it never
-passes without comparing the two values.
+passes without comparing the two values. It runs javap on a private copy of the bytes it verified.
+
+tests/run.sh's spotbugs_exclusions_match imports this module's fail and listed.
 """
 
 import hashlib
 import re
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import NoReturn
@@ -54,14 +57,6 @@ def listed(checksums: Path) -> dict[str, str]:
     return paths
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1 << 20):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
@@ -80,14 +75,18 @@ def main(argv: list[str]) -> int:
     jar = repo / jars[0]
     if not jar.is_file():
         fail(f"{jar} is missing from the local repository")
-    actual = sha256(jar)
+    data = jar.read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
     if actual != paths[jars[0]]:
         fail(f"{jar} has SHA-256 {actual}, but {checksums} lists {paths[jars[0]]}")
-    try:
-        result = subprocess.run(["javap", "-constants", "-p", "-cp", str(jar), CLASS],
-                                capture_output=True, text=True, check=False, timeout=JAVAP_TIMEOUT_SECONDS)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        fail(f"javap could not read {jar}: {error}")
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch, jar.name)
+        copy.write_bytes(data)
+        try:
+            result = subprocess.run(["javap", "-constants", "-p", "-cp", str(copy), CLASS],
+                                    capture_output=True, text=True, check=False, timeout=JAVAP_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            fail(f"javap could not read {jar}: {error}")
     found = CONSTANT.search(result.stdout)
     if result.returncode != 0 or found is None:
         fail(f"javap found no DEFAULT_NODE_VERSION in {CLASS} of {jar}: {result.stderr.strip()}")
