@@ -6,12 +6,14 @@
 # install must bootstrap uv. floor, java and python share one temp dir (TMPDIR
 # is honoured); java and python also share the tree under test, published once
 # by whichever runs first. A check still running after check_limit seconds ends
-# as a timed-out FAIL that prints the make output its make_says calls had
+# as a timed-out FAIL that prints the output its make runs (make_out) had
 # captured, and ends the run.
 #   shell  that PARENTS (scripts/java/parent_check.py) lists two or more
 #          existing files, that a check outliving check_limit ends the run as
 #          timed out, prints what make printed and leaves no process behind
-#          (check_times_out), shellcheck every script, that every
+#          (check_times_out), that run.sh runs make only through make_out
+#          and logged (and that the check rejects a run elsewhere), run
+#          every script through shellcheck, that every
 #          tests/*_test.sh setting GIT_CONFIG_GLOBAL points it at its own
 #          $work/gitconfig, keeps the caller's git template, XDG git files and
 #          system attributes out and git's automatic gc and maintenance off
@@ -362,7 +364,7 @@ descendants() {
     }'
 }
 
-# make_logs DIR: the files make_says wrote into DIR, one per make run, in order.
+# make_logs DIR: the files make_out wrote into DIR, one per make run, in order.
 make_logs() { compgen -G "$1/make.*" || :; }
 
 # check_watchdog PARENT PID DIR: after check_limit seconds, TERM the check job PID and what it started (all at once),
@@ -415,7 +417,7 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
   elif [[ $rc == timeout ]]; then
     echo "FAIL ${label_prefix-}$label (timed out after ${check_limit}s)"
     fails=$((fails + 1))
-    # What the check's make_says calls had captured by then, one run after the other.
+    # What the check's make runs (make_out) had captured by then, one run after the other.
     mapfile -t files < <(make_logs "$dir")
     for i in "${!files[@]}"; do
       printf '    -- make run %d\n' "$((i + 1))"
@@ -528,7 +530,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
 }
 
 # check_times_out: a check that outlives check_limit ends the run with a timed-out FAIL that prints what the check's
-# make_says had captured, and leaves no process of the check (its JVM stand-in, built as in kill_test.sh, which ignores
+# make_out had captured, and leaves no process of the check (its JVM stand-in, built as in kill_test.sh, which ignores
 # TERM so that the KILL pass is what ends it) or watchdog behind.
 check_times_out() {
   (
@@ -566,6 +568,8 @@ shell_part() {
   check "parent: PARENTS in parent_check.py parses to two or more existing parent POMs" parent_poms_parse
   mapfile -t poms < <(parent_poms)
   check "run.sh: a check that outlives its limit ends the run as timed out, prints what make printed, and leaves no process behind" check_times_out
+  check "run.sh: make runs only in make_out and logged, where a timed-out check's output is kept or already printed" make_direct "$root/tests/run.sh"
+  check "run.sh: the make_out check rejects a make run elsewhere, naming its function" make_direct_rejects
   check "shellcheck" shellcheck_all
   check "tests: every test that sets GIT_CONFIG_GLOBAL points it at its own \$work/gitconfig and keeps the caller's git template, XDG git files and system attributes out and git's automatic gc and maintenance off" git_isolated
   check "tests: the git isolation check rejects a test that keeps GIT_TEMPLATE_DIR" \
@@ -822,6 +826,24 @@ missing = sorted(pinned - listed) + ([] if sys.argv[3] in lines else [sys.argv[3
 sys.exit("maven_pin printed no distribution line (scripts/lib/pinned_maven.sh pins no version or sha256)") if "  " not in sys.argv[3].strip() else None
 sys.exit("the parent POMs or check_frontend_deps.py were not parsed as expected (" + str(len(pinned)) + " artifacts, " + str(len(frontend)) + " frontend plugins): update this check, not the checksums file") if len(pinned) < 12 or len(frontend) != 2 else None
 sys.exit("java/checksums/checksums.sha256 lacks " + ", ".join(missing) + ": run make maven-checksums and commit the result") if missing else None' "$@"
+}
+
+# make_direct FILE: FILE (run.sh, or a copy of it) runs make itself (make followed by a flag, a quote or a line
+# continuation) only in make_out and logged. A make run anywhere else holds its output until make ends, so
+# a check that times out in it prints nothing of it; logged prints as make does. The make runs inside the
+# tests/*_test.sh scripts, each run by one check, are not covered (#281).
+make_direct() {
+  local found
+  found=$(awk '/^[a-z_]+\(\) *\{/ { fn = $1 } /^}/ { fn = "(top level)" }
+    !/^ *#/ && /(^|[^[:alnum:]_-])make +(-|\\$|")/ { print fn }' "$1" | LC_ALL=C sort -u) || return
+  [[ $found == $'logged()\nmake_out()' ]] || { echo "make runs outside make_out in: ${found//$'\n'/ }"; return 1; }
+}
+
+# make_direct_rejects: make_direct fails on a copy of run.sh whose py_osv_only runs make itself, naming it.
+make_direct_rejects() {
+  local out run=make # a variable, so this line is no make run of its own to make_direct
+  ! out=$(make_direct <(sed "s/out=\$(make_out \"\$dir\" audit)/out=\$($run -C \"\$dir\" audit 2>\&1)/" "$root/tests/run.sh")) &&
+    [[ $out == *"py_osv_only()"* ]]
 }
 
 # launcher_uses FILE...: no file of scripts/ and make/ but FILE... (relative to the root) names
@@ -1142,11 +1164,12 @@ publish() { # at most once per run
 }
 
 help_lists() { # make help lists lint and format once, the repository gates and the fixture's own target
-  local out
-  out=$(make --no-print-directory -C "$1" help) && printf '%s\n' "$out" &&
-    [[ $(grep -c '^  make lint ' <<<"$out") == 1 && $(grep -c '^  make format ' <<<"$out") == 1 &&
-      $out == *"make lint-repo "* && $out == *"make lint-pins "* && $out == *"make lint-secrets "* &&
-      $out == *"make lint-md "* && $out == *"make format-md "* && $out == *"make hello "* ]]
+  local out rc=0
+  out=$(make_out "$1" help) || rc=$?
+  printf '%s\n' "$out"
+  [[ $rc == 0 && $(grep -c '^  make lint ' <<<"$out") == 1 && $(grep -c '^  make format ' <<<"$out") == 1 &&
+    $out == *"make lint-repo "* && $out == *"make lint-pins "* && $out == *"make lint-secrets "* &&
+    $out == *"make lint-md "* && $out == *"make format-md "* && $out == *"make hello "* ]]
 }
 
 setup() { # setup FIXTURE DIR: copy FIXTURE to DIR, pinned to the tag, as a git repo
@@ -1185,18 +1208,26 @@ unchanged() {
   check "${1##*/}: no source changed (format included)" diff -r "${excludes[@]}" "$1" "$work/${1##*/}"
 }
 
-make_says() { # make_says pass|fail DIR TARGET TEXT...: make TARGET ends so, saying each TEXT
-  local out ended=pass text log files=()
-  # Inside check the output stays in its check_dir, where a timed-out check's output can still be read.
+# make_out DIR TARGET: make TARGET in DIR, its output and errors printed once it ends, and its status. Every make
+# run of run.sh's own inside a check goes through here (logged aside, which prints as make does; make_direct checks
+# it): inside check the output is also kept in its check_dir, where a timed-out check's output can still be read.
+make_out() {
+  local log files=() rc=0
   if [[ -n $check_dir ]]; then
     mapfile -t files < <(make_logs "$check_dir")
     printf -v log '%s/make.%04d' "$check_dir" "${#files[@]}"
   else
     log=$(mktemp "${TMPDIR:-/tmp}/devkit-make.XXXXXX")
   fi
-  make --no-print-directory -C "$2" "$3" >"$log" 2>&1 || ended=fail
-  out=$(<"$log")
+  make --no-print-directory -C "$1" "$2" >"$log" 2>&1 || rc=$?
+  cat "$log"
   [[ -n $check_dir ]] || rm -f "$log"
+  return "$rc"
+}
+
+make_says() { # make_says pass|fail DIR TARGET TEXT...: make TARGET ends so, saying each TEXT
+  local out ended=pass text
+  out=$(make_out "$2" "$3") || ended=fail
   for text in "${@:4}"; do [[ $out == *"$text"* ]] || ended="$ended, without '$text'"; done
   [[ $ended == "$1" ]] || {
     printf '%s\n' "$out"
@@ -1577,7 +1608,7 @@ ui_rawtypes() {
   local dir=$work/ui-rawtypes out
   setup "$root/tests/fixtures/java-quarkus" "$dir" &&
     sed_into "$dir/ui/src/main/java/devkit/fixture/ui/Banner.java" 's/^import com.*/import java.util.List;\n\n&/; s/^public class Banner extends Div {/&\n\n    private List items;/' || return
-  if out=$(MAVEN_OPTS="-Duser.language=en -Duser.country=US" ONLY=ui make --no-print-directory -C "$dir" lint 2>&1) ||
+  if out=$(MAVEN_OPTS="-Duser.language=en -Duser.country=US" ONLY=ui make_out "$dir" lint) ||
     [[ $out != *"-Werror"* || $out != *"Banner.java:["* || $out != *"found raw type: java.util.List"* || $out == *UnusedVariable* || $out == *NullAway* ]]; then
     printf '%s\n' "$out"
     return 1
@@ -1744,13 +1775,13 @@ PY
 # exemptions, in a second run, must pass the test/ cases there as well: ConsoleOutput and
 # LogManager by id, FinalLocalVariable and FinalParameters, which have none, by check.
 checkstyle_cases() {
-  local dir=$work/below/src/test/checkstyle-cases mvn kind cases java entry
+  local dir=$work/below/src/test/checkstyle-cases mvn kind cases java entry out
   local exempt=(id=RegexpSinglelineJava.ConsoleOutput id=IllegalImport.LogManager
     checks=FinalLocalVariable checks=FinalParameters)
   cases=$(find "$root/tests/fixtures/checkstyle-cases" -name '*.java' | wc -l) &&
     mkdir -p "${dir%/*}" || return
   setup "$root/tests/fixtures/java-monolith" "$dir" &&
-    make --no-print-directory -C "$dir" help >/dev/null || return # links .devkit
+    { out=$(make_out "$dir" help) || { printf '%s\n' "$out"; return 1; }; } || return # links .devkit
   for kind in main test; do
     mkdir -p "$dir/src/$kind/java/cases" &&
       cp -r "$root/tests/fixtures/checkstyle-cases/$kind/." "$dir/src/$kind/java/cases/" || return
@@ -1880,7 +1911,7 @@ package_info_passes() {
 # rule_absent DIR TARGET RULE TEXT: make TARGET fails in DIR, saying TEXT and not RULE
 rule_absent() {
   local out ended=pass
-  out=$(make --no-print-directory -C "$1" "$2" 2>&1) && ended=fail
+  out=$(make_out "$1" "$2") && ended=fail
   [[ $out == *"$4"* && $out != *"$3"* ]] || ended=wrong
   [[ $ended == pass ]] || {
     printf '%s\n' "$out"
@@ -2352,7 +2383,7 @@ stale_partial() {
     mkdir -p "$dir/core/target/surefire-reports" &&
     printf '<testsuite name="devkit.fixture.Gone" failures="1" errors="0"/>' >"$dir/core/target/surefire-reports/TEST-devkit.fixture.Gone.xml" &&
     touch -t 200001010000 "$dir/core/target/surefire-reports/TEST-devkit.fixture.Gone.xml" || return
-  if out=$(make --no-print-directory -C "$dir" coverage 2>&1) ||
+  if out=$(make_out "$dir" coverage) ||
     [[ $out != *"module app wrote no coverage report"* || $out != *"covers only the modules the build reached"* || $out == *Gone* ]]; then
     printf '%s\n' "$out"
     return 1
@@ -2618,7 +2649,7 @@ print(ET.parse(sys.argv[1]).getroot().find(".//{http://maven.apache.org/POM/4.0.
   # dependencies keep passing on their allowed name, and the plugin throws no ConcurrentModificationException.
   sed_into "$proj/app/pom.xml" "s|^\\( *\\)</includedLicenses>|&\\n\\1<excludedLicenses>\\n\\1  <excludedLicense>Commercial</excludedLicense>\\n\\1</excludedLicenses>|" &&
     git -C "$proj" add app/pom.xml && git -C "$proj" commit -q -m exclude || return
-  if out=$(ONLY=app make --no-print-directory -C "$proj" test 2>&1) && [[ $out != *ConcurrentModificationException* ]]; then :; else
+  if out=$(ONLY=app make_out "$proj" test) && [[ $out != *ConcurrentModificationException* ]]; then :; else
     printf '%s\n' "$out"
     return 1
   fi
@@ -2635,10 +2666,8 @@ ruff_skips_devkit() { # ruff's walk of DIR lists files, none of them through the
 }
 
 installed() { # installed DIR: make install in DIR, its output shown only when it fails
-  make --no-print-directory -C "$1" install >"$1.install.log" 2>&1 || {
-    cat "$1.install.log"
-    return 1
-  }
+  local out
+  out=$(make_out "$1" install) || { printf '%s\n' "$out"; return 1; }
 }
 
 relocked() { # relocked DIR: uv lock in DIR with the pinned uv, then installed
@@ -2739,7 +2768,7 @@ py_redirected() { # UV_PROJECT or UV_WORKING_DIR naming a synced project does no
 py_only_app() { # ONLY=packages/app tests app, and never core
   local dir=$work/py-only out
   py_copy workspace only installed || return
-  out=$(ONLY=packages/app make --no-print-directory -C "$dir" test 2>&1) &&
+  out=$(ONLY=packages/app make_out "$dir" test) &&
     [[ $out == *"Testing packages/app"* && $out != *packages/core* ]] && return
   printf '%s\n' "$out"
   return 1
@@ -2785,7 +2814,7 @@ py_osv_only() {
   py_copy single osv-only relocked pyproject.toml 's/^dependencies = \[\]/dependencies = ["mako==1.4.1"]/' || return
   # One run: it must fail on the OSV-only row, and the alias the real row carries (read from the
   # same output) is what an entry accepts it by.
-  out=$(make --no-print-directory -C "$dir" audit 2>&1) && { printf 'make audit passed:\n%s\n' "$out"; return 1; }
+  out=$(make_out "$dir" audit) && { printf 'make audit passed:\n%s\n' "$out"; return 1; }
   for text in mako 1.4.1 PYSEC-2026-4243; do
     [[ $out == *"$text"* ]] || { printf 'no %s in:\n%s\n' "$text" "$out"; return 1; }
   done
