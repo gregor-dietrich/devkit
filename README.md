@@ -403,6 +403,15 @@ once per clone after the bump. Once configured, `git blame` fails on checkouts
 without `.git-blame-ignore-revs`; pass `git blame --no-ignore-revs-file`
 there.
 
+The parent now runs Checkstyle 14.5.0 rather than 14.4.0 and
+flatten-maven-plugin 1.10.1 rather than 1.10.0. A check Checkstyle
+14.5.0 changes can fail the build on code that passed before: a new
+finding is fixed with the bump, or suppressed where the contract allows
+it. The Vaadin parent now pins Vaadin 25.3.7 rather than 25.3.6, and its
+default Node stays v24.22.3; projects inheriting the Vaadin parent
+regenerate their committed frontend files so `check_frontend_deps`
+stays in step.
+
 ### Upgrading from v0.9.x
 
 Every Java target now runs Maven 3.10.2 rather than 3.10.0; the first target on

@@ -31,7 +31,7 @@
   <packaging>pom</packaging>
 
   <properties>
-    <vaadin.version>25.3.6</vaadin.version>
+    <vaadin.version>25.3.7</vaadin.version>
     <!-- Bump together with vaadin.version, to the new release's FrontendTools.DEFAULT_NODE_VERSION. -->
     <vaadin.node.version>v24.22.3</vaadin.node.version>
     <!-- Defaults a module overrides in its own <properties>. -->
