@@ -368,7 +368,12 @@ include .devkit/make/python-uv.mk
   for that it asks Maven (`MVN_CMD`, which `scripts/lib/get_maven.sh`
   exports, with the keys of [Plugin checksums](#plugin-checksums)) for the
   local repository and the frontend module's `vaadin.version` and resolves
-  the dev bundle. It fails without `MVN_CMD`.
+  the dev bundle. It fails without `MVN_CMD`. It verifies the SHA-256 of the
+  two jars it reads (`vaadin-core-internal` and the dev bundle) against the
+  `java/checksums/checksums.sha256` of the devkit tree it runs from, before
+  parsing them, and fails on a mismatch. The file lists them only at the
+  `vaadin.version` devkit's Vaadin parent pins, so any other version fails
+  wherever it is set.
 - A Maven project's `make clean` runs `mvn clean` on the selection, then
   removes each selected module's `logs` and, when the frontend is selected,
   `FRONTEND_DIR`'s `node_modules` and `src/main/frontend/generated`. devkit
@@ -1149,7 +1154,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     (`mvn -Dcheckstyle.version=… verify`) instead, which is unchecked as a
     bare build is; through `MAVEN_ARGS` or
     `.mvn/maven.config` the targets run it too, but the version is
-    unrecorded and so unchecked ([Plugin checksums](#plugin-checksums));
+    unrecorded and so unchecked ([Plugin checksums](#plugin-checksums)),
+    except that `make lint` and `make install` fail on a `vaadin.version`
+    with the frontend selected ([Vaadin parent](#vaadin-parent));
   - any of those poms sets `maven-compiler-plugin`'s `<compilerArgs>` or
     `<annotationProcessorPaths>`, or spotbugs-maven-plugin's `<plugins>`,
     without `combine.children="append"` or with `combine.self="override"`, or
@@ -1630,12 +1637,15 @@ versions of the frontend files with it, so a devkit bump that moves
 project regenerates its frontend files for the new release. Both properties
 move only with a devkit release, and a pom of a project that inherits the
 Vaadin parent that defines either is a partial migration. As for the
-Quarkus parent, a version passed through `-D` is unchecked.
-`vaadin.version` is checked against the plugin checksums at the pinned version
-(the BOM, `vaadin-quarkus-extension` with its deployment modules, which
-devkit's fixtures resolve by building a Vaadin module with packaging `quarkus`,
-and `vaadin-maven-plugin`); `vaadin.node.version` is held by the
-24-hour rule alone, because Vaadin downloads that Node itself, outside Maven.
+Quarkus parent, a `vaadin.version` passed through `-D` is unchecked by
+Maven; through `MAVEN_ARGS` or `.mvn/maven.config` with the frontend
+selected, it fails `check_frontend_deps` (Scripts).
+`vaadin.version` is checked against the plugin checksums at the pinned
+version (the BOM, `vaadin-quarkus-extension` with its deployment modules,
+which devkit's fixtures resolve by building a Vaadin module with packaging
+`quarkus`, and `vaadin-maven-plugin`);
+`vaadin.node.version` is held by the 24-hour rule alone, because Vaadin
+downloads that Node itself, outside Maven.
 
 ### Plugin checksums
 
@@ -1646,8 +1656,11 @@ dependencies, the annotation processors (Error Prone, NullAway), find-sec-bugs'
 jar, which SpotBugs resolves through Maven's resolver, the Quarkus parent's
 build extension and BOM at its pinned `quarkus.platform.version`, the Vaadin
 parent's BOM, `vaadin-quarkus-extension` with its deployment modules, and
-`vaadin-maven-plugin` at its pinned `vaadin.version` (a version passed through
-`-D` is unchecked), and the fixtures' dependencies, plus the closure of
+`vaadin-maven-plugin` at its pinned `vaadin.version` (off-pin: see
+[Vaadin parent](#vaadin-parent)), the
+`vaadin-core-internal` and `vaadin-dev-bundle` jars that
+`check_frontend_deps.py` reads and verifies, and the fixtures' dependencies,
+plus the closure of
 dependency-check's goals (recorded without an NVD key through the plugin's
 `help` goal; the closure its analysis downloads at run time, not through Maven,
 is not) and of the help and dependency plugins that `check_frontend_deps.py`
@@ -1750,7 +1763,8 @@ repository, fails the build with
   jar of every
   plugin, plugin dependency and annotation processor the parents pin,
   every imported BOM's `.pom` and the build extension jars, for
-  the two plugins of `check_frontend_deps.py` and for the pinned Maven. It
+  the two plugins of `check_frontend_deps.py` and the two Vaadin jars it
+  reads, and for the pinned Maven. It
   is no consumer's to edit.
 
 ## uv projects

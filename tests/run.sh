@@ -80,8 +80,10 @@
 #          and that java/checksums/checksums.sha256 lists the jar of every
 #          plugin (find-sec-bugs' detector included), plugin dependency and
 #          annotation processor the parents pin, the .pom of every imported
-#          BOM (scope import, type pom), the jar of every build extension
-#          and the jars of the plugins check_frontend_deps.py runs, and that
+#          BOM (scope import, type pom), the jar of every build extension,
+#          the jars of the plugins check_frontend_deps.py runs and the
+#          Vaadin jars it reads (vaadin-core-internal and vaadin-dev-bundle
+#          of the pinned vaadin.version), and that
 #          a file without one is rejected, naming it and make
 #          maven-checksums (the Vaadin BOM's .pom and plugin jar included),
 #          that a derived parent redefining any property of an earlier
@@ -669,7 +671,7 @@ shell_part() {
     contract_lists_reject contract 's|`pmd-ruleset`|`pmd-ruleset`, `flatten`|' "lists execution id(s) that are no override point: flatten"
   check "parent: the contract lists check rejects an execution id the contract places in another plugin" \
     contract_lists_reject contract 's|(JaCoCo)|(SpotBugs)|' "names another plugin than the parent's for the execution id(s): check, prepare-agent, report"
-  check "parent: java/checksums lists the jar of every plugin and annotation processor the parents pin, the .pom of every imported BOM and the jar of every build extension" \
+  check "parent: java/checksums lists the jar of every plugin and annotation processor the parents pin, the .pom of every imported BOM, the jar of every build extension and the two Vaadin jars check_frontend_deps.py reads" \
     checksums_cover "$root/java/checksums/checksums.sha256" "$(frontend_plugins "$root")" "$(maven_pin "$root")" "${poms[@]}"
   check "parent: the checksums check rejects a file without a pinned plugin's jar, naming it and make maven-checksums" \
     checksums_reject '/\/maven-compiler-plugin\/.*\.jar$/d' "maven-compiler-plugin-" "make maven-checksums"
@@ -694,6 +696,10 @@ shell_part() {
     checksums_reject '/\/vaadin-bom\/.*\.pom$/d' "com/vaadin/vaadin-bom/$vaadin/vaadin-bom-$vaadin.pom" "make maven-checksums"
   check "parent: the checksums check rejects a file without the Vaadin plugin's jar, naming it" \
     checksums_reject '/\/vaadin-maven-plugin\/.*\.jar$/d' "com/vaadin/vaadin-maven-plugin/$vaadin/vaadin-maven-plugin-$vaadin.jar" "make maven-checksums"
+  check "parent: the checksums check rejects a file without the vaadin-core-internal jar check_frontend_deps.py reads, naming it" \
+    checksums_reject '/\/vaadin-core-internal\/.*\.jar$/d' "com/vaadin/vaadin-core-internal/$vaadin/vaadin-core-internal-$vaadin.jar" "make maven-checksums"
+  check "parent: the checksums check rejects a file without the vaadin-dev-bundle jar check_frontend_deps.py reads, naming it" \
+    checksums_reject '/\/vaadin-dev-bundle\/.*\.jar$/d' "com/vaadin/vaadin-dev-bundle/$vaadin/vaadin-dev-bundle-$vaadin.jar" "make maven-checksums"
   check "scripts: MVN_LAUNCHER, which skips the checksums check, is used only by get_maven.sh, mvn_checked.sh and maven_checksums.sh" \
     launcher_uses scripts/lib/get_maven.sh scripts/lib/mvn_checked.sh scripts/maven_checksums.sh
   check "parent: the checksums check rejects a file without the plugins check_frontend_deps.py runs" \
@@ -770,7 +776,8 @@ parent_poms_parse() { parent_poms >/dev/null; }
 # scripts/lib/tree.sh: groupId:artifactId:version, one per line) names, at the path the local
 # repository gives it, the jar of every plugin that declares <extensions>true</extensions> (Maven loads
 # it into the build before any gate runs), the jar of every <build><extensions><extension> and the .pom of every scope=import, type=pom dependency (a BOM,
-# which Maven reads as a descriptor), and holds the line DIST (maven_pin of tree.sh: the pinned Maven, whose
+# which Maven reads as a descriptor), the jars vaadin-core-internal and vaadin-dev-bundle of the effective
+# vaadin.version (which check_frontend_deps.py reads and verifies against the file), and holds the line DIST (maven_pin of tree.sh: the pinned Maven, whose
 # default lifecycle plugins the file records). A ${...} resolves against the POM's own properties and those
 # of the POMs before it (a POM that redefines a property of an earlier one is refused, but for the two hooks
 # devkit.spotbugs.filters and devkit.pmd.ruleset: the effective version or gate setting would go unrequired;
@@ -812,6 +819,10 @@ for path in sys.argv[4:]:
     pinned.update(coordinate(e, "") for e in root.iterfind(".//m:build/m:extensions/m:extension", ns))
     pinned.update(coordinate(d, "", "pom") for d in root.iterfind(".//m:dependency", ns)
                   if d.findtext("m:scope", "", ns).strip() == "import" and d.findtext("m:type", "", ns).strip() == "pom")
+# check_frontend_deps.py reads these two jars of the Vaadin the parents pin, and verifies them against the file.
+vaadin = props.get("vaadin.version")
+sys.exit("the parent POMs define no vaadin.version: update this check") if not vaadin else None
+pinned.update(f"com/vaadin/{a}/{vaadin}/{a}-{vaadin}.jar" for a in ("vaadin-core-internal", "vaadin-dev-bundle"))
 # A profile may not set a property a parent sets at top level either, skipITs aside (the switch of the native
 # profile, which a module overrides with its own): the gates read top-level values only.
 bad = [f"{path} profile {pid} sets {name}: this check resolves ${{...}} against top-level properties only, so the effective version or gate setting would go unrequired; teach this check"

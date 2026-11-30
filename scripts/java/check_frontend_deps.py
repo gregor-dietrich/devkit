@@ -3,8 +3,14 @@
 
 Meant to run under make (lint.sh, install.sh), which sets MVN_CMD: the check asks that Maven for
 the local repository and the frontend module's vaadin.version, and resolves the dev bundle with it.
+It reads two jars from that repository, vaadin-core-internal and the dev bundle, and trusts neither
+by path: each must have the SHA-256 java/checksums/checksums.sha256 of the devkit tree this file
+sits in lists for it, and is parsed from the bytes that were hashed. A jar the file does not list
+(a vaadin.version other than the one devkit's Vaadin parent pins) fails.
 """
 
+import hashlib
+import io
 import json
 import os
 import re
@@ -47,6 +53,11 @@ CORE_MANIFEST_MEMBERS: Tuple[str, ...] = (
 # config/stats.json).
 BUNDLE_ARTIFACT = "vaadin-dev-bundle"
 
+# The trusted listing, derived from this file's own location, never an argument or the environment:
+# no caller can point the trust root elsewhere (scripts/lib/mvn_checked.sh does the same from
+# BASH_SOURCE).
+CHECKSUMS: Path = Path(__file__).resolve().parents[2] / "java" / "checksums" / "checksums.sha256"
+
 # Pinned rather than "help:evaluate": the bare prefix resolves the plugin's latest release from
 # repository metadata, which floats and is re-fetched daily.
 HELP_EVALUATE = "org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate"
@@ -56,11 +67,13 @@ DEPENDENCY_GET = "org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get"
 # Upper bound for one Maven call; resolving the dev bundle downloads it on first use.
 MAVEN_TIMEOUT = 600
 
+# A listing line of the core jar, whose version directory is the vaadin.version the listing carries.
+CORE_JAR_LINE = re.compile(r"com/vaadin/vaadin-core-internal/([^/]+)/vaadin-core-internal-\1\.jar")
+
 # Remedy printed when a @vaadin/* component has drifted off its manifest version.
 REGEN_HINT = (
     "Regenerate the committed frontend files at the pinned Vaadin version (a Vaadin build-frontend run), "
-    "or set vaadin.version to the version they were generated from: in the project's pom, or, on "
-    "devkit's Vaadin parent, by pinning a devkit release that carries it."
+    "or pin a devkit release whose Vaadin parent carries the version they were generated from."
 )
 
 
@@ -166,9 +179,53 @@ def collect_manifest_versions(obj: Any, out: Dict[str, str]) -> None:
             collect_manifest_versions(value, out)
 
 
-def load_bundle_versions(jar_path: Path, out: Dict[str, str]) -> None:
+def read_listing() -> Dict[str, str]:
+    """Return the trusted listing as repository path -> SHA-256, without its blank or half lines."""
+    listed: Dict[str, str] = {}
+    for line in CHECKSUMS.read_text(encoding="utf-8").splitlines():
+        digest, _, path = line.partition("  ")
+        if digest.strip() and path.strip():
+            listed[path.strip()] = digest.strip()
+    if not listed:
+        raise ValueError(f"{CHECKSUMS} lists no jar.")
+    return listed
+
+
+def require_listed(repo: Path, listed: Dict[str, str], jars: List[Path]) -> None:
+    """Fail naming the first of these jars the listing has no line for, and the version it does carry."""
+    for jar_path in jars:
+        rel = jar_path.relative_to(repo).as_posix()
+        if rel not in listed:
+            carried = ", ".join(sorted({m.group(1) for m in map(CORE_JAR_LINE.fullmatch, listed) if m}))
+            raise ValueError(
+                f"{rel} is not listed in {CHECKSUMS}, which carries "
+                + (f"vaadin.version {carried}" if carried else "no Vaadin")
+                + ": use the vaadin.version devkit's Vaadin parent pins."
+            )
+
+
+def read_verified_jar(repo: Path, listed: Dict[str, str], jar_path: Path) -> bytes:
+    """Return the jar's bytes once they have the SHA-256 the trusted listing holds for it.
+
+    The caller parses these bytes, never the path again, so what was hashed is what is read.
+    """
+    want = listed[jar_path.relative_to(repo).as_posix()]
+    try:
+        data = jar_path.read_bytes()
+    except MemoryError as exc:  # a planted file too big to read
+        raise ValueError(f"{jar_path} is too large to read.") from exc
+    if hashlib.sha256(data).hexdigest() != want:
+        raise ValueError(
+            f"The bytes of {jar_path} do not have the SHA-256 {want} that {CHECKSUMS} lists. "
+            "Delete it from the local repository and run 'make install' to resolve it again; "
+            "a repeat points at a tampered mirror or proxy."
+        )
+    return data
+
+
+def load_bundle_versions(repo: Path, listed: Dict[str, str], jar_path: Path, out: Dict[str, str]) -> None:
     """Fill in @vaadin/* versions from a Vaadin bundle jar's package-lock.json (gaps only)."""
-    with zipfile.ZipFile(jar_path) as jar:
+    with zipfile.ZipFile(io.BytesIO(read_verified_jar(repo, listed, jar_path))) as jar:
         members = [n for n in jar.namelist() if n.endswith("/package-lock.json") and "node_modules" not in n]
         if not members:
             raise LookupError(f"No package-lock.json found in {jar_path}.")
@@ -196,13 +253,15 @@ def vaadin_jar(repo: Path, artifact: str, version: str) -> Path:
 def load_expected_versions(repo: Path, version: str) -> Dict[str, str]:
     """Build the authoritative npmName -> version map from resolved Vaadin jars."""
     core_jar = vaadin_jar(repo, "vaadin-core-internal", version)
+    listed = read_listing()
+    require_listed(repo, listed, [core_jar, vaadin_jar(repo, BUNDLE_ARTIFACT, version)])
     if not core_jar.is_file():
         raise FileNotFoundError(
             f"Vaadin manifest jar not found: {core_jar}\n"
             "Run 'make install' first so the Vaadin jars are resolved locally."
         )
     expected: Dict[str, str] = {}
-    with zipfile.ZipFile(core_jar) as jar:
+    with zipfile.ZipFile(io.BytesIO(read_verified_jar(repo, listed, core_jar))) as jar:
         names = set(jar.namelist())
         member = next((m for m in CORE_MANIFEST_MEMBERS if m in names), None)
         if member is None:
@@ -212,7 +271,7 @@ def load_expected_versions(repo: Path, version: str) -> Dict[str, str]:
     # A few @vaadin/* packages (e.g. common-frontend, vaadin-themable-mixin) are shipped
     # by Vaadin but omitted from vaadin-core-versions.json. Vaadin's dev bundle jar
     # carries their resolved versions; use it to fill the gaps (core manifest still wins).
-    load_bundle_versions(find_bundle_jar(repo, version), expected)
+    load_bundle_versions(repo, listed, find_bundle_jar(repo, version), expected)
     return expected
 
 

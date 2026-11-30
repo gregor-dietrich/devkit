@@ -54,7 +54,8 @@ deployment modules, and `vaadin-maven-plugin`) is checked against the plugin
 checksums at exactly the version every consumer that inherits it runs. The
 cost is accepted: a framework patch reaches a consumer
 only through a devkit release and a bump, ahead of one only through the
-unchecked command-line hatch
+unchecked command-line hatch (for a Vaadin module with a frontend, `make lint`
+and `make install` fail on it)
 ([Quarkus parent](docs/contract.md#quarkus-parent),
 [Vaadin parent](docs/contract.md#vaadin-parent)).
 
@@ -204,9 +205,9 @@ change to a `java-*` fixture's dependencies. It records under that Maven, so it
 needs JDK 25, curl, tar, `sha256sum` or `shasum` and a direct route to
 Maven Central, but no Maven on `PATH`.
 `tests/run.sh shell` fails on a pinned jar, every imported BOM's `.pom` or a
-build extension jar, or the pinned Maven distribution's line, that the file
-lacks, but not on a changed transitive
-closure, which only the re-record catches. The hashes are
+build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
+pinned Maven distribution's line, that the file lacks, but not on a changed
+transitive closure, which only the re-record catches. The hashes are
 trust on first use: whatever Central served over https when the target ran.
 They detect a later substitution by a mirror, a proxy or the local
 repository, not an artifact already malicious on Central; a re-record fails
@@ -376,6 +377,17 @@ If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
 ### Upgrading from v0.10.x
+
+`check_frontend_deps` now verifies the SHA-256 of the two Vaadin jars it
+reads, against `.devkit/java/checksums/checksums.sha256`, before parsing
+them. On a mismatch, delete the jar from the local repository and rerun
+`make install`; a repeat points at a tampered mirror or proxy. It also fails
+on a frontend module whose `vaadin.version` is not the one devkit's Vaadin
+parent pins, however it is set, because the file does not list that version's
+jars. Inherit that parent and define no `vaadin.version`, or, off it, set
+`vaadin.version` where the project sets it to the one the parent pins;
+regenerate the frontend files, and drop any `-Dvaadin.version` from
+`MAVEN_ARGS` and `.mvn/maven.config`.
 
 `make tag` now refuses a git older than 2.36, devkit's stated requirement,
 which it did not check before, and refuses a tag created without a signature

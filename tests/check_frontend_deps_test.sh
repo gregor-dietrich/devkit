@@ -5,17 +5,30 @@
 # vaadin.version) and "resolves" the dev bundle by writing it; one temp
 # project whose files (package.json, package-lock.json, devkit.toml)
 # project() rewrites before a case. No Maven, no network. Prints PASS/FAIL
-# per case. Knobs, set per case: vaadin_version, local_repo, resolve,
-# frontend (the frontend directory, default ".").
+# per case. The script verifies the jars against the checksums file of the
+# devkit tree it sits in, so it runs from a copy in a stand-in tree whose
+# listing each case rebuilds: jar() lists the jar it writes, and the dev
+# bundle the stand-in will resolve is listed too (the fake jars are
+# byte-deterministic for that). Knobs, set per case: vaadin_version,
+# local_repo, resolve ("fail", or "tamper" for other bytes than listed),
+# unlisted (jar() lists nothing), bundle_unlisted (the dev bundle the
+# stand-in resolves is not listed), frontend (the frontend directory,
+# default ".").
 set -euo pipefail
-unset vaadin_version local_repo resolve frontend
+unset vaadin_version local_repo resolve unlisted bundle_unlisted frontend
 
-check=$(cd "$(dirname "$0")/.." && pwd)/scripts/java/check_frontend_deps.py
+src=$(cd "$(dirname "$0")/.." && pwd)/scripts/java/check_frontend_deps.py
 # Physical: the scripts report resolved paths, and macOS's TMPDIR is under the
 # /var -> /private/var symlink. Two steps, so set -e catches a failed mktemp.
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 trap 'rm -rf "$work"' EXIT
+check=$work/devkit/scripts/java/check_frontend_deps.py
+listing=$work/devkit/java/checksums/checksums.sha256
+mkdir -p "${check%/*}" "${listing%/*}"
+cp "$src" "$check"
+# shellcheck source=SCRIPTDIR/../scripts/lib/sha256.sh
+. "${src%/java/*}/lib/sha256.sh"
 proj=$work/proj
 mkdir "$proj"
 # Real Maven would read it; the stand-in reports vaadin.version on its own.
@@ -28,16 +41,24 @@ jar_path() {
   local v=${vaadin_version:-9.9.9}
   printf '%s' "$HOME/.m2/repository/com/vaadin/$1/$v/$1-$v.jar"
 }
-# jar ARTIFACT [MEMBER CONTENT]...: write that jar with these members
+# jar ARTIFACT [MEMBER CONTENT]...: write that jar with these members, with a
+# fixed date so equal members give equal bytes, and list its SHA-256 in
+# $listing (set once above, which expect rewrites; unset in the stand-in mvn)
+# unless $unlisted
 jar() {
-  python3 - "$(jar_path "$1")" "${@:2}" << 'EOF'
-import sys, zipfile
+  local list=${listing:-}
+  [[ -z ${unlisted:-} ]] || list=
+  python3 - "$(jar_path "$1")" "$list" "${@:2}" << 'EOF'
+import hashlib, sys, zipfile
 from pathlib import Path
-path = Path(sys.argv[1])
+path, listing = Path(sys.argv[1]), sys.argv[2]
 path.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(path, "w") as jar:
-    for member, content in zip(sys.argv[2::2], sys.argv[3::2]):
-        jar.writestr(member, content)
+    for member, content in zip(sys.argv[3::2], sys.argv[4::2]):
+        jar.writestr(zipfile.ZipInfo(member, (2020, 1, 1, 0, 0, 0)), content)
+if listing:
+    with open(listing, "a", encoding="utf-8") as out:
+        out.write(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(Path.home() / '.m2' / 'repository').as_posix()}\n")
 EOF
 }
 # @vaadin/common-frontend is absent from the core manifest, as in Vaadin itself:
@@ -52,7 +73,17 @@ core_jar_garbage() {
   path=$(jar_path vaadin-core-internal)
   mkdir -p "${path%/*}"
   printf 'not a zip' > "$path"
+  printf '%s  %s\n' "$(sha256_of "$path")" "${path#"$HOME/.m2/repository/"}" >> "$listing"
 }
+# Other bytes than the ones listed: a trailing byte after the jar was listed.
+core_jar_tampered() { core_jar; printf x >> "$(jar_path vaadin-core-internal)"; }
+dev_jar_tampered() { dev_jar; printf x >> "$(jar_path vaadin-dev-bundle)"; }
+list_9_9_9() {
+  mkdir -p "$HOME/.m2/repository"
+  printf '%064d  com/vaadin/vaadin-core-internal/9.9.9/vaadin-core-internal-9.9.9.jar\n' 0 >> "$listing"
+}
+no_listing() { rm "$listing"; }
+empty_listing() { : > "$listing"; }
 prod_jar() { jar vaadin-prod-bundle vaadin-prod-bundle/config/stats.json '{}'; }
 dev_jar() {
   jar vaadin-dev-bundle vaadin-dev-bundle/config/stats.json '{}' vaadin-dev-bundle/package-lock.json \
@@ -72,7 +103,8 @@ array_package_lock() { echo '[]' > "$proj/${frontend:-.}/package-lock.json"; }
 # with $local_repo (default the case's ~/.m2/repository) and vaadin.version,
 # asked of the frontend pom, with $vaadin_version (default 9.9.9);
 # dependency:get writes the dev bundle, as Maven would, unless $resolve is
-# "fail". Anything else exits 1.
+# "fail" (it exits 1); with "tamper" it then appends a byte to it. Anything
+# else exits 1.
 {
   printf '#!/usr/bin/env bash\nset -euo pipefail\n'
   declare -f jar_path jar dev_jar
@@ -86,7 +118,9 @@ case "$*" in
   "-B -q -N $help -Dexpression=vaadin.version -DforceStdout -f $pom")
     printf '%s' "${vaadin_version:-9.9.9}" ;;
   "-q -N org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get -Dartifact=com.vaadin:vaadin-dev-bundle:${vaadin_version:-9.9.9} -Dtransitive=false")
-    [[ ${resolve:-} != fail ]] && dev_jar ;;
+    [[ ${resolve:-} != fail ]] || exit 1
+    dev_jar
+    [[ ${resolve:-} != tamper ]] || printf x >> "$(jar_path vaadin-dev-bundle)" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -114,7 +148,12 @@ expect() {
   local label=$1 want=$2 text=$3 out rc=0 setup
   shift 3
   export HOME=$work/home-$((++case_no))
+  # An unrelated line, so that a listing without the jar's line is not an empty one.
+  printf '%064d  com/example/other/1/other-1.jar\n' 0 > "$listing"
   for setup in "$@"; do "$setup"; done
+  # The dev bundle the stand-in resolves is listed as dev_jar writes it.
+  [[ -f $(jar_path vaadin-dev-bundle) || ! -s $listing || -n ${unlisted:-}${bundle_unlisted:-} ]] ||
+    (HOME=$work/canonical dev_jar && rm -rf "$work/canonical")
   out=$(PROJECT_ROOT=$proj python3 "$check" "${frontend:-.}" 2>&1) || rc=$?
   if [[ $rc == "$want" && $out == *"$text"* && $out != *Traceback* ]]; then
     echo "PASS $label"
@@ -126,6 +165,7 @@ expect() {
 }
 passed="Frontend dependency check passed."
 dev_bundle_path=.m2/repository/com/vaadin/vaadin-dev-bundle/9.9.9/vaadin-dev-bundle-9.9.9.jar
+core_path=.m2/repository/com/vaadin/vaadin-core-internal/9.9.9/vaadin-core-internal-9.9.9.jar
 pins=$'[frontend.min-pins]\nsomepkg = "1.2.3"'
 
 # The project's minimums, [frontend.min-pins].
@@ -223,5 +263,41 @@ project 1.2.2 1.2.3 "$pins"
 expect "a core jar that is not a zip fails naming the error" 1 "File is not a zip file" core_jar_garbage
 expect "a core jar that is not a zip keeps the minimum's error" 1 "somepkg is 1.2.2 in package.json" \
   core_jar_garbage
+
+# The jars are verified against the listing before they are parsed.
+project 1.2.3 1.2.3 '[frontend.min-pins]'
+expect "a dev bundle the stand-in resolves with the listed bytes passes" 0 "$passed" core_jar
+expect "a core jar with other bytes than listed fails naming it" 1 "$core_path do not have" \
+  core_jar_tampered dev_jar
+expect "a core jar with other bytes than listed names the way out" 1 "a repeat points at a tampered mirror" \
+  core_jar_tampered dev_jar
+expect "a present dev bundle with other bytes than listed fails naming it" 1 "$dev_bundle_path do not have" \
+  core_jar dev_jar_tampered
+resolve=tamper expect "a resolved dev bundle with other bytes than listed fails naming it" 1 \
+  "$dev_bundle_path do not have" core_jar
+unlisted=1 vaadin_version=9.9.8 expect "a vaadin.version the listing has no line for fails naming the jar" 1 \
+  "com/vaadin/vaadin-core-internal/9.9.8/vaadin-core-internal-9.9.8.jar is not listed in $listing, which carries no Vaadin" \
+  core_jar dev_jar
+unlisted=1 vaadin_version=9.9.8 expect "an unlisted vaadin.version with no jars present fails not listed, naming the listed one" 1 \
+  "is not listed in $listing, which carries vaadin.version 9.9.9" list_9_9_9
+# resolve=fail: a check that resolved the bundle first would fail "bundle jar not found" instead.
+bundle_unlisted=1 resolve=fail expect "a listed core jar with an unlisted dev bundle fails before resolving it" 1 \
+  "com/vaadin/vaadin-dev-bundle/9.9.9/vaadin-dev-bundle-9.9.9.jar is not listed" core_jar
+expect "a missing listing fails naming it" 1 "$listing" core_jar dev_jar no_listing
+expect "an empty listing fails naming it" 1 "$listing lists no jar" core_jar dev_jar empty_listing
+project 1.2.2 1.2.3 "$pins"
+expect "an unverified jar keeps the minimum's error" 1 "somepkg is 1.2.2 in package.json" core_jar_tampered dev_jar
+
+# A tripwire over the parse sites: every zipfile.ZipFile line opens the bytes read_verified_jar
+# hashed, so none re-reads a jar by path. read_verified_jar itself, and an opener other than
+# zipfile.ZipFile, are left to review.
+opened=$(grep -c 'zipfile\.ZipFile(' "$check" || true)
+verified=$(grep -c 'zipfile\.ZipFile(io\.BytesIO(read_verified_jar(' "$check" || true)
+if [[ $opened -gt 0 && $opened == "$verified" ]]; then
+  echo "PASS every zipfile.ZipFile opens verified bytes"
+else
+  echo "FAIL every zipfile.ZipFile opens verified bytes: $opened opened, $verified from read_verified_jar"
+  fails=$((fails + 1))
+fi
 
 [[ $fails == 0 ]]
