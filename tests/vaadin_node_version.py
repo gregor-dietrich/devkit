@@ -15,8 +15,7 @@ against the listing, reads DEFAULT_NODE_VERSION from its FrontendTools class wit
 unless that is vaadin.node.version. A missing property, listing, jar or constant fails it; it never
 passes without comparing the two values. It runs javap on a private copy of the bytes it verified.
 
-tests/run.sh's inline checks (spotbugs_exclusions_match, plugin_parameters, production_pom) import this
-module's fail, listed, prop and verified.
+tests/run.sh's inline checks and tests/vaadin_dev_keys.py import from this module.
 """
 
 import hashlib
@@ -45,6 +44,13 @@ def prop(pom: Path, name: str) -> str:
     return value.strip() or fail(f"{pom} sets no {name} property")
 
 
+def plugin(pom: Path, artifact_id: str) -> ET.Element:
+    """The one plugin ARTIFACT_ID declared in POM's build/plugins; any other count fails naming it."""
+    found = [p for p in ET.parse(pom).getroot().iterfind(f"{NS}build/{NS}plugins/{NS}plugin")
+             if p.findtext(f"{NS}artifactId") == artifact_id]
+    return found[0] if len(found) == 1 else fail(f"{len(found)} {artifact_id} declarations in {pom} where one is expected")
+
+
 def listed(checksums: Path) -> dict[str, str]:
     """The path to hash of each line of the checksums file; any non-empty line that is not "hash  path" fails."""
     paths: dict[str, str] = {}
@@ -69,6 +75,22 @@ def verified(paths: dict[str, str], rel: str, repo: Path, checksums: Path) -> by
     return data
 
 
+def javap_constants(data: bytes, name: str, cls: str, label: str) -> str:
+    """javap's -constants listing of CLS in the jar whose verified bytes are DATA, run on a private copy named NAME.
+
+    Its failures name the jar as LABEL (its path)."""
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch, name)
+        copy.write_bytes(data)
+        try:
+            result = subprocess.run(["javap", "-constants", "-p", "-cp", str(copy), cls],
+                                    capture_output=True, text=True, check=False, timeout=JAVAP_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            fail(f"javap could not read {label}: {error}")
+    result.returncode == 0 or fail(f"javap found no {cls} in {label}: {result.stderr.strip()}")
+    return result.stdout
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
@@ -85,18 +107,8 @@ def main(argv: list[str]) -> int:
              "two lines mean the Quarkus build and the production plugin resolve different flow-build-tools")
     flow = JAR.fullmatch(jars[0])[1]
     jar = repo / jars[0]
-    data = verified(paths, jars[0], repo, checksums)
-    with tempfile.TemporaryDirectory() as scratch:
-        copy = Path(scratch, jar.name)
-        copy.write_bytes(data)
-        try:
-            result = subprocess.run(["javap", "-constants", "-p", "-cp", str(copy), CLASS],
-                                    capture_output=True, text=True, check=False, timeout=JAVAP_TIMEOUT_SECONDS)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            fail(f"javap could not read {jar}: {error}")
-    found = CONSTANT.search(result.stdout)
-    if result.returncode != 0 or found is None:
-        fail(f"javap found no DEFAULT_NODE_VERSION in {CLASS} of {jar}: {result.stderr.strip()}")
+    found = CONSTANT.search(javap_constants(verified(paths, jars[0], repo, checksums), jar.name, CLASS, str(jar)))
+    found is not None or fail(f"javap found no DEFAULT_NODE_VERSION in {CLASS} of {jar}")
     if found[1] != node:
         fail(f"vaadin.node.version is {node}, but flow-build-tools {flow} (Vaadin {vaadin}) defaults to {found[1]}")
     print(f"vaadin.node.version {node} is the default of flow-build-tools {flow} (Vaadin {vaadin})")

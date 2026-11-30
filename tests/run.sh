@@ -29,7 +29,7 @@
 #          tests/uv_project_test.sh, tests/get_uv_test.sh,
 #          tests/pinned_maven_test.sh, tests/mvn_checked_test.sh,
 #          tests/formatter_lockfile_test.sh, tests/vaadin_node_version_test.sh,
-#          tests/sealed_dir_test.sh,
+#          tests/vaadin_dev_keys_test.sh, tests/sealed_dir_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
@@ -278,20 +278,34 @@
 #          jar whose hash differs, one the checksums do not list, a missing
 #          one, a descriptor that binds ciBuild to another property and a
 #          Vaadin parent that does not define vaadin.ci.build.
+#          Expect quarkus:dev on java-quarkus' api and ui, run through
+#          mvn_checked.sh into a local repository of its own (dev mode's own
+#          artifacts outside java/checksums resolve unverified there), to start
+#          non-interactively, the dev JVM to carry the Quarkus parent's jvmArgs
+#          and, on ui, the Vaadin parent's systemProperties, resolved, and make
+#          kill to leave no process behind. Expect it to fail on a jvm.args the
+#          JVM rejects and on a vaadin.build.* key Vaadin does not define,
+#          naming each. Expect every other systemProperties key, and the
+#          usage-statistics opt-out the ui dev start passes (whose effect is
+#          not asserted), to be vaadin. plus an InitParameters constant of the
+#          flow-server jar in ~/.m2 after the fixtures ran, the committed
+#          checksums listing it (its SHA-256 verified;
+#          tests/vaadin_dev_keys.py), and that check to fail on a mistyped one.
 #          audit runs only without an NVD key, where it must refuse to
-#          start; kill not at all here (the shell part tests it). Needs
-#          procps (ps, pkill), JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
+#          start; kill runs here only to stop dev mode (the shell part tests
+#          it). Needs procps (pgrep, pkill, ps), JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
 #          and ssh-keygen (OpenSSH 8.1 or later), to sign and verify the tag,
 #          curl, tar, sha256sum or shasum, node with npm and the network (the
 #          default DEVKIT_MAVEN_MIRROR list, of which Maven Central alone
 #          suffices, github.com, the npm registry);
 #          ~/.m2 is used as is, and never installed into (the fixture builds
 #          resolve into it, and the Vaadin plugin check resolves
-#          vaadin-maven-plugin's jar, which no build does); tampered_plugin
-#          copies the compiler plugin's jar from ~/.m2/repository, and the
-#          install checks assume it is the local repository, and their
-#          offline make test fails on missing plugins when settings.xml moves
-#          it.
+#          vaadin-maven-plugin's jar, which no build does); the ui dev start
+#          runs with the real HOME, so ~/.vaadin is Vaadin's (its usage
+#          statistics switched off); tampered_plugin copies the compiler
+#          plugin's jar from ~/.m2/repository, and the install checks assume
+#          it is the local repository, and their offline make test fails on
+#          missing plugins when settings.xml moves it.
 #   python run every tests/fixtures/python-* consumer, pinned the same way, in
 #          an environment no later part inherits: user-level uv configuration
 #          (XDG_CONFIG_HOME), the caches and uv's Python downloads in the temp
@@ -363,8 +377,8 @@ uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # the caches are 
 # The parent of every check's scratch directory (check_dir), removed at exit with $work. Only this shell cleans up: a
 # subshell signalled before it resets its traps (the watchdog, when check ends the check at once) runs the inherited one.
 # check's watchdog needs both, and without them it fails silently (a check would wait out check_limit).
-{ command -v ps && command -v pkill; } >/dev/null || {
-  echo "ERROR: tests/run.sh needs procps (ps, pkill)." >&2
+{ command -v ps && command -v pgrep && command -v pkill; } >/dev/null || {
+  echo "ERROR: tests/run.sh needs procps (ps, pgrep, pkill)." >&2
   exit 1
 }
 checks=$(mktemp -d) self=$$
@@ -521,6 +535,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "check_frontend_deps tests" "$root/tests/check_frontend_deps_test.sh"
   check "formatter_lockfile tests" "$root/tests/formatter_lockfile_test.sh"
   check "vaadin_node_version tests" "$root/tests/vaadin_node_version_test.sh"
+  check "vaadin_dev_keys tests" "$root/tests/vaadin_dev_keys_test.sh"
   check "parent_check tests" "$root/tests/parent_check_test.sh"
   check "check_pins tests" "$root/tests/check_pins_test.sh"
   check "check_decisions tests" "$root/tests/check_decisions_test.sh"
@@ -1256,6 +1271,16 @@ make_out() {
   return "$rc"
 }
 
+# mvn_checked_in DIR JAVA_DIR ARG...: mvn_checked.sh ARG... run in DIR with the pinned Maven and the JAVA_VERSION of
+# JAVA_DIR's Makefile (the fixture's, as a consumer's make would pass it). Its output is the caller's to redirect.
+mvn_checked_in() {
+  local mvn java
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  java=$(sed -n 's/^JAVA_VERSION := //p' "$2/Makefile")
+  [[ -n $java ]] || { echo "mvn_checked_in: no JAVA_VERSION in $2/Makefile" >&2; return 1; }
+  (cd "$1" && MVN_LAUNCHER=$mvn JAVA_VERSION=$java "$root/scripts/lib/mvn_checked.sh" "${@:3}")
+}
+
 make_says() { # make_says pass|fail DIR TARGET TEXT...: make TARGET ends so, saying each TEXT
   local out ended=pass text
   out=$(make_out "$2" "$3") || ended=fail
@@ -1806,7 +1831,7 @@ PY
 # exemptions, in a second run, must pass the test/ cases there as well: ConsoleOutput and
 # LogManager by id, FinalLocalVariable and FinalParameters, which have none, by check.
 checkstyle_cases() {
-  local dir=$work/below/src/test/checkstyle-cases mvn kind cases java entry out
+  local dir=$work/below/src/test/checkstyle-cases kind cases entry out
   local exempt=(id=RegexpSinglelineJava.ConsoleOutput id=IllegalImport.LogManager
     checks=FinalLocalVariable checks=FinalParameters)
   cases=$(find "$root/tests/fixtures/checkstyle-cases" -name '*.java' | wc -l) &&
@@ -1817,12 +1842,10 @@ checkstyle_cases() {
     mkdir -p "$dir/src/$kind/java/cases" &&
       cp -r "$root/tests/fixtures/checkstyle-cases/$kind/." "$dir/src/$kind/java/cases/" || return
   done
-  mvn=$("$root/scripts/lib/pinned_maven.sh") &&
-    java=$(sed -n 's/^JAVA_VERSION := //p' "$dir/Makefile") && [[ -n $java ]] || return
   checkstyle_only() {
     rm -rf "$dir/target"
-    (cd "$dir" && MVN_LAUNCHER="$mvn" JAVA_VERSION=$java "$root/scripts/lib/mvn_checked.sh" -B -q \
-      org.apache.maven.plugins:maven-checkstyle-plugin:check@checkstyle >"$dir.checkstyle.log" 2>&1)
+    mvn_checked_in "$dir" "$dir" -B -q org.apache.maven.plugins:maven-checkstyle-plugin:check@checkstyle \
+      >"$dir.checkstyle.log" 2>&1
     # The check fails the build on the cases; the report is what counts
     [[ -s $dir/target/checkstyle-result.xml ]] || {
       tail -n 40 "$dir.checkstyle.log"
@@ -2573,6 +2596,18 @@ java_part() {
     integration_tests "$work/java-monolith"
   check "java-quarkus: make coverage's report misses no instruction, branch or line of api's Greeting, a final bean ArC rewrites, which only a @QuarkusTest exercises" \
     quarkus_test_covered "$work/java-quarkus"
+  check "java-quarkus: quarkus:dev on api starts, its dev JVM carrying the Quarkus parent's jvmArgs, and make kill leaves no process" \
+    dev_mode "$work/java-quarkus" api dev_api_args
+  check "java-quarkus: quarkus:dev on ui starts, which proves the Vaadin parent's vaadin.build.* keys map to Vaadin's build config, its dev JVM carrying the Quarkus parent's jvmArgs and the Vaadin parent's systemProperties, resolved, and make kill leaves no process" \
+    dev_mode "$work/java-quarkus" ui dev_ui_args
+  check "java-quarkus: quarkus:dev fails to start on a jvm.args the JVM rejects, naming it" \
+    dev_mode "$work/java-quarkus" api "fail:Unrecognized option: --devkit-no-such-option" -Djvm.args=--devkit-no-such-option
+  check "java-quarkus: quarkus:dev fails to start on a vaadin.build.* key Vaadin does not define, naming it" \
+    dev_mode "$work/java-quarkus" ui "fail:SRCFG00050: vaadin.build.nodeversion" -Djvm.args=-Dvaadin.build.nodeversion=x
+  check "vaadin parent: every systemProperties key outside vaadin.build.*, and every -Dvaadin.* flag key of the ui dev start (the usage-statistics opt-out), is vaadin. plus a pinned flow-server InitParameters constant" \
+    vaadin_dev_keys
+  check "vaadin parent: the systemProperties key check rejects a mistyped key, in the POM or among the dev flags, naming it" \
+    vaadin_dev_keys_reject
   check "parent: the SpotBugs analyzer dependency excludes what the plugin's own declaration of it excludes" \
     spotbugs_exclusions_match "$root/java/parent/pom.xml" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256"
   check "parent: the SpotBugs exclusions check refuses the plugin's pom whose bytes differ from its listed hash, naming the pom and both hashes" \
@@ -2642,6 +2677,145 @@ vaadin_node_reject() {
     return 1
   fi
   [[ $out == *"vaadin.node.version is v0.0.0, but flow-build-tools "*" defaults to v"* ]] || { printf '%s\n' "$out"; return 1; }
+}
+
+# dev_jvm_args ARGS QUARKUS_POM [VAADIN_POM]: ARGS, the argument list of a dev JVM, holds the Quarkus parent's
+# quarkus-maven-plugin jvmArgs (without the trailing ${jvm.args}) as one run of tokens, and with VAADIN_POM each of
+# that parent's quarkus-maven-plugin systemProperties as a token -D<key>=<value>, its value's ${name} resolved from
+# that POM's own properties. Fails naming what is missing.
+dev_jvm_args() {
+  # shellcheck disable=SC2016 # the program's ${...} is a Maven property, not a shell expansion
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import re, sys, xml.etree.ElementTree as ET
+sys.path.insert(0, sys.argv[2])
+from vaadin_node_version import NS, fail, plugin, prop
+args = sys.argv[1].split()
+quarkus, *vaadin = sys.argv[3:]
+want = (plugin(quarkus, "quarkus-maven-plugin").findtext(f"{NS}configuration/{NS}jvmArgs") or "").split()
+want[-1:] == ["${jvm.args}"] or fail(f"{quarkus} does not end its jvmArgs with ${{jvm.args}}")
+want = want[:-1] or fail(f"{quarkus} sets no jvmArgs")
+f" {chr(32).join(want)} " in f" {chr(32).join(args)} " or fail("the dev JVM lacks the Quarkus parent jvmArgs as one run: " + " ".join(want))
+for pom in vaadin:
+    system = list(plugin(pom, "quarkus-maven-plugin").iterfind(f"{NS}configuration/{NS}systemProperties/*")) or fail(f"{pom} sets no systemProperties")
+    for e in system:
+        value = re.sub(r"\$\{([^}]+)\}", lambda m: prop(pom, m[1]), (e.text or "").strip())
+        "${" not in value or fail(f"{pom} leaves {e.tag.removeprefix(NS)} unresolved: {value}")
+        token = f"-D{e.tag.removeprefix(NS)}={value}"
+        token in args or fail(f"the dev JVM lacks {token}")' \
+    "$1" "$root/tests" "${@:2}"
+}
+
+# dev_api_args ARGS and dev_ui_args ARGS: dev_jvm_args for a module on the Quarkus parent, and one on the Vaadin
+# parent, which also carries its systemProperties.
+dev_api_args() { dev_jvm_args "$1" "$root/java/quarkus/pom.xml"; }
+dev_ui_args() { dev_jvm_args "$1" "$root/java/quarkus/pom.xml" "$root/java/vaadin/pom.xml"; }
+
+# The flags dev_mode starts quarkus:dev with: non-interactive, on no fixed port (a random HTTP port, bound to
+# loopback, no debugger port) and silent to Quarkus' and Vaadin's usage statistics. vaadin_dev_keys reads the
+# -Dvaadin.* keys (outside vaadin.build.*) from here.
+dev_flags=(-Ddebug=false -Dquarkus.console.enabled=false -Dquarkus.analytics.disabled=true -Dquarkus.http.port=0
+  -Dquarkus.http.host=localhost -Dvaadin.devmode.usageStatistics.enabled=false)
+
+# dev_mode DIR MODULE WANT [ARG...]: quarkus:dev on DIR's MODULE, through mvn_checked.sh with the pinned Maven, ARG...
+# after dev_flags. WANT is the function that judges the dev JVM's argument list once it has started (dev_api_args,
+# dev_ui_args); or fail:TEXT, which expects a failed start whose log holds TEXT. Either way no process naming DIR may
+# remain; on a start, make kill (here, only to stop dev mode) stops it. The inner deadline is below check_limit, so
+# the check's own report prints the log. It sits in a subshell whose EXIT trap, guarded as check_times_out's, KILLs
+# what it started if anything ends it early, and every process naming DIR.
+# The check does not assert the usage-statistics flag's effect, only its key (vaadin_dev_keys): Maven's -D properties
+# do not reach the dev JVM's argv, and a behavioural check would make Vaadin write or send usage data.
+# Accepted risk: dev mode's own artifacts that java/checksums does not list (the Dev UI's quarkus-devui,
+# quarkus-devui-spi, quarkus-devui-deployment and quarkus-devui-resources, vaadin-dev-server, copilot,
+# flow-devloop-daemon, ...) resolve unverified, into $work/dev-m2 (which reads through to ~/.m2), never into ~/.m2,
+# and their jars run in the dev JVM on every java part, on devkit's own machines and CI. mvn_checked.sh still
+# verifies every artifact the file lists. devkit has no dev target, so a consumer resolves them outside devkit
+# anyway, and recording them would need maven_checksums.sh to run a dev goal.
+dev_mode() {
+  local dir module=$2 want=$3 log=$check_dir/dev.log
+  dir=$(cd "$1" && pwd -P) && [[ -n $check_dir ]] || return # Maven's pwd, make's CURDIR and pgrep all see one path
+  shift 3
+  (
+    local pid='' tree='' self=$BASHPID limit=420 out jvm=() p c found
+    local deadline=$((SECONDS + limit))
+    # shellcheck disable=SC2086 # lists of pids
+    trap '[[ $BASHPID != "$self" ]] || { kill -KILL $tree $(descendants "$pid") 2>/dev/null || :; pkill -KILL -f "$dir" 2>/dev/null || :; }' EXIT
+    MAVEN_ARGS="-Dmaven.repo.local=$work/dev-m2 -Dmaven.repo.local.tail=$HOME/.m2/repository" \
+      mvn_checked_in "$dir" "$dir" -B -pl "$module" quarkus:dev "${dev_flags[@]}" "$@" </dev/null >"$log" 2>&1 &
+    pid=$!
+    started() {
+      grep -Eq "(^|[^[:alnum:]_.-])$module [^ ]+ on JVM \(powered by Quarkus [^)]+\) started in " "$log" &&
+        grep -q 'Profile dev activated' "$log"
+    }
+    stuck() { printf '%s\n' "$1; the last lines of its log:"; tail -n 40 "$log"; exit 1; }
+    # Until the start, or the end of Maven: a start that is wanted ends the loop at once.
+    while kill -0 "$pid" 2>/dev/null; do
+      tree=$(descendants "$pid")
+      [[ $want != fail:* ]] || ! started || stuck "quarkus:dev on $module started, though a failed start was expected"
+      [[ $want == fail:* ]] || ! started || break
+      ((SECONDS < deadline)) || stuck "quarkus:dev on $module neither started nor ended in $limit s"
+      sleep 1
+    done
+    if [[ $want == fail:* ]]; then
+      wait "$pid" && { pid='' tree=''; stuck "quarkus:dev on $module ended with status 0, though a failed start was expected"; }
+      pid='' tree='' # reaped: its pids may be reused
+      grep -qF -- "${want#fail:}" "$log" || stuck "quarkus:dev on $module failed without '${want#fail:}'"
+    else
+      kill -0 "$pid" 2>/dev/null || stuck "Maven ended before quarkus:dev on $module started"
+      # The dev JVM: the one java below Maven that is not Maven's own JVM (plexus-classworlds' launcher).
+      tree=$(descendants "$pid")
+      for p in $tree; do
+        c=$(ps -o comm= -p "$p")
+        [[ ${c##*/} == java && $(ps -o args= -p "$p") != *org.codehaus.plexus.classworlds* ]] && jvm+=("$p")
+      done
+      ((${#jvm[@]} == 1)) || stuck "${#jvm[@]} dev JVMs below Maven (${jvm[*]}) where one is expected"
+      out=$("$want" "$(ps -o args= -p "${jvm[0]}")" 2>&1) || { printf '%s\n' "$out"; stuck "the dev JVM on $module is wrong"; }
+      out=$(make_out "$dir" kill) || { printf '%s\n' "$out"; stuck "make kill failed"; }
+      # make kill may match nothing and exit 0: bound the wait by the same deadline.
+      while kill -0 "$pid" 2>/dev/null; do
+        ((SECONDS < deadline)) || stuck "Maven outlived make kill"
+        sleep 1
+      done
+      wait "$pid" 2>/dev/null || :
+      pid='' tree=''
+    fi
+    found=0
+    pgrep -f "$dir" >/dev/null || found=$?
+    [[ $found == 1 ]] || {
+      ps -o pid=,args= -p "$(pgrep -f "$dir" | paste -sd, -)" 2>/dev/null
+      stuck "pgrep -f $dir exited $found: a process naming it survives, or pgrep failed"
+    }
+  )
+}
+
+# vaadin_dev_keys [POM [KEY...]]: every systemProperties key of POM's (default java/vaadin/pom.xml)
+# quarkus-maven-plugin outside vaadin.build.* (which the ui dev start proves), and every -Dvaadin.* key of dev_flags
+# (outside vaadin.build.*) and KEY..., is vaadin. plus a String constant of flow-server's InitParameters, from the jar
+# the committed checksums list, its SHA-256 verified (tests/vaadin_dev_keys.py).
+vaadin_dev_keys() {
+  local keys=() flag
+  for flag in "${dev_flags[@]}"; do
+    if [[ $flag == -Dvaadin.* && $flag != -Dvaadin.build.* ]]; then keys+=("${flag#-D}"); fi
+  done
+  python3 -I -X pycache_prefix="$work/pycache" "$root/tests/vaadin_dev_keys.py" "${1:-$root/java/vaadin/pom.xml}" \
+    "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository" "${keys[@]%%=*}" "${@:2}"
+}
+
+# vaadin_dev_keys_reject: vaadin_dev_keys fails on a copy of java/vaadin/pom.xml whose vaadin.require.home.node key is
+# vaadin.require.home-node, and on a flag key vaadin.devmode.usageStatistics.enable, naming each.
+vaadin_dev_keys_reject() {
+  local copy=$work/vaadin-dev-keys-pom.xml out
+  # shellcheck disable=SC2016 # ${...} is a Maven property, not a shell expansion
+  sed 's|<vaadin.require.home.node>${vaadin.require.home.node}</vaadin.require.home.node>|<vaadin.require.home-node>${vaadin.require.home.node}</vaadin.require.home-node>|' \
+    "$root/java/vaadin/pom.xml" >"$copy" && ! cmp -s "$copy" "$root/java/vaadin/pom.xml" || return
+  if out=$(vaadin_dev_keys "$copy" 2>&1); then
+    echo "vaadin_dev_keys passed with the key vaadin.require.home-node"
+    return 1
+  fi
+  [[ $out == *"vaadin.require.home-node is not vaadin. plus a flow-server "*" InitParameters constant"* ]] || { printf '%s\n' "$out"; return 1; }
+  if out=$(vaadin_dev_keys "$root/java/vaadin/pom.xml" vaadin.devmode.usageStatistics.enable 2>&1); then
+    echo "vaadin_dev_keys passed with the key vaadin.devmode.usageStatistics.enable"
+    return 1
+  fi
+  [[ $out == *"vaadin.devmode.usageStatistics.enable is not vaadin. plus a flow-server "*" InitParameters constant"* ]] || { printf '%s\n' "$out"; return 1; }
 }
 
 # native_profile PROPERTIES SKIPITS: the properties file PROPERTIES holds skipITs SKIPITS and quarkus.native.enabled
@@ -2736,13 +2910,12 @@ vaadin_plugin_rel() {
 # dependency:get through mvn_checked.sh (its checksums on): help:effective-pom does not fetch plugin jars, so nothing
 # else in this part does.
 vaadin_plugin_resolve() {
-  local mvn dep rel java version
-  mvn=$("$root/scripts/lib/pinned_maven.sh") && dep=$(frontend_plugins "$root" | grep ':maven-dependency-plugin:') &&
-    rel=$(vaadin_plugin_rel "$root/java/vaadin/pom.xml") &&
-    java=$(sed -n 's/^JAVA_VERSION := //p' "$work/java-quarkus/Makefile") && [[ -n $java ]] || return
+  local dep rel version
+  dep=$(frontend_plugins "$root" | grep ':maven-dependency-plugin:') &&
+    rel=$(vaadin_plugin_rel "$root/java/vaadin/pom.xml") || return
   version=${rel#*/vaadin-maven-plugin/} version=${version%%/*}
-  (cd "$work" && MVN_LAUNCHER="$mvn" JAVA_VERSION=$java "$root/scripts/lib/mvn_checked.sh" -B -q "$dep:get" \
-    -Dartifact="com.vaadin:vaadin-maven-plugin:$version" -Dtransitive=false)
+  mvn_checked_in "$work" "$work/java-quarkus" -B -q "$dep:get" \
+    -Dartifact="com.vaadin:vaadin-maven-plugin:$version" -Dtransitive=false
 }
 
 # plugin_parameters [POM CHECKSUMS REPO]: POM (default java/vaadin/pom.xml) defines vaadin.node.version, vaadin.ci.build
