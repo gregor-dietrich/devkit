@@ -263,6 +263,21 @@
 #          after the fixtures ran, its SHA-256 verified;
 #          tests/vaadin_node_version.py), and the check to fail on a copy with
 #          another Node version, naming both.
+#          Expect help:evaluate with -Dnative on java-quarkus' api to show the
+#          Quarkus parent's native profile (skipITs false,
+#          quarkus.native.enabled true) and a module's own skipITs to win over
+#          it, and help:effective-pom with -Pproduction on its ui to bind
+#          vaadin-maven-plugin's prepare-frontend and build-frontend at
+#          compile, with no configuration of its own that sets the Node
+#          version, CI build or home Node flag, and with the parent's Node and
+#          CI properties; neither builds natively or runs the frontend build,
+#          and each of those two checks fails without its flag. Expect the
+#          plugin's descriptor to read those properties under those names
+#          (from ~/.m2, where dependency:get through mvn_checked.sh resolves
+#          the jar first, its SHA-256 verified), and that check to refuse a
+#          jar whose hash differs, one the checksums do not list, a missing
+#          one, a descriptor that binds ciBuild to another property and a
+#          Vaadin parent that does not define vaadin.ci.build.
 #          audit runs only without an NVD key, where it must refuse to
 #          start; kill not at all here (the shell part tests it). Needs
 #          procps (ps, pkill), JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
@@ -270,7 +285,9 @@
 #          curl, tar, sha256sum or shasum, node with npm and the network (the
 #          default DEVKIT_MAVEN_MIRROR list, of which Maven Central alone
 #          suffices, github.com, the npm registry);
-#          ~/.m2 is used as is, and never installed into; tampered_plugin
+#          ~/.m2 is used as is, and never installed into (the fixture builds
+#          resolve into it, and the Vaadin plugin check resolves
+#          vaadin-maven-plugin's jar, which no build does); tampered_plugin
 #          copies the compiler plugin's jar from ~/.m2/repository, and the
 #          install checks assume it is the local repository, and their
 #          offline make test fails on missing plugins when settings.xml moves
@@ -2347,12 +2364,19 @@ parent_encodings() {
   done
 }
 
+# help_goal DIR OUT GOAL [ARG...]: maven-help-plugin's GOAL (evaluate, effective-pom) with the Maven arguments ARG...,
+# run by the pinned Maven in DIR, its output into the file OUT.
+help_goal() {
+  local mvn help
+  mvn=$("$root/scripts/lib/pinned_maven.sh") && help=$(frontend_plugins "$root" | grep ':maven-help-plugin:') &&
+    (cd "$1" && "$mvn" -B -q "$help:$3" "${@:4}" -Doutput="$2")
+}
+
 # source_encoding DIR: the parent's UTF-8 source and report encoding reach DIR, whose pom sets neither
 # (one help:evaluate of the project's properties).
 source_encoding() {
-  local mvn help property
-  mvn=$("$root/scripts/lib/pinned_maven.sh") && help=$(frontend_plugins "$root" | grep ':maven-help-plugin:') &&
-    (cd "$1" && "$mvn" -B -q "$help:evaluate" -Dexpression=project.properties -Doutput="$1.properties") || return
+  local property
+  help_goal "$1" "$1.properties" evaluate -Dexpression=project.properties || return
   for property in project.build.sourceEncoding project.reporting.outputEncoding; do
     grep -qF "<$property>UTF-8</$property>" "$1.properties" || return
   done
@@ -2438,18 +2462,13 @@ spotbugs_pom() {
 spotbugs_exclusions_match() {
   local rel
   rel=$(spotbugs_pom "$1") || { echo "spotbugs_exclusions_match: $1 sets no spotbugs-plugin.version" >&2; return 1; }
-  python3 -I -X pycache_prefix="$work/pycache" -c 'import hashlib, sys, xml.etree.ElementTree as ET
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import sys, xml.etree.ElementTree as ET
 from pathlib import Path
 sys.path.insert(0, sys.argv[5])
-from vaadin_node_version import fail, listed
+from vaadin_node_version import listed, verified
 rel = sys.argv[3]
-pom, checksums = Path(sys.argv[2], rel), Path(sys.argv[4])
-sums = listed(checksums)
-rel in sums or fail(f"{checksums} does not list {rel}")
-pom.is_file() or fail(f"{pom} does not exist; build a java project so Maven resolves it")
-data = pom.read_bytes()
-actual = hashlib.sha256(data).hexdigest()
-actual == sums[rel] or fail(f"{pom} has SHA-256 {actual}, but {checksums} lists {sums[rel]}")
+checksums = Path(sys.argv[4])
+data = verified(listed(checksums), rel, Path(sys.argv[2]), checksums)
 ns = {"m": "http://maven.apache.org/POM/4.0.0"}
 name = lambda e: e.findtext("m:artifactId", "", ns)
 def excluded(deps):
@@ -2490,7 +2509,7 @@ spotbugs_exclusions_reject() {
       grep -vF "  $rel" "$sums" >"$repo.sums" ||
         { echo "spotbugs_exclusions_reject: $sums has no line left without $rel" >&2; return 1; }
       sums=$repo.sums want="$sums does not list $rel" ;;
-    missing) want="$repo/$rel does not exist" ;;
+    missing) want="$repo/$rel is missing from the local repository" ;;
     *) echo "spotbugs_exclusions_reject: no case $1" >&2; return 1 ;;
   esac
   ! out=$(spotbugs_exclusions_match "$root/java/parent/pom.xml" "$repo" "$sums" 2>&1) ||
@@ -2568,6 +2587,30 @@ java_part() {
     vaadin_node_version
   check "vaadin parent: the Node version check rejects another vaadin.node.version, naming both" \
     vaadin_node_reject
+  check "java-quarkus: -Dnative activates the Quarkus parent's native profile on api: skipITs false, quarkus.native.enabled true" \
+    native_active
+  check "java-quarkus: a module's own skipITs wins over the native profile's, which still enables the native build" \
+    native_own_skipits
+  check "java-quarkus: the native profile check fails without -Dnative" \
+    native_inactive
+  check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node and CI properties resolved" \
+    production_active
+  check "vaadin parent: the production profile check fails without -Pproduction" \
+    production_inactive
+  check "vaadin parent: vaadin-maven-plugin's jar at vaadin.version is resolved into ~/.m2 through the checked launcher" \
+    vaadin_plugin_resolve
+  check "vaadin parent: vaadin-maven-plugin (its SHA-256 verified) reads the parent's vaadin.node.version, vaadin.ci.build and vaadin.require.home.node" \
+    plugin_parameters
+  check "vaadin parent: the plugin-parameter check rejects a Vaadin parent that no longer defines vaadin.ci.build, naming it" \
+    plugin_parameters_reject renamed
+  check "vaadin parent: the plugin-parameter check rejects the plugin's jar whose bytes differ from its listed hash, naming the jar and both hashes" \
+    plugin_parameters_reject edited
+  check "vaadin parent: the plugin-parameter check rejects the plugin's jar the checksums do not list, naming it" \
+    plugin_parameters_reject unlisted
+  check "vaadin parent: the plugin-parameter check rejects a listed jar missing from the local repository, naming it" \
+    plugin_parameters_reject missing
+  check "vaadin parent: the plugin-parameter check rejects a descriptor that binds ciBuild to another property, naming build-frontend and ciBuild" \
+    plugin_parameters_reject rebound
   out_of_reactor
   check "java-multimodule: a dependency under a groupId that only starts with the project's is still license-checked, by every make test until an override declares its license" \
     foreign_group
@@ -2599,6 +2642,185 @@ vaadin_node_reject() {
     return 1
   fi
   [[ $out == *"vaadin.node.version is v0.0.0, but flow-build-tools "*" defaults to v"* ]] || { printf '%s\n' "$out"; return 1; }
+}
+
+# native_profile PROPERTIES SKIPITS: the properties file PROPERTIES holds skipITs SKIPITS and quarkus.native.enabled
+# true, what the Quarkus parent's native profile sets (with SKIPITS false) when -Dnative activates it.
+native_profile() {
+  grep -qF "<skipITs>$2</skipITs>" "$1" && grep -qF '<quarkus.native.enabled>true</quarkus.native.enabled>' "$1"
+}
+
+# native_active: -Dnative activates the native profile on java-quarkus' api (skipITs false, native enabled).
+native_active() {
+  help_goal "$work/java-quarkus/api" "$work/native.properties" evaluate -Dexpression=project.properties -Dnative &&
+    native_profile "$work/native.properties" false
+}
+
+# native_own_skipits: with -Dnative, a skipITs in a module's own pom (a copy of java-quarkus, which keeps the
+# fixture's .devkit link) wins over the profile's, while the profile still enables the native build.
+native_own_skipits() {
+  local dir=$work/quarkus-own-skipits
+  listed "$root/tests/fixtures/java-quarkus" "$dir" && ln -s "$work/java-quarkus/.devkit" "$dir/.devkit" &&
+    sed_into "$dir/api/pom.xml" 's|<packaging>quarkus</packaging>|&<properties><skipITs>true</skipITs></properties>|' &&
+    grep -qF '<skipITs>true</skipITs>' "$dir/api/pom.xml" &&
+    help_goal "$dir/api" "$dir.properties" evaluate -Dexpression=project.properties -Dnative &&
+    native_profile "$dir.properties" true
+}
+
+# native_inactive: api's properties evaluated without -Dnative have skipITs true and the native build not enabled, so
+# the native checks tell the profile's presence from its absence.
+native_inactive() {
+  help_goal "$work/java-quarkus/api" "$work/plain.properties" evaluate -Dexpression=project.properties &&
+    grep -qF '<skipITs>true</skipITs>' "$work/plain.properties" &&
+    ! grep -qF '<quarkus.native.enabled>true</quarkus.native.enabled>' "$work/plain.properties"
+}
+
+# production_pom EFFECTIVE POM: the effective pom file EFFECTIVE (help:effective-pom of a module run in its own
+# directory, so one <project>; any other root has no plugin and fails) has exactly one vaadin-maven-plugin, at POM's
+# vaadin.version, whose only execution is vaadin-frontend at compile running prepare-frontend and build-frontend, and
+# holds POM's Node and CI properties. Neither the plugin nor that execution sets nodeVersion, ciBuild or
+# requireHomeNodeExec in a <configuration>, which would override the properties the plugin's parameters are bound to.
+# Fails naming what differs.
+production_pom() {
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import sys, xml.etree.ElementTree as ET
+from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+from vaadin_node_version import fail, prop
+ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+effective, pom = ET.parse(sys.argv[1]).getroot(), Path(sys.argv[2])
+plugins = [p for p in effective.iterfind("m:build/m:plugins/m:plugin", ns)
+           if (p.findtext("m:groupId", "", ns), p.findtext("m:artifactId", "", ns)) == ("com.vaadin", "vaadin-maven-plugin")]
+len(plugins) == 1 or fail(f"{len(plugins)} vaadin-maven-plugin declarations in the effective pom where one is expected")
+version = plugins[0].findtext("m:version", "", ns)
+want = prop(pom, "vaadin.version")
+version == want or fail(f"vaadin-maven-plugin is at {version}, not {want}")
+executions = list(plugins[0].iterfind("m:executions/m:execution", ns))
+runs = [(e.findtext("m:id", "", ns), e.findtext("m:phase", "", ns), [g.text for g in e.iterfind("m:goals/m:goal", ns)]) for e in executions]
+runs == [("vaadin-frontend", "compile", ["prepare-frontend", "build-frontend"])] or fail(f"vaadin-maven-plugin executions are {runs}")
+for holder in [plugins[0], *executions]:
+    for parameter in ("nodeVersion", "ciBuild", "requireHomeNodeExec"):
+        holder.find(f"m:configuration/m:{parameter}", ns) is None or fail(f"vaadin-maven-plugin sets {parameter} in a configuration of the effective pom")
+for name in ("vaadin.node.version", "vaadin.ci.build", "vaadin.require.home.node"):
+    got = effective.findtext(f"m:properties/m:{name}", "", ns)
+    got == prop(pom, name) or fail(f"the effective pom sets {name} to {got!r}, not {prop(pom, name)!r}")' \
+    "$1" "$2" "$root/tests"
+}
+
+# production_active: -Pproduction on java-quarkus' ui (which inherits the Vaadin parent) gives production_pom.
+production_active() {
+  help_goal "$work/java-quarkus/ui" "$work/ui-production.xml" effective-pom -Pproduction &&
+    production_pom "$work/ui-production.xml" "$root/java/vaadin/pom.xml"
+}
+
+# production_inactive: production_pom fails, saying ui's effective pom has no vaadin-maven-plugin, without -Pproduction.
+production_inactive() {
+  local out
+  help_goal "$work/java-quarkus/ui" "$work/ui-plain.xml" effective-pom || return
+  if out=$(production_pom "$work/ui-plain.xml" "$root/java/vaadin/pom.xml" 2>&1); then
+    echo "production_pom passed without -Pproduction"
+    return 1
+  fi
+  [[ $out == *"0 vaadin-maven-plugin declarations"* ]] || { printf '%s\n' "$out"; return 1; }
+}
+
+# vaadin_plugin_rel POM: the local repository path of the jar of vaadin-maven-plugin at POM's vaadin.version.
+vaadin_plugin_rel() {
+  local version
+  version=$(sed -n 's|^ *<vaadin\.version>\([^<]*\)</vaadin\.version> *$|\1|p' "$1") || return
+  [[ -n $version && $version != *$'\n'* ]] ||
+    { echo "vaadin_plugin_rel: $1 does not set vaadin.version on a line of its own, once" >&2; return 1; }
+  echo "com/vaadin/vaadin-maven-plugin/$version/vaadin-maven-plugin-$version.jar"
+}
+
+# vaadin_plugin_resolve: the jar of vaadin-maven-plugin at the Vaadin parent's vaadin.version is in ~/.m2, resolved by
+# dependency:get through mvn_checked.sh (its checksums on): help:effective-pom does not fetch plugin jars, so nothing
+# else in this part does.
+vaadin_plugin_resolve() {
+  local mvn dep rel java version
+  mvn=$("$root/scripts/lib/pinned_maven.sh") && dep=$(frontend_plugins "$root" | grep ':maven-dependency-plugin:') &&
+    rel=$(vaadin_plugin_rel "$root/java/vaadin/pom.xml") &&
+    java=$(sed -n 's/^JAVA_VERSION := //p' "$work/java-quarkus/Makefile") && [[ -n $java ]] || return
+  version=${rel#*/vaadin-maven-plugin/} version=${version%%/*}
+  (cd "$work" && MVN_LAUNCHER="$mvn" JAVA_VERSION=$java "$root/scripts/lib/mvn_checked.sh" -B -q "$dep:get" \
+    -Dartifact="com.vaadin:vaadin-maven-plugin:$version" -Dtransitive=false)
+}
+
+# plugin_parameters [POM CHECKSUMS REPO]: POM (default java/vaadin/pom.xml) defines vaadin.node.version, vaadin.ci.build
+# and vaadin.require.home.node, and in the descriptor of vaadin-maven-plugin at its vaadin.version (from the local
+# repository REPO, default ~/.m2/repository, its SHA-256 verified against CHECKSUMS, default the committed file, as
+# vaadin_node_version.py does) the prepare-frontend and build-frontend goals bind nodeVersion, ciBuild and
+# requireHomeNodeExec to them (prepare-frontend has no ciBuild).
+plugin_parameters() {
+  # shellcheck disable=SC2016 # the program's ${...} is a Maven property, not a shell expansion
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import io, sys, zipfile, xml.etree.ElementTree as ET
+from pathlib import Path
+sys.path.insert(0, sys.argv[4])
+from vaadin_node_version import fail, listed, prop, verified
+PARAMETERS = [("nodeVersion", "vaadin.node.version"), ("ciBuild", "vaadin.ci.build"),
+              ("requireHomeNodeExec", "vaadin.require.home.node")]
+pom, checksums, repo = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+for _, name in PARAMETERS:
+    prop(pom, name)
+version = prop(pom, "vaadin.version")
+rel = f"com/vaadin/vaadin-maven-plugin/{version}/vaadin-maven-plugin-{version}.jar"
+data = verified(listed(checksums), rel, repo, checksums)
+mojos = {m.findtext("goal"): m for m in ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("META-INF/maven/plugin.xml")).iterfind("mojos/mojo")}
+for goal in ("prepare-frontend", "build-frontend"):
+    mojo = mojos.get(goal)
+    mojo is not None or fail(f"the descriptor of {rel} has no {goal} goal")
+    for parameter, name in PARAMETERS:
+        if (goal, parameter) == ("prepare-frontend", "ciBuild"):
+            continue  # that goal has no ciBuild parameter; only build-frontend reads it
+        bound = [(e.text or "").strip() for e in mojo.iterfind(f"configuration/{parameter}")]
+        want = "${" + name + "}"
+        bound == [want] or fail(f"{goal} binds {parameter} to {bound}, not {want}")' \
+    "${1:-$root/java/vaadin/pom.xml}" "${2:-$root/java/checksums/checksums.sha256}" "${3:-$HOME/.m2/repository}" "$root/tests"
+}
+
+# plugin_parameters_reject CASE: plugin_parameters refuses, with a message naming what is wrong: renamed, a Vaadin
+# parent (a copy of java/vaadin/pom.xml) that no longer defines vaadin.ci.build; edited, a jar (in $work/parameters-CASE,
+# a repository of its own) whose bytes differ from its listed hash, both hashes named; unlisted, a copy of the jar
+# against the committed checksums without its line; missing, no jar at all; rebound, a jar listed under its own hash
+# whose descriptor binds ciBuild to ${vaadin.ci-build}.
+plugin_parameters_reject() {
+  local pom=$root/java/vaadin/pom.xml sums=$root/java/checksums/checksums.sha256 repo=$work/parameters-$1 rel out want hash
+  local args=()
+  rel=$(vaadin_plugin_rel "$pom") && mkdir -p "$repo/${rel%/*}" || return
+  [[ $1 == renamed || $1 == missing ]] || cp "$HOME/.m2/repository/$rel" "$repo/$rel" || return
+  case $1 in
+    renamed)
+      sed -E 's|<(/?)vaadin\.ci\.build>|<\1vaadin.ci-build>|g' "$pom" >"$repo.pom.xml" &&
+        ! cmp -s "$repo.pom.xml" "$pom" || return
+      args=("$repo.pom.xml") want=vaadin.ci.build ;;
+    edited)
+      printf x >>"$repo/$rel" &&
+        hash=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$repo/$rel") &&
+        args=("$pom" "$sums" "$repo") want="$repo/$rel has SHA-256 $hash, but $sums lists $(grep -F "  $rel" "$sums" | cut -d' ' -f1)" ;;
+    unlisted)
+      grep -vF "  $rel" "$sums" >"$repo.sums" ||
+        { echo "plugin_parameters_reject: $sums has no line left without $rel" >&2; return 1; }
+      args=("$pom" "$repo.sums" "$repo") want="$repo.sums does not list $rel" ;;
+    missing) args=("$pom" "$sums" "$repo") want="$repo/$rel is missing from the local repository" ;;
+    rebound)
+      # shellcheck disable=SC2016 # ${...} is a Maven property, not a shell expansion
+      hash=$(python3 -I -c 'import hashlib, sys, zipfile
+src, dst = sys.argv[1:]
+with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst + ".new", "w") as zout:
+    for info in zin.infolist():
+        data = zin.read(info)
+        if info.filename == "META-INF/maven/plugin.xml":
+            edited = data.replace(b"${vaadin.ci.build}", b"${vaadin.ci-build}")
+            assert edited != data, "the descriptor does not bind ${vaadin.ci.build}"
+            data = edited
+        zout.writestr(info, data)
+print(hashlib.sha256(open(dst + ".new", "rb").read()).hexdigest())' "$repo/$rel" "$repo/$rel") &&
+        mv "$repo/$rel.new" "$repo/$rel" &&
+        { grep -vF "  $rel" "$sums"; echo "$hash  $rel"; } >"$repo.sums" &&
+        args=("$pom" "$repo.sums" "$repo") want="build-frontend binds ciBuild" ;;
+    *) echo "plugin_parameters_reject: no case $1" >&2; return 1 ;;
+  esac
+  ! out=$(plugin_parameters "${args[@]}" 2>&1) || { echo "plugin_parameters_reject: the check passed" >&2; return 1; }
+  [[ $out == *"$want"* ]] || { printf 'expected %s in:\n%s\n' "$want" "$out"; return 1; }
 }
 
 flattened() { # flattened DIR: DIR holds installed poms, none naming a devkit parent (groupId de.vptr.devkit) or an unresolved ${...}

@@ -15,7 +15,8 @@ against the listing, reads DEFAULT_NODE_VERSION from its FrontendTools class wit
 unless that is vaadin.node.version. A missing property, listing, jar or constant fails it; it never
 passes without comparing the two values. It runs javap on a private copy of the bytes it verified.
 
-tests/run.sh's spotbugs_exclusions_match imports this module's fail and listed.
+tests/run.sh's inline checks (spotbugs_exclusions_match, plugin_parameters, production_pom) import this
+module's fail, listed, prop and verified.
 """
 
 import hashlib
@@ -57,6 +58,17 @@ def listed(checksums: Path) -> dict[str, str]:
     return paths
 
 
+def verified(paths: dict[str, str], rel: str, repo: Path, checksums: Path) -> bytes:
+    """The bytes of REPO/REL, which the listing PATHS (read from CHECKSUMS) must hold at the SHA-256 they have."""
+    rel in paths or fail(f"{checksums} does not list {rel}")
+    file = repo / rel
+    file.is_file() or fail(f"{file} is missing from the local repository; build a java project so Maven resolves it")
+    data = file.read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    actual == paths[rel] or fail(f"{file} has SHA-256 {actual}, but {checksums} lists {paths[rel]}")
+    return data
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
@@ -73,12 +85,7 @@ def main(argv: list[str]) -> int:
              "two lines mean the Quarkus build and the production plugin resolve different flow-build-tools")
     flow = JAR.fullmatch(jars[0])[1]
     jar = repo / jars[0]
-    if not jar.is_file():
-        fail(f"{jar} is missing from the local repository")
-    data = jar.read_bytes()
-    actual = hashlib.sha256(data).hexdigest()
-    if actual != paths[jars[0]]:
-        fail(f"{jar} has SHA-256 {actual}, but {checksums} lists {paths[jars[0]]}")
+    data = verified(paths, jars[0], repo, checksums)
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch, jar.name)
         copy.write_bytes(data)
