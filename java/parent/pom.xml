@@ -523,7 +523,7 @@
                  refuses anything that drops it. The file holds no comments (the loader rejects them
                  and SpotBugs then fails to start) and is generated and checked by
                  scripts/java/jboss_logging_sinks.py, from jboss-logging 3.6.3.Final and quarkus-core
-                 3.40.1.2, both from Maven Central: `python3 -I scripts/java/jboss_logging_sinks.py
+                 3.40.2, both from Maven Central: `python3 -I scripts/java/jboss_logging_sinks.py
                  <jboss-logging jar>:<quarkus-core jar> org.jboss.logging.Logger
                  org.jboss.logging.BasicLogger io.quarkus.logging.Log >
                  java/config/findsecbugs-crlf-jboss-logging.txt`. Regenerate it when a Quarkus a

@@ -28,7 +28,7 @@
   <packaging>pom</packaging>
 
   <properties>
-    <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
+    <quarkus.platform.version>3.40.2</quarkus.platform.version>
     <!-- Quarkus' own property for a project's dev-mode JVM flags, which the plugin's jvmArgs
          default to: the configuration below replaces that default, so it appends the property
          after the shared flags, and a project's <jvm.args> or -Djvm.args still applies. -->

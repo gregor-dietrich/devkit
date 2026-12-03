@@ -376,6 +376,12 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
+### Upgrading from v0.11.x
+
+The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its
+platform BOM manages guava 33.7.2-jre rather than 33.6.0-jre, which fixes
+CVE-2026-102554.
+
 ### Upgrading from v0.10.x
 
 `check_frontend_deps` now verifies the SHA-256 of the two Vaadin jars it
