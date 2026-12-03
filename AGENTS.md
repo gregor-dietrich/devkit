@@ -124,13 +124,11 @@ it rather than `make tag`. Tags are never moved to another commit or reused.
 
 ## Agent tooling
 
-`.claude/settings.json` enables the agent-kit plugin for Claude Code;
-install it per machine as its README describes. Its marketplace entry
-declares `"autoUpdate": true` so no machine needs the `/plugin`
-auto-update toggle, which writes into the first settings file declaring
-the marketplace and would dirty this one: to change it on one machine,
-declare the marketplace in the gitignored `.claude/settings.local.json`
-instead.
+The agent-kit plugin is installed once per machine at user scope, as its
+README describes, and deliberately not declared in a tracked
+`.claude/settings.json`: a project declaration makes Claude Code keep a
+separate project-scope install for every checkout and worktree that opens
+a session, and those lag behind the user-scope one.
 
 Generic method is agent-kit's and is not restated here: its skills
 `delegation` (dispatching subagents), `review-triage` and `ai-review`
