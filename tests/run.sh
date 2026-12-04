@@ -87,6 +87,10 @@
 #          of the pinned vaadin.version), and that
 #          a file without one is rejected, naming it and make
 #          maven-checksums (the Vaadin BOM's .pom and plugin jar included),
+#          that every per-platform native it lists (brotli4j's
+#          native-<os>-<arch>) is listed, .jar and .pom, for every platform
+#          devkit supports, and that a file without one, or with a path
+#          naming an operating system in another shape, is rejected,
 #          that a derived parent redefining any property of an earlier
 #          parent but the two hooks (devkit.spotbugs.filters and
 #          devkit.pmd.ruleset) is rejected (its ${...} resolve against the
@@ -747,6 +751,14 @@ shell_part() {
   check "parent: the checksums check rejects a file without the plugins check_frontend_deps.py runs" \
     checksums_reject '/\/maven-help-plugin\/.*\.jar$/d;/\/maven-dependency-plugin\/.*\.jar$/d' \
     "maven-help-plugin-" "maven-dependency-plugin-" "make maven-checksums"
+  check "parent: java/checksums lists every per-platform native it lists, .jar and .pom, for every platform devkit supports" \
+    natives_complete "$root/java/checksums/checksums.sha256"
+  check "parent: the natives check rejects a file without one platform's native jar, naming it and make maven-checksums" \
+    natives_reject '/\/native-osx-aarch64\/.*\.jar$/d' ":native-osx-aarch64:" "make maven-checksums"
+  check "parent: the natives check rejects a file without one platform's native .pom" \
+    natives_reject '/\/native-linux-x86_64\/.*\.pom$/d' ":native-linux-x86_64:"
+  check "parent: the natives check rejects a path naming an operating system in another shape, naming it" \
+    natives_reject 's|\(/native-linux-x86_64-[^/]*\)\.jar$|\1-linux-x86_64.jar|' "-linux-x86_64.jar" "teach native_gaps"
   check "parent: the checksums check rejects a derived parent that redefines an earlier parent's property, but for the two hooks" \
     checksums_cover_reject 's|<quarkus.platform.version>|<eclipse-formatter.version>1</eclipse-formatter.version>&|' "redefines the property eclipse-formatter.version"
   check "parent: the checksums check rejects a derived parent that redefines a property a collected coordinate references" \
@@ -922,6 +934,20 @@ checksums_reject() { # checksums_reject SED TEXT...: the check fails on the chec
   mapfile -t poms < <(parent_poms)
   edited=$(sed "$1" "$file") && [[ $edited != "$(<"$file")" ]] &&
     ! err=$(checksums_cover /dev/stdin "$(frontend_plugins "$root")" "$(maven_pin "$root")" "${poms[@]}" <<<"$edited" 2>&1) || return
+  for text in "${@:2}"; do [[ $err == *"$text"* ]] || return; done
+}
+
+# natives_complete FILE: native_gaps (scripts/lib/tree.sh) passes on FILE and names no gap.
+natives_complete() {
+  local gaps
+  gaps=$(native_gaps "$1") || return
+  [[ -z $gaps ]] || { echo "java/checksums/checksums.sha256 lacks the .jar or .pom of ${gaps//$'\n'/, }: run make maven-checksums on a platform devkit supports and commit the result"; return 1; }
+}
+
+natives_reject() { # natives_reject SED TEXT...: the check fails on the checksums file run through SED (which must change it), saying each TEXT
+  local file=$root/java/checksums/checksums.sha256 edited err text
+  edited=$(sed "$1" "$file") && [[ $edited != "$(<"$file")" ]] &&
+    ! err=$(natives_complete /dev/stdin <<<"$edited" 2>&1) || return
   for text in "${@:2}"; do [[ $err == *"$text"* ]] || return; done
 }
 

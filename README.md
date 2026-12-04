@@ -202,12 +202,15 @@ changes what a plugin resolves, changes in `java/parent/pom.xml`,
 `make maven-checksums` and commit `java/checksums/checksums.sha256` with the
 change; so does a bump of the Maven `scripts/lib/pinned_maven.sh` pins, and a
 change to a `java-*` fixture's dependencies. It records under that Maven, so it
-needs JDK 25, curl, tar, `sha256sum` or `shasum` and a direct route to
-Maven Central, but no Maven on `PATH`.
+needs JDK 25, curl, tar, `sha256sum` or `shasum`, a direct route to
+Maven Central and a machine on a platform devkit supports (Linux or macOS,
+x86-64 or arm64), but no Maven on `PATH`.
 `tests/run.sh shell` fails on a pinned jar, every imported BOM's `.pom` or a
 build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
-pinned Maven distribution's line, that the file lacks, but not on a changed
-transitive closure, which only the re-record catches. The hashes are
+pinned Maven distribution's line, that the file lacks, and on a per-platform
+native (brotli4j's `native-<os>-<arch>`) it lists for fewer platforms than
+devkit supports (the recording resolves the others by name), but not on a
+changed transitive closure, which only the re-record catches. The hashes are
 trust on first use: whatever Central served over https when the target ran.
 They detect a later substitution by a mirror, a proxy or the local
 repository, not an artifact already malicious on Central; a re-record fails

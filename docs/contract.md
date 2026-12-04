@@ -1725,7 +1725,10 @@ repository, fails the build with
     `LATEST`, `RELEASE`); none is in devkit's closure;
   - the deployment modules of a Quarkus extension a module uses, which run in
     Maven's JVM during `quarkus:build` and `quarkus:generate-code`: the file
-    lists only those devkit's fixtures use.
+    lists only those devkit's fixtures use;
+  - a per-platform native for a platform devkit does not support, and any
+    other dependency a profile adds only on a platform other than the one
+    `make maven-checksums` ran on.
 
   The file protects devkit's gate tooling at its pinned versions, not the
   project's dependency graph, and only while no unlisted code runs inside
@@ -1736,6 +1739,14 @@ repository, fails the build with
   extension or plugin the project adds, or a plugin the parent manages whose
   version the project overrides with a literal `<version>` can defeat
   verification of the listed tools too.
+- A per-platform native, an artifact whose id ends in the platform it is
+  built for and which a build resolves only for its own platform, through a
+  profile the build machine's OS activates (brotli4j's `native-<os>-<arch>`),
+  is listed, `.jar` and `.pom`, for every platform devkit supports: Linux and
+  macOS, on x86-64 and arm64. `make maven-checksums` resolves the ones the
+  recording machine does not by name, so the file does not depend on where
+  it is recorded, and it fails on a recorded path that names an operating
+  system but is no such native.
 - The hashes are trust on first use: whatever Maven Central served over
   https when `make maven-checksums` ran. They detect a later substitution by
   a mirror, a proxy or the local repository, not an artifact that was
@@ -1773,8 +1784,9 @@ repository, fails the build with
   plugin, plugin dependency and annotation processor the parents pin,
   every imported BOM's `.pom` and the build extension jars, for
   the two plugins of `check_frontend_deps.py` and the two Vaadin jars it
-  reads, and for the pinned Maven. It
-  is no consumer's to edit.
+  reads, and for the pinned Maven; they also fail when it lists a
+  per-platform native for fewer platforms than devkit supports. It is no
+  consumer's to edit.
 
 ## uv projects
 
