@@ -1129,6 +1129,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `ERROR` line and exit status 14, when
   - a project pom, `devkit.toml` or one of devkit's parent files cannot be
     read or parsed, or a path to one cannot be resolved;
+  - a `<module>` of the root pom, or of a pom a `<modules>` names, holds `${`:
+    Maven expands it from the pom's properties, but the check does not, so it
+    would check no pom below it. Name the module's directory literally;
   - the project's path contains `:`, on which SpotBugs splits its plugin list,
     so find-sec-bugs would silently not load;
   - the project's path contains `&`, `<` or `"`, which the resources

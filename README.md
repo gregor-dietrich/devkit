@@ -383,7 +383,7 @@ before Maven runs: the Java build read it as a path separator, so it
 compiled nothing, ran no test and still passed. Move such a checkout to a
 path without one.
 
-`parent_check` refuses three more things before Maven runs:
+`parent_check` refuses four more things before Maven runs:
 
 - a pom that inherits a devkit parent from a directory behind a symlink
   that changes the depth, from which no `<relativePath>` reaches the parent
@@ -408,7 +408,10 @@ path without one.
   lets the check pass while the rest is adopted. A module whose
   `module-info.java`, or a `package-info.java` beside a class of its
   package, declares `@NullMarked` is exempt, as NullAway checks that code
-  anyway. Only `src/main/java` is read.
+  anyway. Only `src/main/java` is read;
+- a `<module>` holding a property (`${…}`), which Maven expands but
+  `parent_check` skipped, with every pom below it. Name the module's
+  directory literally.
 
 ### Upgrading from v0.11.x
 

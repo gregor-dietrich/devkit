@@ -94,7 +94,8 @@ def pom_file(directory: Path, written: str) -> Path | None:
 
     Maven turns a backslash into a slash and appends the text to the directory, even an absolute one; a directory
     means its pom.xml. The file must exist physically (the OS follows symlinks), but Maven continues from the lexically
-    normalised path, which is what this returns. A text holding ${ names no file.
+    normalised path, which is what this returns. A text holding ${ names no file: Maven does not expand a
+    <relativePath>, and project_poms refuses such a <module> first.
     """
     if "${" in written:
         return None
@@ -156,8 +157,13 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
         targets = []
         if member and key not in modules_of:
             modules_of.add(key)
-            modules = element.iterfind(".//{*}modules/{*}module")
-            targets += [(pom_file(location.parent, (m.text or "").strip()), True) for m in modules]
+            written = [(m.text or "").strip() for m in element.iterfind(".//{*}modules/{*}module")]
+            if expanded := next((w for w in written if "${" in w), None):
+                raise Failure(
+                    f"{shown(location)} lists the module {expanded}, which Maven expands from the pom's properties but "
+                    "parent_check does not, so no pom below it would be checked; name the module's directory literally."
+                )
+            targets += [(pom_file(location.parent, w), True) for w in written]
         if key not in parent_of:
             parent_of.add(key)
             targets.append((parent_pom(location, element), False))

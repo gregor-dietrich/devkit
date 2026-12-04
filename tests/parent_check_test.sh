@@ -300,6 +300,10 @@ project "$(parent)$own"
 list_module 'sub\\app-api'
 pom_at sub/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own$hook"
 expect "a module path with a backslash is read as a separator and walked" 14 "in sub/app-api/pom.xml $hooked"
+project "$(parent)$own<properties><m>app-api</m></properties>"
+list_module "\${m}"
+pom_at app-api "$(parent "$version" "$mpath")$own"
+expect "a module holding a property, which Maven expands, is refused" 14 "lists the module \${m}, which Maven expands"
 module_on_mid '<relativePath>..\mid\pom.xml</relativePath>'
 pom_at mid "$mid$hook"
 expect "a relativePath with backslashes is read as a separator and walked" 14 "in mid/pom.xml $hooked"
