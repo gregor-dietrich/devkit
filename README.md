@@ -385,18 +385,27 @@ path without one.
 
 `parent_check` refuses three more things before Maven runs:
 
-- a pom that inherits a devkit parent from a directory that is, or lies
-  below, a symlink inside the project. Maven resolved no `<relativePath>`
-  from there and looked the parent up remotely, so such a project did not
-  build anyway; make the directory a real one;
+- a pom that inherits a devkit parent from a directory behind a symlink
+  that changes the depth, from which no `<relativePath>` reaches the parent
+  for Maven, so it looked the parent up remotely and the project did not
+  build anyway. Reach the pom by its real path, in `<modules>` or in a
+  `<relativePath>`. A link at the same depth as its target still passes;
 - a broken rule in a pom that only a `<parent><relativePath>` reaches, such
-  as an intermediate parent that no `<modules>` lists. Every module rule
-  now applies to it, and a module that inherits a derived parent through
-  it may no longer set that parent's versions;
+  as an intermediate parent that no `<modules>` lists. Every rule for project
+  poms now applies to it, and through it: no project pom may set a version
+  that a derived parent inherited through it owns. Fix what the message
+  names, as for any other project pom;
 - a module whose main sources lie in none of the packages
   `nullaway.annotated.packages` names (by default the groupId), so that
-  NullAway checked none of its code. Set `<nullaway.annotated.packages>` to
-  the package prefix of the code.
+  NullAway checked none of its code. Set `<nullaway.annotated.packages>` in
+  `<properties>` to the package prefix of the code, as comma-separated
+  package names without spaces; a `-D` value is not read. NullAway then
+  checks that code for the first time, so expect its errors to fail the
+  build until they are fixed, and run `make clean` once so a stale `target/`
+  does not hide them. Naming a subpackage first lets the check pass while
+  the rest is adopted. Code declared `@NullMarked` in a `package-info.java`
+  or the `module-info.java` is exempt, as NullAway checks it anyway. Only
+  `src/main/java` is read.
 
 ### Upgrading from v0.11.x
 

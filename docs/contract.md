@@ -1113,13 +1113,17 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   caller's `JAVA_HOME`, so one set in `/etc/mavenrc` or `~/.mavenrc` is not
   seen), then runs `python3_floor`, which exits 13 below python3 3.11, then
   `scripts/java/parent_check.py`, and only then the download, so a bad python3
-  or parent fails offline. It reads the project poms: the root pom, every pom
-  its `<modules>` name (recursively, profiles included), and every pom inside
-  the project that a `<parent><relativePath>` of theirs reaches (by default
-  `../pom.xml`, a directory meaning its `pom.xml`, an empty one none) and that
-  declares that parent's groupId and artifactId, as Maven reads a parent, but
-  never one of devkit's own. It fails, with one `ERROR` line and exit status
-  14, when
+  or parent fails offline. It reads the project poms: the root pom, and,
+  from every project pom, each pom its `<modules>` name (profiles included)
+  and the pom inside the project its `<parent><relativePath>` reaches (by
+  default `../pom.xml`, a directory meaning its `pom.xml`, an empty one none)
+  when that pom declares the parent's groupId and artifactId and, where both
+  are literals, its version, but never one of devkit's own. It reads a path
+  as Maven does: `\` as `/`, an absolute one below the pom's directory, and
+  from where the pom is reached, not where a symlink leads. A parent outside
+  the project is not read, so its own `<parent>` is not checked: the check
+  reads no file outside the project. It fails, with one `ERROR` line and exit
+  status 14, when
   - the project's path contains `:`, on which SpotBugs splits its plugin list,
     so find-sec-bugs would silently not load;
   - the project's path contains `&`, `<` or `"`, which the resources
@@ -1134,10 +1138,14 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     versions);
   - the root pom's `<parent>` is none of devkit's parents;
   - a project pom whose `<parent>` is one of devkit's parents lies in or below
-    a symlinked directory inside the project: Maven resolves no
-    `<relativePath>` from there, neither the path from the link nor the one
-    from the real directory, and would look the parent up remotely (a project
-    reached through a symlinked ancestor of its root is fine);
+    a symlinked directory inside the project from which no `<relativePath>`
+    reaches that parent: Maven reads the path from where it reaches the pom,
+    but the file system follows the link, so where a link changes the depth
+    neither the path from the link nor the one from the real directory works,
+    and Maven would look the parent up remotely. A link at the same depth as
+    its target, a real directory below one, and a project reached through a
+    symlinked ancestor of its root are fine. Reach such a pom by its real
+    path, in `<modules>` or in a `<relativePath>`;
   - the `<relativePath>` of any project pom whose `<parent>` is one of
     devkit's parents is not exactly the path from that pom's directory
     to that parent's file: `.devkit/java/parent/pom.xml`,
@@ -1147,14 +1155,14 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   - any project pom's `<parent>` has the groupId `de.vptr.devkit`
     and an artifactId none of devkit's parents has: Maven would look it up
     remotely;
-  - the `<version>` of any of those poms is not `devkit.toml`'s `version`
-    without the `v`;
+  - the `<parent><version>` of a project pom whose `<parent>` is one of
+    devkit's parents is not `devkit.toml`'s `version` without the `v`;
   - the pinned checkout is a defective release: its parent POM declares
     another version, one of its parent files is missing, a derived parent
     does not inherit the one before it at the pinned version through its
     explicit `<relativePath>`, or declares a `<version>` of its own or no
     `<groupId>` of its own;
-  - any of those poms has no `<groupId>` of its own: it would inherit
+  - such a project pom has no `<groupId>` of its own: it would inherit
     `de.vptr.devkit`, for its artifacts and for NullAway's default
     packages;
   - any project pom defines one of the parent's `*.version` properties, or one
@@ -1176,12 +1184,24 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     parts, overrides `<systemPropertyVariables>` without keeping it, or sets
     that property in `<jvmArgs>`;
   - a project pom that inherits one of devkit's parents, directly or through
-    project poms, has `.java` files under its `src/main/java`, but none in a
-    package `nullaway.annotated.packages` names, so NullAway would check none
-    of its code. The value is the pom's own, else the nearest one up its
-    chain of project poms, else the parent's `${project.groupId}`, with
-    `${project.groupId}` replaced by the pom's groupId; one still holding
-    another `${` is not checked;
+    project poms, has `.java` files other than `module-info.java` under its
+    `src/main/java`, but none in a package `nullaway.annotated.packages`
+    names, so NullAway would check none of its code. The value is the pom's
+    own `<properties>` entry, else the nearest one up its chain of project
+    poms, else that of the nearest devkit parent defining one (the base
+    parent's is `${project.groupId}`), with `${project.groupId}` replaced by
+    the pom's groupId; one still holding
+    another `${` is not checked. A value set by a `-D` (on the command line,
+    in `MAVEN_ARGS` or in `.mvn/maven.config`) or in a profile is not read, so
+    set it in `<properties>`. Its entries are package names separated by
+    commas, read as NullAway reads them: an entry with a space names nothing,
+    and one NullAway would read as a regular expression names no package
+    here. A source directory other than `src/main/java` is not read, nor is
+    a symlinked directory below it. Sources that a `package-info.java` or the
+    `module-info.java` declares `@NullMarked` (JSpecify's, as NullAway
+    checks them in any package) are exempt; a class-level `@NullMarked` is
+    not looked for. A devkit release whose parents define no default fails
+    as defective;
   - the append and sinks rules above fail for a derived parent itself (a
     defective release, reported as such).
 - maven-enforcer-plugin (execution `environment`, goal `enforce`, at `validate`)
@@ -1367,7 +1387,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `vaadin.ci.build` | `true`; Vaadin parent only: Vaadin's `ci-build` for the Quarkus build step (see [Vaadin parent](#vaadin-parent)) |
   | `jvm.args` | empty; Quarkus parent only: Quarkus' own property, appended, space-separated, to the quarkus-maven-plugin's `<jvmArgs>` after the shared ones (see [Quarkus parent](#quarkus-parent)) |
   | `devkit.maven.range` | `[3.9.9,)`; the enforcer's Maven range for a bare or IDE build, which the pinned Maven under make meets at the default; an override is the project's call, lowering it at its own risk (Maven 3.9.8 built Quarkus projects that failed at runtime), and must still admit the pinned Maven |
-  | `nullaway.annotated.packages` | `${project.groupId}`; comma-separated, without spaces; must name the package of a module's main sources, or `parent_check` fails |
+  | `nullaway.annotated.packages` | `${project.groupId}`; package names, comma-separated, without spaces; must name a package holding a module's main sources, or `parent_check` fails ([Parent POM](#parent-pom)) |
   | `nullaway.excluded.field.annotations` | `io.quarkus.test.InjectMock,io.quarkus.test.junit.mockito.InjectSpy`; comma-separated, without spaces, added to NullAway's own `ExcludedFieldAnnotations`, which an override keeps; an override replaces this whole value, these two included, so a project adding a name repeats them |
   | `error-prone.extra.args` | empty; appended to the Error Prone argument, e.g. `-XepExcludedPaths:.*/generated-sources/.*` |
 

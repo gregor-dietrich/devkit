@@ -173,9 +173,13 @@
 #          without devkit's parent, on a JDK other than JAVA_VERSION
 #          (test too) and on a Maven outside devkit.maven.range, and on a
 #          parent version that differs from the pin, and lint to fail on the
-#          latter too, before Maven runs. Expect test of a java-multimodule
-#          copy without core's tests to fail naming core, with ONLY=core and
-#          under every enforcer.* switch too, and coverage of it likewise; to
+#          latter too, before Maven runs. Expect make test in a directory
+#          whose name holds a backslash to fail before Maven, and the pinned
+#          Maven to resolve devkit's parent from symlinked module
+#          directories exactly where parent_check lets them pass. Expect
+#          test of a java-multimodule copy without core's tests to fail
+#          naming core, with ONLY=core and under every enforcer.* switch too,
+#          and coverage of it likewise; to
 #          pass under maven.test.skip, jacoco.skip (TRUE too),
 #          jacoco.check.skip, a by-id skip of the coverage-data execution in
 #          core, and with a package-info.java as core's only source (its
@@ -1612,20 +1616,20 @@ nullaway_below_src_test() {
     make_says fail "$dir" lint "Do not suppress NullAway"
 }
 
+# nullaway_in_tests DIR FILE: FILE of the monolith copy DIR carries the suppression (the sed must have
+# changed it), and make lint passes.
+nullaway_in_tests() {
+  grep -qF '@SuppressWarnings("NullAway")' "$1/$2" && make_says pass "$1" lint "Lint checks completed."
+}
+
 # backslash_path: make test on a monolith copy whose directory name holds a backslash fails before Maven
-# runs, naming the character. Maven read it as a path separator: it wrote a sibling bs/x/target, compiled
-# nothing and passed (#253).
+# runs, naming the character. The Java build read it as a path separator: it wrote a sibling bs/x/target,
+# compiled nothing and passed (#253).
 backslash_path() {
   local dir="$work/bs\\x"
   setup "$root/tests/fixtures/java-monolith" "$dir" &&
     make_says fail "$dir" test "/bs\\x contains '\\'" &&
     [[ ! -e $dir/target && ! -e $work/bs ]]
-}
-
-# nullaway_in_tests DIR FILE: FILE of the monolith copy DIR carries the suppression (the sed must have
-# changed it), and make lint passes.
-nullaway_in_tests() {
-  grep -qF '@SuppressWarnings("NullAway")' "$1/$2" && make_says pass "$1" lint "Lint checks completed."
 }
 
 # javac_lint LINT SED PATTERN [NAME [PMD]]: SED's break of Greeter in a monolith copy fails make
@@ -2578,32 +2582,58 @@ devkit_pom() {
   printf '<version>1</version>%s</project>\n' "$3"
 }
 
-# symlinked_module_parent: the pinned Maven itself, offline with an empty local repository, does not resolve
-# devkit's parent for a module whose directory is a symlink below the project root, neither by the
-# relativePath from the link nor by the one from its real directory, which is why parent_check refuses such
-# a module (#211). The control, the module in a real directory, gets past its parent, to the first plugin
-# the empty repository lacks.
+# symlinked_module_parent: the pinned Maven itself, offline with an empty local repository, resolves devkit's
+# parent from a symlinked directory exactly where the path written from the location Maven reaches the pom at
+# still reaches it once the link is followed, which is parent_check's rule (#211). Resolving gets past the
+# parent, to the first plugin the empty repository lacks; the layouts are a real module directory, a link at the
+# same depth, a real directory below a link, a link that changes depth (by either path), and a parent of a
+# module reached through a symlinked relativePath. Uses $work/java-multimodule/.devkit, which the fixture loop
+# links earlier.
 symlinked_module_parent() {
-  local dir=$work/symlinked-module mvn case kind rel out
+  local dir=$work/symlinked-module mvn layout name rel mod want out
+  local parent=.devkit/java/parent/pom.xml
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  for case in real:../.devkit/java/parent/pom.xml link:../.devkit/java/parent/pom.xml \
-    link:../../.devkit/java/parent/pom.xml; do
-    kind=${case%%:*} rel=${case#*:}
-    rm -rf "$dir" "$dir.m2" && mkdir -p "$dir/x/mod" "$dir.m2" &&
+  for layout in real:../$parent same:../$parent below:../../$parent deep-link:../$parent deep-real:../../$parent \
+    chain:../../../$parent; do
+    name=${layout%%:*} rel=${layout#*:} mod=mod want="Non-resolvable parent POM for devkit.fixture:mod:1"
+    rm -rf "$dir" "$dir.m2" && mkdir -p "$dir" "$dir.m2" &&
       ln -s "$work/java-multimodule/.devkit" "$dir/.devkit" || return
-    if [[ $kind == link ]]; then ln -s x/mod "$dir/mod"; else mv "$dir/x/mod" "$dir/mod"; fi || return
-    devkit_pom .devkit/java/parent/pom.xml root '<packaging>pom</packaging><modules><module>mod</module></modules>' \
-      >"$dir/pom.xml" && devkit_pom "$rel" mod '' >"$dir/mod/pom.xml" || return
+    case $name in
+      real)
+        mkdir "$dir/mod" || return
+        want=
+        ;;
+      same) mkdir "$dir/realmod" && ln -s realmod "$dir/mod" && want= || return ;;
+      below)
+        mkdir -p "$dir/real/mod" && ln -s real "$dir/lnk" || return
+        mod=lnk/mod want=
+        ;;
+      deep-*) mkdir -p "$dir/x/mod" && ln -s x/mod "$dir/mod" || return ;;
+      chain)
+        mkdir -p "$dir/a" "$dir/sub" "$dir/real/deep/mid" && ln -s ../real/deep/mid "$dir/sub/lnk" || return
+        mod=a want="Non-resolvable parent POM for devkit.fixture:mid:1"
+        printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent>' \
+          >"$dir/a/pom.xml" &&
+          printf '<groupId>devkit.fixture</groupId><artifactId>mid</artifactId><version>1</version>' \
+            >>"$dir/a/pom.xml" &&
+          printf '<relativePath>../sub/lnk/pom.xml</relativePath></parent><artifactId>a</artifactId></project>\n' \
+            >>"$dir/a/pom.xml" &&
+          devkit_pom "$rel" mid '' >"$dir/real/deep/mid/pom.xml" || return
+        ;;
+    esac
+    devkit_pom "$parent" root "<packaging>pom</packaging><modules><module>$mod</module></modules>" \
+      >"$dir/pom.xml" || return
+    [[ $name == chain ]] || devkit_pom "$rel" mod '' >"$dir/$mod/pom.xml" || return
     if out=$(cd "$dir" && "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate 2>&1); then
-      printf '%s\n%s: Maven passed offline with an empty local repository\n' "$out" "$kind $rel"
+      printf '%s\n%s: Maven passed offline with an empty local repository\n' "$out" "$name $rel"
       return 1
     fi
-    if [[ $kind == link ]]; then
-      [[ $out == *"Non-resolvable parent POM for devkit.fixture:mod:1"* ]]
+    if [[ -n $want ]]; then
+      [[ $out == *"$want"* ]]
     else
       [[ $out != *"Non-resolvable parent POM"* && $out == *"could not be resolved"* ]]
     fi || {
-      printf '%s\n%s: not the expected failure\n' "$out" "$kind $rel"
+      printf '%s\n%s: not the expected failure\n' "$out" "$name $rel"
       return 1
     }
   done
@@ -2642,7 +2672,7 @@ java_part() {
     analyzer_version "$work/java-monolith/target/spotbugsXml.xml"
   check "java-multimodule: every module's SpotBugs run reports no analysis error" \
     no_analysis_errors "$work/java-multimodule" core app
-  check "parent: the pinned Maven resolves devkit's parent for no module whose directory is a symlink below the project root, by either relativePath, which is why parent_check refuses one" \
+  check "parent: the pinned Maven resolves devkit's parent from a symlinked directory exactly where parent_check's rule says it does" \
     symlinked_module_parent
   check "java-monolith: the parent's UTF-8 source and report encoding reach a fixture that sets neither" \
     source_encoding "$work/java-monolith"

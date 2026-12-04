@@ -175,8 +175,9 @@
                  into the script's text before BeanShell parses it, so a value holding a double
                  quote or a backslash changes or breaks the script (a break fails the build):
                  whoever sets those properties or the project path can already run code in the
-                 build, and parent_check refuses a double quote in the project path; a CI must not
-                 splice an untrusted string into one of them (docs/contract.md, Parent POM). -->
+                 build, and parent_check refuses a double quote or a backslash in the project
+                 path; a CI must not splice an untrusted string into one of them
+                 (docs/contract.md, Parent POM). -->
             <execution>
               <id>coverage-data</id>
               <phase>verify</phase>
