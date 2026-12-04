@@ -389,7 +389,9 @@ path without one.
   that changes the depth, from which no `<relativePath>` reaches the parent
   for Maven, so it looked the parent up remotely and the project did not
   build anyway. Reach the pom only by its real path, in `<modules>` and in
-  any `<relativePath>`. A link at the same depth as its target still passes;
+  any `<relativePath>`. A link at the same depth as its target still passes,
+  but a module listed a second time through a link, which Maven fails as
+  duplicated, is now refused before Maven runs;
 - a broken rule in a pom that only a `<parent><relativePath>` reaches, such
   as an intermediate parent that no `<modules>` lists, or that a `<module>`
   names with a backslash, which Maven reads as a slash. Every rule for

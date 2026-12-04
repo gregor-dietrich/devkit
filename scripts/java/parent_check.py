@@ -136,15 +136,15 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
     The root and every <module> target (profiles included) are reactor members, whose <modules> are followed; a pom
     reached only as a <parent><relativePath> target (default ../pom.xml, with the parent's groupId, artifactId and
     version, never one of devkit's parents) is listed and its own parent followed, but its <modules> are not built.
-    Each file's edges are followed once per physical directory, so a file link in another directory is expanded there
-    too, but a second location of an already-expanded directory is checked and its modules are not walked again.
+    A pom file reached as a member at a second location, through a symlink, fails: Maven builds it twice and fails
+    too. Parent edges are followed once per physical directory.
 
     scripts/gate.sh's reactor_poms walks the same edges for the push gate's POM scope, without the coordinate filter,
     from physical paths and reading `\\` as written.
     """
     poms: list[tuple[Path, ET.Element]] = []
     listed: set[Path] = set()
-    modules_of: set[tuple[Path, Path]] = set()
+    members: dict[Path, Path] = {}
     parent_of: set[tuple[Path, Path]] = set()
     pending, queued = [(root_pom, True)], {(root_pom, True)}
     while pending:
@@ -155,8 +155,13 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
             listed.add(location)
             poms.append((location, element))
         targets = []
-        if member and key not in modules_of:
-            modules_of.add(key)
+        if member:
+            if (first := members.setdefault(key[0], location)) != location:
+                raise Failure(
+                    f"{shown(location)} and {shown(first)} are one pom file, reached through a symlink: Maven would "
+                    "build it twice and fail (duplicated in the reactor), possibly after looking a devkit parent up "
+                    "remotely for a module below it; list the module once, by its real path."
+                )
             written = [(m.text or "").strip() for m in element.iterfind(".//{*}modules/{*}module")]
             if expanded := next((w for w in written if "${" in w), None):
                 raise Failure(

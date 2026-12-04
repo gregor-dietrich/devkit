@@ -1122,13 +1122,16 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   one of devkit's own. As in Maven, the `<modules>` of a pom reached only as
   a parent are not read. It reads a path as Maven does: `\` as `/`, an
   absolute one below the pom's directory, and from where the pom is reached,
-  not where a symlink leads; a second location of a directory it has already
-  read is checked, but its `<modules>` are not read again. A parent whose
-  file lies outside the project, even when reached through a link inside it,
-  is not read, so its own `<parent>` is not checked. It fails, with one
-  `ERROR` line and exit status 14, when
+  not where a symlink leads. A parent whose file lies outside the project,
+  even when reached through a link inside it, is not read, so its own
+  `<parent>` is not checked. It fails, with one `ERROR` line and exit status
+  14, when
   - a project pom, `devkit.toml` or one of devkit's parent files cannot be
     read or parsed, or a path to one cannot be resolved;
+  - a pom file that the root pom or a `<modules>` names is named again, at
+    another location, through a symlink: Maven would build it twice and fail
+    ("duplicated in the reactor"), possibly after looking a devkit parent up
+    remotely for a module below it. List the module once, by its real path;
   - a `<module>` of the root pom, or of a pom a `<modules>` names, holds `${`:
     Maven expands it from the pom's properties, but the check does not, so it
     would check no pom below it. Name the module's directory literally;

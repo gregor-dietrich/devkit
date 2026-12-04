@@ -206,13 +206,27 @@ project "$(parent)$own"
 list_module x/app-api lnk
 pom_at x/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
 ln -s x/app-api "$proj/lnk"
+twice="are one pom file, reached through a symlink"
 expect "the same module also listed through a link, a second project to Maven, fails" 14 \
-  "lnk/pom.xml lies in or below a symlinked directory"
+  "lnk/pom.xml and x/app-api/pom.xml $twice"
+project "$(parent)$own"
+list_module app-api lnk
+pom_at app-api "$(parent "$version" "$mpath")$own"
+ln -s app-api "$proj/lnk"
+expect "the same module also listed through a link at the same depth fails, as Maven fails it as duplicated" 14 \
+  "lnk/pom.xml and app-api/pom.xml $twice"
+project "$(parent)$own"
+list_module a x/lnk
+pom_at a "<groupId>my.app</groupId><artifactId>a</artifactId><modules><module>sub</module></modules>"
+pom_at a/sub "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
+mkdir -p "$proj/x"
+ln -s ../a "$proj/x/lnk"
+expect "an aggregator also listed through a link that changes depth fails before Maven looks devkit's parent up for its module" \
+  14 "x/lnk/pom.xml and a/pom.xml $twice"
 project "$(parent)$own"
 ln -s . "$proj/self"
 list_module self
-expect "a root listing itself through a link terminates, refused as a symlinked project of its own" 14 \
-  "self/pom.xml lies in or below a symlinked directory"
+expect "a root listing itself through a link terminates, refused as the root's pom again" 14 "self/pom.xml and pom.xml $twice"
 mkdir -p "$work/real"
 ln -s real "$work/alias"
 proj=$work/real/proj project "$(parent)$own"
@@ -221,12 +235,11 @@ proj=$work/alias/proj expect "a project reached through a symlinked ancestor pas
 rm -rf "$work/real" "$work/alias"
 project "$(parent)$own"
 list_module a b
-pom_at a "$(parent "$version" "$mpath")$own<modules><module>sub</module></modules>"
-pom_at a/sub "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
-pom_at b/sub "$(parent "$version" ../.devkit/java/parent/pom.xml)$own"
+pom_at a "$(parent "$version" "$mpath")$own"
+mkdir -p "$proj/b"
 ln -s ../a/pom.xml "$proj/b/pom.xml"
-expect "a module directory whose pom is a file link to another module's pom is expanded there too" 14 \
-  "b/sub/pom.xml's <parent><relativePath> must be ../../.devkit/java/parent/pom.xml"
+expect "a module directory whose pom is a file link to another module's pom fails as one pom built twice" 14 \
+  "b/pom.xml and a/pom.xml $twice"
 project "$(parent)$own"
 list_module a group
 pom_at a "$(other_parent my.app agg '<relativePath>../alink/pom.xml</relativePath>')<artifactId>a</artifactId>"
