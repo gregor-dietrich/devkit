@@ -241,6 +241,8 @@ dockerfile "FROM scratch" "RUN <<EOF" "echo hi" "EOF"
 expect "a heredoc fails" 1 "Dockerfile:2: live line 'RUN <<EOF'" "$unread"
 dockerfile "FROM \\" "  alpine:3.20$digest"
 expect "a continued FROM fails" 1 "Dockerfile:1: live line" "$unread"
+dockerfile "FROM alpine:3.20$digest" "FR\\" "OM busybox:1.36"
+expect "a FROM keyword split by a continuation fails" 1 "Dockerfile:2: live line 'FROM busybox:1.36'" "$unread"
 project
 printf '%s\n%s' "FROM scratch" "\\" >"$repo/Dockerfile" # no newline after the backslash
 expect "a lone backslash at the end of a Dockerfile fails" 1 "Dockerfile:2: live line ''" "$unread"

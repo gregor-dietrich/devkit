@@ -461,7 +461,9 @@ changes instead.
     `include:` or `extends:` entry other than a path, `path:`, `file:`
     or `service:`;
   - in a Dockerfile, a line that is not a plain instruction (a heredoc,
-    another frontend's syntax, `# escape=`, a lone trailing `\`).
+    another frontend's syntax, `# escape=`, a lone trailing `\`), and a
+    `FROM` continued across lines, even one whose keyword a continuation
+    splits.
 - A `first-party` entry is a lowercase image name without tag or digest,
   and a prefix: every image under `<entry>/` is exempt, so a registry
   host alone (`ghcr.io`) exempts every image on it. Name the images the
