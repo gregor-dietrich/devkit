@@ -58,9 +58,11 @@ fake_release() {
     '<vaadin.version>1</vaadin.version><vaadin.node.version>1</vaadin.node.version>'
 }
 
-# list_module PATH: list the module PATH in the root pom (its pom is written by pom_at)
+# list_module PATH...: list the modules PATH... in one <modules> block of the root pom (their poms are written by pom_at)
 list_module() {
-  sed "s|</project>|<modules><module>$1</module></modules></project>|" "$proj/pom.xml" >"$proj/pom.xml.new"
+  local modules=
+  for path in "$@"; do modules+="<module>$path</module>"; done
+  sed "s|</project>|<modules>$modules</modules></project>|" "$proj/pom.xml" >"$proj/pom.xml.new"
   mv "$proj/pom.xml.new" "$proj/pom.xml"
 }
 # pom_at DIR BODY: the pom of DIR below the project, whatever lists or inherits it
@@ -84,6 +86,18 @@ java_src() {
 # hook: a property no pom below devkit's parent may set
 hook='<properties><devkit.pmd.ruleset>x.xml</devkit.pmd.ruleset></properties>'
 hooked="is a hook of devkit's derived parents"
+mid="<groupId>my.app</groupId><artifactId>mid</artifactId>"
+# module_on_mid RELATIVE-PATH-XML [VERSION [EXTRA]]: a project whose module app-api has the parent mid at VERSION, EXTRA
+# before the module's end (mid's pom is written by pom_at)
+module_on_mid() {
+  project "$(parent)$own"
+  module "$(other_parent my.app mid "$1" "${2-}")<artifactId>app-api</artifactId>${3-}"
+}
+# packages VALUE: a root on devkit's parent whose annotated packages are VALUE, its sources under com/example
+packages() {
+  project "$(parent)$own<properties><nullaway.annotated.packages>$1</nullaway.annotated.packages></properties>"
+  java_src src/main/java/com/example
+}
 
 # compiler_args ATTRIBUTES: a <build> whose compiler plugin sets <compilerArgs ATTRIBUTES>
 compiler_args() {
@@ -153,23 +167,23 @@ mkdir -p "$proj/app-api/api"
 printf '<project>%s%s</project>\n' "$(parent "$version" ../.devkit/java/parent/pom.xml)" "$own" >"$proj/app-api/api/pom.xml"
 expect "a nested module inheriting devkit's parent by the path from a module fails" 14 \
   "app-api/api/pom.xml's <parent><relativePath> must be ../../.devkit/java/parent/pom.xml"
-symlinked="app-api/pom.xml lies in or below a symlinked directory from which no <parent><relativePath> reaches de.vptr.devkit:devkit-parent for Maven"
+symlinked="app-api/pom.xml lies in or below a symlinked directory: from there"
 project "$(parent)$own"
 mkdir -p "$proj/x/app-api"
 ln -s x/app-api "$proj/app-api"
 module "$(parent "$version" "$mpath")$own"
-expect "a symlinked module inheriting devkit's parent by the path from its link fails" 14 "$symlinked"
+expect "a module behind a link that changes depth, inheriting devkit's parent by the path from its link, fails" 14 "$symlinked"
 project "$(parent)$own"
 mkdir -p "$proj/x/app-api"
 ln -s x/app-api "$proj/app-api"
 module "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
-expect "a symlinked module inheriting devkit's parent by its physical path fails the same way" 14 "$symlinked"
+expect "a module behind a link that changes depth, inheriting devkit's parent by its physical path, fails the same way" 14 "$symlinked"
 project "$(parent)$own"
 mkdir -p "$proj/real"
 ln -s real "$proj/lnk"
 list_module lnk/app-api
 pom_at real/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
-expect "a module in a real directory below a symlinked one passes, as Maven resolves its parent" 0 "$passed"
+expect "a module in a real directory below a link at the same depth passes, as Maven resolves its parent" 0 "$passed"
 project "$(parent)$own"
 mkdir -p "$proj/realmod"
 ln -s realmod "$proj/app-api"
@@ -179,7 +193,7 @@ expect "a module that is a link at the same depth passes, as Maven resolves its 
 project "$(parent)$own"
 list_module a
 pom_at a "$(other_parent my.app mid '<relativePath>../sub/lnk/pom.xml</relativePath>')<artifactId>a</artifactId>"
-pom_at real/deep/mid "$(parent "$version" ../../../.devkit/java/parent/pom.xml)<groupId>my.app</groupId><artifactId>mid</artifactId><version>1</version>"
+pom_at real/deep/mid "$(parent "$version" ../../../.devkit/java/parent/pom.xml)$mid<version>1</version>"
 mkdir -p "$proj/sub"
 ln -s ../real/deep/mid "$proj/sub/lnk"
 expect "an unlisted parent reached through a symlinked relativePath, on devkit's parent by its real path, fails" 14 \
@@ -188,7 +202,9 @@ project "$(parent)$own"
 list_module x/app-api
 pom_at x/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
 expect "a module in a real directory passes" 0 "$passed"
-list_module lnk
+project "$(parent)$own"
+list_module x/app-api lnk
+pom_at x/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
 ln -s x/app-api "$proj/lnk"
 expect "the same module also listed through a link, a second project to Maven, fails" 14 \
   "lnk/pom.xml lies in or below a symlinked directory"
@@ -203,6 +219,29 @@ proj=$work/real/proj project "$(parent)$own"
 proj=$work/real/proj module "$(parent "$version" "$mpath")$own"
 proj=$work/alias/proj expect "a project reached through a symlinked ancestor passes" 0 "$passed"
 rm -rf "$work/real" "$work/alias"
+project "$(parent)$own"
+list_module a b
+pom_at a "$(parent "$version" "$mpath")$own<modules><module>sub</module></modules>"
+pom_at a/sub "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
+pom_at b/sub "$(parent "$version" ../.devkit/java/parent/pom.xml)$own"
+ln -s ../a/pom.xml "$proj/b/pom.xml"
+expect "a module directory whose pom is a file link to another module's pom is expanded there too" 14 \
+  "b/sub/pom.xml's <parent><relativePath> must be ../../.devkit/java/parent/pom.xml"
+project "$(parent)$own"
+list_module a group
+pom_at a "$(other_parent my.app agg '<relativePath>../alink/pom.xml</relativePath>')<artifactId>a</artifactId>"
+pom_at group "<groupId>my.app</groupId><artifactId>group</artifactId><modules><module>agg</module></modules>"
+pom_at group/agg "<groupId>my.app</groupId><artifactId>agg</artifactId><modules><module>child</module></modules>"
+pom_at group/agg/child "$(parent "$version" ../../../.devkit/java/parent/pom.xml)$own"
+ln -s group/agg "$proj/alink"
+expect "the modules of a pom reached only as a parent are not walked, as Maven does not build them" 0 "$passed"
+project "$(parent)$own"
+list_module a/b/../c
+mkdir -p "$proj/a" "$proj/z/w"
+ln -s ../z/w "$proj/a/b"
+ln -s c "$proj/a/c"
+pom_at z/c "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
+expect "a module path through a symlink loop fails, naming it, with no traceback" 14 "cannot"
 project "$(parent)$own"
 module "$(parent)$own"
 expect "a module inheriting devkit's parent by the root's path fails" 14 \
@@ -261,23 +300,18 @@ project "$(parent)$own"
 list_module 'sub\\app-api'
 pom_at sub/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own$hook"
 expect "a module path with a backslash is read as a separator and walked" 14 "in sub/app-api/pom.xml $hooked"
-mid="<groupId>my.app</groupId><artifactId>mid</artifactId>"
-project "$(parent)$own"
-module "$(other_parent my.app mid '<relativePath>..\mid\pom.xml</relativePath>')<artifactId>app-api</artifactId>"
+module_on_mid '<relativePath>..\mid\pom.xml</relativePath>'
 pom_at mid "$mid$hook"
 expect "a relativePath with backslashes is read as a separator and walked" 14 "in mid/pom.xml $hooked"
-project "$(parent)$own"
-module "$(other_parent my.app mid "<relativePath>$proj/mid/pom.xml</relativePath>")<artifactId>app-api</artifactId>"
+module_on_mid "<relativePath>$proj/mid/pom.xml</relativePath>"
 pom_at mid "$mid$hook"
 expect "an absolute relativePath is appended to the module's directory, so it reaches nothing and passes" 0 "$passed"
-project "$(parent)$own"
-module "$(other_parent my.app mid '<relativePath>../mid/pom.xml</relativePath>')<artifactId>app-api</artifactId>"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
 pom_at mid "$mid<version>2</version>$hook"
 expect "a parent whose literal version differs from the one asked for is not walked" 0 "$passed"
-module_on_mid() { # RELATIVE-PATH-XML VERSION: a project whose module's parent is mid, at VERSION
-  project "$(parent)$own"
-  module "$(other_parent my.app mid "$1" "$2")<artifactId>app-api</artifactId>"
-}
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
+pom_at mid "$(other_parent my.app my-app '' 2)$mid$hook"
+expect "a candidate without a version takes its <parent>'s, and is not walked when that differs" 0 "$passed"
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>' '[1,2)'
 pom_at mid "$mid<version>1</version>$hook"
 expect "a parent version range that includes the candidate's version is walked" 14 "in mid/pom.xml $hooked"
@@ -294,6 +328,10 @@ project "$(parent)$own"
 module "<parent><artifactId>mid</artifactId><version>1</version><relativePath>../mid/pom.xml</relativePath></parent><artifactId>app-api</artifactId>"
 pom_at mid "$mid$hook"
 expect "a <parent> without a groupId is not walked" 0 "$passed"
+project "$(parent)$own"
+module "<parent><artifactId>mid</artifactId><version>1</version><relativePath>../mid/pom.xml</relativePath></parent><artifactId>app-api</artifactId>"
+pom_at mid "<artifactId>mid</artifactId>$hook"
+expect "a <parent> without a groupId does not match a candidate without one either" 0 "$passed"
 project "$(parent)$own"
 list_module a
 pom_at a "$(other_parent my.app b '<relativePath>../b/pom.xml</relativePath>')<groupId>my.app</groupId><artifactId>a</artifactId>"
@@ -519,9 +557,8 @@ expect "a root defining quarkus.platform.version beside a Vaadin module fails" 1
 project "$(parent)$own"
 module "$(parent "$version" "$mpath")$own<properties>$owned_vv</properties>"
 expect "a module on the base parent alone may define vaadin.version" 0 "$passed" "$dk"
-project "$(parent)$own"
-module "$(other_parent my.app mid '<relativePath>../mid/pom.xml</relativePath>' "$version")<artifactId>app-api</artifactId><properties>$owned_qv</properties>"
-pom_at mid "$(parent "$version" "../$qpath" $q)<groupId>my.app</groupId><artifactId>mid</artifactId>"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$version" "<properties>$owned_qv</properties>"
+pom_at mid "$(parent "$version" "../$qpath" $q)$mid"
 expect "a module on the Quarkus parent through an unlisted in-project parent defining quarkus.platform.version fails" 14 \
   "partial migration: remove <quarkus.platform.version> from app-api/pom.xml" "$dk"
 project "$(parent)$own$hook"
@@ -536,43 +573,36 @@ project "$(parent)$own"
 java_src src/main/java/com/example/app
 expect "sources outside the default annotated packages fail" 14 \
   "pom.xml: NullAway's annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java lies in them, so NullAway checks none of its code; set <nullaway.annotated.packages> to the package prefix of the code."
-project "$(parent)$own<properties><nullaway.annotated.packages>com.example</nullaway.annotated.packages></properties>"
-java_src src/main/java/com/example/app
+packages com.example
 expect "sources under a set annotated package pass" 0 "$passed"
 project "$(parent)$own"
 java_src src/main/java/my/app
 expect "sources under the groupId prefix pass" 0 "$passed"
-project "$(parent)$own<properties><nullaway.annotated.packages>org.other,com.example</nullaway.annotated.packages></properties>"
-java_src src/main/java/com/example/app
+packages org.other,com.example
 expect "sources under one prefix of a list pass" 0 "$passed"
-project "$(parent)$own<properties><nullaway.annotated.packages>\${other.prefix}</nullaway.annotated.packages></properties>"
-java_src src/main/java/com/example/app
+packages "\${other.prefix}"
 expect "an annotated packages value set from another property is not checked" 0 "$passed"
-project "$(parent)$own<properties><nullaway.annotated.packages>.,/etc,a..b</nullaway.annotated.packages></properties>"
-java_src src/main/java/com/example/app
+packages .,/etc,a..b
 expect "annotated packages that are no package prefix name no sources" 14 \
   "pom.xml: NullAway's annotated packages (nullaway.annotated.packages) are .,/etc,a..b, but no source under src/main/java"
-project "$(parent)$own"
-module "$(other_parent my.app mid '<relativePath>../mid/pom.xml</relativePath>' "$version")<artifactId>app-api</artifactId>"
-pom_at mid "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>mid</artifactId>"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$version"
+pom_at mid "$(parent "$version" "$mpath")$mid"
 java_src app-api/src/main/java/com/example
 expect "a module inheriting devkit through an unlisted in-project parent, with sources outside the packages, fails" 14 "$nullaway"
-pom_at mid "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>mid</artifactId><properties><nullaway.annotated.packages>com.example</nullaway.annotated.packages></properties>"
+pom_at mid "$(parent "$version" "$mpath")$mid<properties><nullaway.annotated.packages>com.example</nullaway.annotated.packages></properties>"
 expect "the same module passes when that parent sets the packages to the sources' prefix" 0 "$passed"
 project "$(parent)$own"
 module "$(other_parent org.example foreign)$own"
 java_src app-api/src/main/java/com/example
 expect "a module with a foreign parent and sources outside its groupId is not checked" 0 "$passed"
-packages() { # VALUE: a root on devkit's parent whose annotated packages are VALUE, its sources under com/example
-  project "$(parent)$own<properties>$1</properties>"
-  java_src src/main/java/com/example
-}
-packages '<nullaway.annotated.packages>other, com.example</nullaway.annotated.packages>'
-expect "an annotated packages entry with a space names no sources, as for NullAway" 14 \
-  "annotated packages (nullaway.annotated.packages) are other, com.example, but no source under src/main/java"
-packages '<nullaway.annotated.packages>com.example, other</nullaway.annotated.packages>'
-expect "a space before a later entry leaves the first one effective" 0 "$passed"
-packages '<nullaway.annotated.packages/>'
+whitespace="which holds whitespace"
+packages 'other, com.example'
+expect "an annotated packages entry with a space fails, as NullAway would not trim it" 14 "$whitespace"
+packages 'com.example, other'
+expect "a space before a later entry fails, as Error Prone splits its argument on it" 14 "$whitespace"
+packages 'com.example,x -Xep:NullAway:OFF'
+expect "annotated packages carrying an Error Prone flag fail" 14 "$whitespace"
+packages ''
 expect "empty annotated packages fail, naming them empty" 14 "annotated packages (nullaway.annotated.packages) are empty, but no source"
 project "$(parent)$own"
 mkdir -p "$proj/src/main/java"
@@ -585,6 +615,22 @@ expect "sources under a @NullMarked package-info.java are checked anyway and pas
 printf '// @org.jspecify.annotations.NullMarked\npackage com.example;\n' >"$proj/src/main/java/com/example/package-info.java"
 expect "a package-info.java with @NullMarked only in a comment does not count" 14 "annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java"
 project "$(parent)$own"
+mkdir -p "$proj/src/main/java/com/example"
+echo 'package com.example;' >"$proj/src/main/java/com/example/package-info.java"
+expect "a module whose only source is a package-info.java outside the packages has nothing for NullAway to check" 0 "$passed"
+project "$(parent)$own"
+java_src src/main/java/com/example
+mkdir -p "$proj/src/main/java/my/app"
+echo 'package my.app;' >"$proj/src/main/java/my/app/package-info.java"
+expect "a package-info.java in an annotated package is no source there, its classes lying elsewhere" 14 \
+  "annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java"
+project "$(parent)$own"
+mkdir -p "$proj/src/main/java/com/example/sub"
+echo 'package com.example.sub;' >"$proj/src/main/java/com/example/sub/X.java"
+printf '@org.jspecify.annotations.NullMarked\npackage com.example;\n' >"$proj/src/main/java/com/example/package-info.java"
+expect "a @NullMarked package-info.java covers its own package only, not the classes of a subpackage" 14 \
+  "annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java"
+project "$(parent)$own"
 java_src src/main/java/com/example
 echo '@org.jspecify.annotations.NullMarked module x { }' >"$proj/src/main/java/module-info.java"
 expect "sources under a @NullMarked module-info.java are checked anyway and pass" 0 "$passed"
@@ -595,8 +641,7 @@ project "$(parent "$version" "$qpath" $q)$own"
 java_src src/main/java/com/example
 expect "a root on the Quarkus parent takes the annotated packages the Quarkus parent sets" 0 "$passed" "$dk"
 fake_release
-project "$(parent)$own"
-module "$(other_parent my.app mid '<relativePath>../mid/pom.xml</relativePath>' "$version")<groupId>com.example</groupId><artifactId>app-api</artifactId>"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$version" '<groupId>com.example</groupId>'
 pom_at mid "$(parent "$version" "$mpath")$mid"
 java_src app-api/src/main/java/com/example
 expect "\${project.groupId} in the annotated packages is the checked pom's own groupId" 0 "$passed"

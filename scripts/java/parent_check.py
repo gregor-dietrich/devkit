@@ -44,9 +44,14 @@ SINKS_KEY = "findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector"
 NULLAWAY_PACKAGES = "nullaway.annotated.packages"
 # A package prefix: anything else (".", "/etc") names no directory below the sources, never an absolute path.
 PACKAGE_PREFIX = re.compile(r"[\w$]+(?:\.[\w$]+)*")
+# Sources that hold no class NullAway checks.
+IGNORED_JAVA = ("module-info.java", "package-info.java")
 # A package-info.java or module-info.java annotation that makes NullAway check code outside the annotated packages.
 NULL_MARKED = re.compile(r"@(?:org\.jspecify\.annotations\.)?NullMarked\b")
+# A Java block or line comment.
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+# A version Maven compares as a literal: no property, range or list.
+PLAIN_VERSION = re.compile(r"[^$\[\](),]+")
 EXIT_FAILED = 14
 
 
@@ -66,6 +71,14 @@ def local_name(element: ET.Element) -> str:
 
 def shown(path: Path) -> str:
     return str(path.relative_to(REPO_ROOT)) if path.is_relative_to(REPO_ROOT) else str(path)
+
+
+def resolved(path: Path) -> Path:
+    """path.resolve(), a Failure where the file system cannot (a symlink loop raises RuntimeError before 3.13)."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise Failure(f"cannot resolve {shown(path)}: {exc}") from exc
 
 
 @functools.cache
@@ -106,41 +119,52 @@ def parent_pom(path: Path, pom: ET.Element) -> Path | None:
     element = parent.find("{*}relativePath")
     relative = "../pom.xml" if element is None else (element.text or "").strip()
     file = pom_file(path.parent, relative) if relative else None
-    if file is None or not file.resolve().is_relative_to(REPO_ROOT):
+    if file is None or not resolved(file).is_relative_to(REPO_ROOT):
         return None
     found = load(file)
     wanted = (text(parent, "groupId"), text(parent, "artifactId"))
     got = (text(found, "groupId") or text(found, "parent/groupId"), text(found, "artifactId"))
     versions = (text(parent, "version"), text(found, "version") or text(found, "parent/version"))
-    literals = all(v is not None and not re.search(r"[$\[\](),]", v) for v in versions)
+    literals = all(v is not None and PLAIN_VERSION.fullmatch(v) for v in versions)
     return file if None not in wanted and got == wanted and not (literals and versions[0] != versions[1]) else None
 
 
 def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
     """The poms the checks cover, as (location, element): each lexical location a pom is reached at, root first.
 
-    The walk is transitive over both edges, from every pom it reaches: the <modules> a pom names, profiles included,
-    and the in-project pom its <parent><relativePath> reaches (default ../pom.xml) when it declares that parent's
-    groupId, artifactId and version, never one of devkit's parents. A file is expanded only at its first location;
-    a later location of it is listed with the same element.
+    The root and every <module> target (profiles included) are reactor members, whose <modules> are followed; a pom
+    reached only as a <parent><relativePath> target (default ../pom.xml, with the parent's groupId, artifactId and
+    version, never one of devkit's parents) is listed and its own parent followed, but its <modules> are not built.
+    Each file's edges are followed once per physical directory, so a file link in another directory is expanded there
+    too, but a second location of an already-expanded directory is checked and its modules are not walked again.
 
-    scripts/gate.sh's reactor_poms walks the same edges for the push gate's POM scope, without the coordinate filter.
+    scripts/gate.sh's reactor_poms walks the same edges for the push gate's POM scope, without the coordinate filter,
+    from physical paths and reading `\\` as written.
     """
     poms: list[tuple[Path, ET.Element]] = []
-    expanded: dict[Path, ET.Element] = {}
-    pending, queued = [root_pom], {root_pom}
+    listed: set[Path] = set()
+    modules_of: set[tuple[Path, Path]] = set()
+    parent_of: set[tuple[Path, Path]] = set()
+    pending, queued = [(root_pom, True)], {(root_pom, True)}
     while pending:
-        path = pending.pop(0)
-        if (key := path.resolve()) in expanded:
-            poms.append((path, expanded[key]))
-            continue
-        root = expanded[key] = load(path)
-        poms.append((path, root))
-        reached = [pom_file(path.parent, (m.text or "").strip()) for m in root.iterfind(".//{*}modules/{*}module")]
-        for target in [*reached, parent_pom(path, root)]:
-            if target is not None and target not in queued:
-                queued.add(target)
-                pending.append(target)
+        location, member = pending.pop(0)
+        key = (resolved(location), resolved(location.parent))
+        element = load(location)
+        if location not in listed:
+            listed.add(location)
+            poms.append((location, element))
+        targets = []
+        if member and key not in modules_of:
+            modules_of.add(key)
+            modules = element.iterfind(".//{*}modules/{*}module")
+            targets += [(pom_file(location.parent, (m.text or "").strip()), True) for m in modules]
+        if key not in parent_of:
+            parent_of.add(key)
+            targets.append((parent_pom(location, element), False))
+        for target, is_member in targets:
+            if target is not None and (target, is_member) not in queued:
+                queued.add((target, is_member))
+                pending.append((target, is_member))
     return poms
 
 
@@ -148,25 +172,32 @@ def has_java(directory: Path) -> bool:
     # os.walk follows no symlinked subdirectory: sources reachable only through one are not seen, an accepted gap,
     # as following links could walk without bound.
     return any(
-        name.endswith(".java") and name != "module-info.java" for _, _, names in os.walk(directory) for name in names
+        name.endswith(".java") and name not in IGNORED_JAVA for _, _, names in os.walk(directory) for name in names
     )
 
 
 def null_marked(sources: Path) -> bool:
-    """Whether a package-info.java anywhere under sources, or sources/module-info.java, declares @NullMarked.
+    """Whether NullAway checks code under sources whatever the annotated packages are, through @NullMarked.
 
-    NullAway checks such code whatever the annotated packages are. Comments are removed first; a class-level
-    @NullMarked is not looked for.
+    That is a package-info.java declaring it beside a class of its package (it covers that package's classes only), or
+    sources/module-info.java declaring it. Comments are removed first; a class-level @NullMarked is not looked for.
+    A pom with such code is exempt as a whole: the rule's premise is that NullAway checks some of its code, which it
+    then does.
     """
-    files = [Path(d) / n for d, _, names in os.walk(sources) for n in names if n == "package-info.java"]
-    files += [module_info] if (module_info := sources / "module-info.java").is_file() else []
-    for file in files:
-        try:
-            code = COMMENTS.sub("", file.read_text(encoding="utf-8", errors="replace"))
-        except OSError as exc:
-            raise Failure(f"cannot read {shown(file)}: {exc}") from exc
-        if NULL_MARKED.search(code):
-            return True
+    files = []
+    try:
+        for directory, _, names in os.walk(sources):
+            file = Path(directory) / "package-info.java"
+            if "package-info.java" in names and file.is_file():
+                if any(n.endswith(".java") and n not in IGNORED_JAVA for n in names):
+                    files.append(file)
+        if (module_info := sources / "module-info.java").is_file():
+            files.append(module_info)
+        for file in files:
+            if NULL_MARKED.search(COMMENTS.sub("", file.read_text(encoding="utf-8", errors="replace"))):
+                return True
+    except OSError as exc:
+        raise Failure(f"cannot read {shown(sources)}: {exc}") from exc
     return False
 
 
@@ -283,16 +314,17 @@ def inherits(pom: ET.Element, shipped: list[Parent]) -> tuple[ET.Element, Parent
 
 
 def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -> None:
-    """NullAway checks only the annotated packages: each pom under a devkit parent with sources must have some in them."""
+    """NullAway checks the annotated packages and @NullMarked code: each pom under a devkit parent with sources must
+    have some in one of them."""
     for path, pom in poms:
         chain, seen, step = [], set(), (path, pom)
-        while step is not None and step[0].resolve() not in seen:
-            seen.add(step[0].resolve())
+        while step is not None and resolved(step[0]) not in seen:
+            seen.add(resolved(step[0]))
             chain.append(step[1])
             step = (up, load(up)) if (up := parent_pom(*step)) is not None else None
         reached = next((found[1] for p in chain if (found := inherits(p, shipped)) is not None), None)
         sources = path.parent / "src" / "main" / "java"
-        if reached is None or not has_java(sources) or null_marked(sources):
+        if reached is None or not has_java(sources):
             continue
         value = next((v for p in chain if (v := property_of(p, NULLAWAY_PACKAGES)) is not None), None)
         if value is None:
@@ -305,9 +337,18 @@ def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -
             )
         group = text(pom, "groupId") or text(pom, "parent/groupId")
         value = value.replace("${project.groupId}", group or "${project.groupId}")
+        if any(c.isspace() for c in value):
+            raise Failure(
+                f"{shown(path)}: NullAway's annotated packages ({NULLAWAY_PACKAGES}) are {value!r}, which holds "
+                "whitespace: Error Prone splits its argument on it and reads the rest as its own flags; list the "
+                "package names separated by commas only."
+            )
         if "${" in value:
             continue
-        if not any(PACKAGE_PREFIX.fullmatch(p) and has_java(sources.joinpath(*p.split("."))) for p in value.split(",")):
+        prefixes = value.split(",")
+        if not any(PACKAGE_PREFIX.fullmatch(p) and has_java(sources.joinpath(*p.split("."))) for p in prefixes) and (
+            not null_marked(sources)
+        ):
             raise Failure(
                 f"{shown(path)}: NullAway's annotated packages ({NULLAWAY_PACKAGES}) are {value or 'empty'}, but no source "
                 f"under {shown(sources)} lies in them, so NullAway checks none of its code; set <{NULLAWAY_PACKAGES}> to "
@@ -347,11 +388,12 @@ def check() -> str:
         required = os.path.relpath(target, path.parent)
         # Maven continues from the lexical path, but the file system follows a link: from a directory where the two part
         # ways, no relativePath reaches the parent.
-        if (path.parent / required).resolve() != target.resolve():
+        if resolved(path.parent / required) != resolved(target):
             raise Failure(
-                f"{shown(path)} lies in or below a symlinked directory from which no <parent><relativePath> reaches "
-                f"{entry.coordinate} for Maven; reach it by its real path (in <modules> or a <relativePath>), or make "
-                "its directory a real one."
+                f"{shown(path)} lies in or below a symlinked directory: from there {required}, the path to "
+                f"{entry.coordinate}, leads elsewhere once the link is followed, so Maven cannot resolve it; reach the "
+                "pom only by its real path (list it, or point the <relativePath> at it, by that path), or make its "
+                "directory a real one."
             )
         relative_path = text(parent, "relativePath")
         if relative_path != required:

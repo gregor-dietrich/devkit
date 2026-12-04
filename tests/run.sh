@@ -176,7 +176,8 @@
 #          latter too, before Maven runs. Expect make test in a directory
 #          whose name holds a backslash to fail before Maven, and the pinned
 #          Maven to resolve devkit's parent from symlinked module
-#          directories exactly where parent_check lets them pass. Expect
+#          directories where parent_check lets them pass, and not where it
+#          refuses them, on six layouts. Expect
 #          test of a java-multimodule copy without core's tests to fail
 #          naming core, with ONLY=core and under every enforcer.* switch too,
 #          and coverage of it likewise; to
@@ -2583,14 +2584,15 @@ devkit_pom() {
 }
 
 # symlinked_module_parent: the pinned Maven itself, offline with an empty local repository, resolves devkit's
-# parent from a symlinked directory exactly where the path written from the location Maven reaches the pom at
-# still reaches it once the link is followed, which is parent_check's rule (#211). Resolving gets past the
-# parent, to the first plugin the empty repository lacks; the layouts are a real module directory, a link at the
-# same depth, a real directory below a link, a link that changes depth (by either path), and a parent of a
-# module reached through a symlinked relativePath. Uses $work/java-multimodule/.devkit, which the fixture loop
-# links earlier.
+# parent from a symlinked directory where the path written from the location Maven reaches the pom at still
+# reaches it once the link is followed, which is parent_check's rule (#211); on these six layouts Maven and
+# parent_check agree: parent_check exits 0 exactly where Maven resolved the parent and 14 where it did not.
+# Resolving gets past the parent, to the first plugin the empty repository lacks. The layouts are a real module
+# directory, a link at the same depth, a real directory below a link, a link that changes depth (by either path),
+# and a parent of a module reached through a symlinked relativePath. Uses $work/java-multimodule/.devkit, which
+# the fixture loop links earlier.
 symlinked_module_parent() {
-  local dir=$work/symlinked-module mvn layout name rel mod want out
+  local dir=$work/symlinked-module mvn layout name rel mod want out checked status
   local parent=.devkit/java/parent/pom.xml
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
   for layout in real:../$parent same:../$parent below:../../$parent deep-link:../$parent deep-real:../../$parent \
@@ -2612,18 +2614,17 @@ symlinked_module_parent() {
       chain)
         mkdir -p "$dir/a" "$dir/sub" "$dir/real/deep/mid" && ln -s ../real/deep/mid "$dir/sub/lnk" || return
         mod=a want="Non-resolvable parent POM for devkit.fixture:mid:1"
-        printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent>' \
+        printf '%s<groupId>devkit.fixture</groupId><artifactId>mid</artifactId><version>1</version>%s\n' \
+          '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent>' \
+          '<relativePath>../sub/lnk/pom.xml</relativePath></parent><artifactId>a</artifactId></project>' \
           >"$dir/a/pom.xml" &&
-          printf '<groupId>devkit.fixture</groupId><artifactId>mid</artifactId><version>1</version>' \
-            >>"$dir/a/pom.xml" &&
-          printf '<relativePath>../sub/lnk/pom.xml</relativePath></parent><artifactId>a</artifactId></project>\n' \
-            >>"$dir/a/pom.xml" &&
           devkit_pom "$rel" mid '' >"$dir/real/deep/mid/pom.xml" || return
         ;;
     esac
     devkit_pom "$parent" root "<packaging>pom</packaging><modules><module>$mod</module></modules>" \
       >"$dir/pom.xml" || return
     [[ $name == chain ]] || devkit_pom "$rel" mod '' >"$dir/$mod/pom.xml" || return
+    printf '[devkit]\nversion = "%s"\n' "$tag" >"$dir/devkit.toml" || return
     if out=$(cd "$dir" && "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate 2>&1); then
       printf '%s\n%s: Maven passed offline with an empty local repository\n' "$out" "$name $rel"
       return 1
@@ -2636,6 +2637,13 @@ symlinked_module_parent() {
       printf '%s\n%s: not the expected failure\n' "$out" "$name $rel"
       return 1
     }
+    status=0
+    checked=$(PROJECT_ROOT=$dir DEVKIT=$root python3 -I "$root/scripts/java/parent_check.py" 2>&1) || status=$?
+    if [[ $status != "$([[ -n $want ]] && echo 14 || echo 0)" ]]; then
+      printf 'Maven:\n%s\nparent_check (exit %s):\n%s\n%s: parent_check disagrees with Maven\n' \
+        "$out" "$status" "$checked" "$name $rel"
+      return 1
+    fi
   done
 }
 
@@ -2672,7 +2680,7 @@ java_part() {
     analyzer_version "$work/java-monolith/target/spotbugsXml.xml"
   check "java-multimodule: every module's SpotBugs run reports no analysis error" \
     no_analysis_errors "$work/java-multimodule" core app
-  check "parent: the pinned Maven resolves devkit's parent from a symlinked directory exactly where parent_check's rule says it does" \
+  check "parent: the pinned Maven and parent_check agree on whether devkit's parent resolves from six symlinked layouts" \
     symlinked_module_parent
   check "java-monolith: the parent's UTF-8 source and report encoding reach a fixture that sets neither" \
     source_encoding "$work/java-monolith"

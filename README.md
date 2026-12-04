@@ -388,24 +388,27 @@ path without one.
 - a pom that inherits a devkit parent from a directory behind a symlink
   that changes the depth, from which no `<relativePath>` reaches the parent
   for Maven, so it looked the parent up remotely and the project did not
-  build anyway. Reach the pom by its real path, in `<modules>` or in a
-  `<relativePath>`. A link at the same depth as its target still passes;
+  build anyway. Reach the pom only by its real path, in `<modules>` and in
+  any `<relativePath>`. A link at the same depth as its target still passes;
 - a broken rule in a pom that only a `<parent><relativePath>` reaches, such
-  as an intermediate parent that no `<modules>` lists. Every rule for project
-  poms now applies to it, and through it: no project pom may set a version
-  that a derived parent inherited through it owns. Fix what the message
-  names, as for any other project pom;
+  as an intermediate parent that no `<modules>` lists, or that a `<module>`
+  names with a backslash, which Maven reads as a slash. Every rule for
+  project poms now applies to it, and through it: no project pom may set a
+  version that a derived parent inherited through it owns. Fix what the
+  message names, as for any other project pom;
 - a module whose main sources lie in none of the packages
   `nullaway.annotated.packages` names (by default the groupId), so that
-  NullAway checked none of its code. Set `<nullaway.annotated.packages>` in
-  `<properties>` to the package prefix of the code, as comma-separated
-  package names without spaces; a `-D` value is not read. NullAway then
-  checks that code for the first time, so expect its errors to fail the
-  build until they are fixed, and run `make clean` once so a stale `target/`
-  does not hide them. Naming a subpackage first lets the check pass while
-  the rest is adopted. Code declared `@NullMarked` in a `package-info.java`
-  or the `module-info.java` is exempt, as NullAway checks it anyway. Only
-  `src/main/java` is read.
+  NullAway checked none of its code, and a value holding whitespace, which
+  Error Prone read as flags of its own. Set `<nullaway.annotated.packages>`
+  in the pom's own `<properties>`, not a profile's, to the package prefix of
+  the code, as package names separated by commas only; a `-D` value is not
+  read. NullAway then checks that code for the first time, so expect its
+  errors to fail the build until they are fixed, and run `make clean` once
+  so a stale `target/` does not hide them. Naming only a subpackage at first
+  lets the check pass while the rest is adopted. A module whose
+  `module-info.java`, or a `package-info.java` beside a class of its
+  package, declares `@NullMarked` is exempt, as NullAway checks that code
+  anyway. Only `src/main/java` is read.
 
 ### Upgrading from v0.11.x
 
