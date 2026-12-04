@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/java/parent_check.py: per case, a fresh temp project
-# (pom.xml, devkit.toml pinned to devkit's parent version, optionally modules
+# Tests for scripts/java/parent_check.py: per case, a fresh temp project, or the previous case's with
+# one pom rewritten (pom.xml, devkit.toml pinned to devkit's parent version, optionally modules
 # and other in-project poms, some behind symlinks) checked against this
 # checkout's java/parent/pom.xml, or against a copy declaring another version,
 # or against a fake devkit tree with derived parent POMs. No Maven, no
@@ -60,7 +60,7 @@ fake_release() {
 
 # list_module PATH...: list the modules PATH... in one <modules> block of the root pom (their poms are written by pom_at)
 list_module() {
-  local modules=
+  local modules='' path
   for path in "$@"; do modules+="<module>$path</module>"; done
   sed "s|</project>|<modules>$modules</modules></project>|" "$proj/pom.xml" >"$proj/pom.xml.new"
   mv "$proj/pom.xml.new" "$proj/pom.xml"
@@ -123,6 +123,18 @@ expect() {
     fails=$((fails + 1))
   fi
 }
+# one_line LABEL: the check prints one line only, an ERROR
+one_line() {
+  local out
+  out=$(PROJECT_ROOT=$proj DEVKIT=$root python3 "$check" 2>&1) || true
+  if [[ $out == ERROR:* && $out != *$'\n'* ]]; then
+    echo "PASS $1"
+  else
+    echo "FAIL $1: want one ERROR line in:"
+    printf '%s\n' "$out"
+    fails=$((fails + 1))
+  fi
+}
 passed="devkit parent version check passed. ($version == v$version)"
 required="does not inherit a devkit parent (de.vptr.devkit:devkit-parent, devkit-quarkus-parent or devkit-vaadin-parent), which devkit requires since v0.2.0"
 
@@ -135,6 +147,9 @@ project "$own"
 expect "a pom without <parent> fails" 14 "$required"
 project "$(parent "$version" .devkit/java/parent/pom.xml org.example:other-parent)$own"
 expect "another parent fails" 14 "$required"
+project "$(parent "$version" '&#160;.devkit/java/parent/pom.xml')$own"
+expect "a relativePath with a leading no-break space fails, Maven keeping it" 14 \
+  "pom.xml's <parent><relativePath> must be .devkit/java/parent/pom.xml, not "
 project "$(parent "$version" ../pom.xml)$own"
 expect "another relativePath fails" 14 "makes Maven look de.vptr.devkit:devkit-parent up in remote repositories"
 project "$(parent "$version" "")$own"
@@ -198,6 +213,41 @@ mkdir -p "$proj/sub"
 ln -s ../real/deep/mid "$proj/sub/lnk"
 expect "an unlisted parent reached through a symlinked relativePath, on devkit's parent by its real path, fails" 14 \
   "sub/lnk/pom.xml lies in or below a symlinked directory"
+parents="reaches the parent my.app:"
+for order in "a m" "m a"; do
+  project "$(parent)$own"
+  # shellcheck disable=SC2086 # the order is two words
+  list_module $order
+  pom_at a "$(other_parent my.app p '<relativePath>../p/pom.xml</relativePath>')<groupId>my.app</groupId><artifactId>a</artifactId>"
+  pom_at p "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>p</artifactId><version>1</version>"
+  pom_at m "$(other_parent my.app a '<relativePath>../x/alink/pom.xml</relativePath>')<artifactId>m</artifactId>"
+  mkdir -p "$proj/x"
+  ln -s ../a "$proj/x/alink"
+  ln -s ../p "$proj/x/p"
+  expect "a parent reached by one path from one module and by another through a link from another fails, modules '$order'" 14 \
+    "${parents}p:1 at x/p/pom.xml, and a/pom.xml at p/pom.xml: Maven reads it locally by one of these paths only"
+done
+project "$(parent)$own"
+list_module m1 m2
+pom_at a "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>a</artifactId><version>1</version>"
+pom_at m1 "$(other_parent my.app a '<relativePath>../a/pom.xml</relativePath>')<artifactId>m1</artifactId>"
+pom_at m2 "$(other_parent my.app a '<relativePath>../alink/pom.xml</relativePath>')<artifactId>m2</artifactId>"
+ln -s a "$proj/alink"
+expect "a parent reached by two paths at the same depth, one through a link, fails" 14 \
+  "m2/pom.xml ${parents}a:1 at alink/pom.xml, and m1/pom.xml at a/pom.xml"
+project "$(parent)$own"
+list_module m1 m2
+for n in 1 2; do
+  pom_at "p$n" "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>p</artifactId><version>1</version>"
+  pom_at "m$n" "$(other_parent my.app p "<relativePath>../p$n/pom.xml</relativePath>")<artifactId>m$n</artifactId>"
+done
+expect "two pom files with one parent's coordinates, each the parent of a module, fail" 14 \
+  "m2/pom.xml ${parents}p:1 at p2/pom.xml, and m1/pom.xml at p1/pom.xml"
+project "$(parent)$own"
+list_module a
+pom_at a "$(other_parent my.app a '<relativePath>lnk/pom.xml</relativePath>')<groupId>my.app</groupId><artifactId>a</artifactId>"
+ln -s . "$proj/a/lnk"
+expect "a parent that is its own coordinates through a link terminates, refused" 14 "${parents}a:1 at a/lnk/lnk/pom.xml"
 project "$(parent)$own"
 list_module x/app-api
 pom_at x/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
@@ -206,8 +256,8 @@ project "$(parent)$own"
 list_module x/app-api lnk
 pom_at x/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
 ln -s x/app-api "$proj/lnk"
-twice="are one pom file, reached through a symlink"
-expect "the same module also listed through a link, a second project to Maven, fails" 14 \
+twice="are one pom file"
+expect "the same module also listed through a link that changes depth, a second project to Maven, fails" 14 \
   "lnk/pom.xml and x/app-api/pom.xml $twice"
 project "$(parent)$own"
 list_module app-api lnk
@@ -249,12 +299,23 @@ pom_at group/agg/child "$(parent "$version" ../../../.devkit/java/parent/pom.xml
 ln -s group/agg "$proj/alink"
 expect "the modules of a pom reached only as a parent are not walked, as Maven does not build them" 0 "$passed"
 project "$(parent)$own"
+list_module a
+pom_at a "$(other_parent my.app agg '<relativePath>../agg/pom.xml</relativePath>')<artifactId>a</artifactId>"
+pom_at agg "<groupId>my.app</groupId><artifactId>agg</artifactId><modules><module>\${m}</module></modules>"
+expect "a module holding a property in a pom reached only as a parent is not refused, as it is not walked" 0 "$passed"
+config='<build><plugins><plugin><artifactId>x</artifactId><configuration><modules>'
+project "$(parent)$own$config<module>\${x}</module></modules></configuration></plugin></plugins></build>"
+expect "a plugin configuration holding <modules><module> with a property is no module of the project" 0 "$passed"
+project "$(parent)$own$config<module>sub</module></modules></configuration></plugin></plugins></build>"
+pom_at sub "<project>"
+expect "a plugin configuration's <module> naming a directory with a broken pom is not walked" 0 "$passed"
+project "$(parent)$own"
 list_module a/b/../c
 mkdir -p "$proj/a" "$proj/z/w"
 ln -s ../z/w "$proj/a/b"
 ln -s c "$proj/a/c"
 pom_at z/c "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
-expect "a module path through a symlink loop fails, naming it, with no traceback" 14 "cannot"
+expect "a module path through a symlink loop fails, naming it, with no traceback" 14 "a/c/pom.xml: "
 project "$(parent)$own"
 module "$(parent)$own"
 expect "a module inheriting devkit's parent by the root's path fails" 14 \
@@ -317,6 +378,9 @@ project "$(parent)$own<properties><m>app-api</m></properties>"
 list_module "\${m}"
 pom_at app-api "$(parent "$version" "$mpath")$own"
 expect "a module holding a property, which Maven expands, is refused" 14 "lists the module \${m}, which Maven expands"
+project "$(parent)$own"
+list_module "\${m}\\&#10;x"
+one_line "a module text with a line break is reported on one ERROR line"
 module_on_mid '<relativePath>..\mid\pom.xml</relativePath>'
 pom_at mid "$mid$hook"
 expect "a relativePath with backslashes is read as a separator and walked" 14 "in mid/pom.xml $hooked"
@@ -326,7 +390,6 @@ expect "an absolute relativePath is appended to the module's directory, so it re
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
 pom_at mid "$mid<version>2</version>$hook"
 expect "a parent whose literal version differs from the one asked for is not walked" 0 "$passed"
-module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
 pom_at mid "$(other_parent my.app my-app '' 2)$mid$hook"
 expect "a candidate without a version takes its <parent>'s, and is not walked when that differs" 0 "$passed"
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>' '[1,2)'
@@ -345,8 +408,6 @@ project "$(parent)$own"
 module "<parent><artifactId>mid</artifactId><version>1</version><relativePath>../mid/pom.xml</relativePath></parent><artifactId>app-api</artifactId>"
 pom_at mid "$mid$hook"
 expect "a <parent> without a groupId is not walked" 0 "$passed"
-project "$(parent)$own"
-module "<parent><artifactId>mid</artifactId><version>1</version><relativePath>../mid/pom.xml</relativePath></parent><artifactId>app-api</artifactId>"
 pom_at mid "<artifactId>mid</artifactId>$hook"
 expect "a <parent> without a groupId does not match a candidate without one either" 0 "$passed"
 project "$(parent)$own"
@@ -613,12 +674,21 @@ module "$(other_parent org.example foreign)$own"
 java_src app-api/src/main/java/com/example
 expect "a module with a foreign parent and sources outside its groupId is not checked" 0 "$passed"
 whitespace="which holds whitespace"
-packages 'other, com.example'
-expect "an annotated packages entry with a space fails, as NullAway would not trim it" 14 "$whitespace"
 packages 'com.example, other'
 expect "a space before a later entry fails, as Error Prone splits its argument on it" 14 "$whitespace"
 packages 'com.example,x -Xep:NullAway:OFF'
 expect "annotated packages carrying an Error Prone flag fail" 14 "$whitespace"
+packages "\${a},x -Xep:NullAway:OFF"
+expect "a property in the packages does not hide whitespace after it" 14 "$whitespace"
+packages '&#160;com.example'
+expect "a no-break space in the packages is whitespace, Maven keeping it" 14 "$whitespace"
+packages 'com.example, x'
+printf '@org.jspecify.annotations.NullMarked\npackage com.example;\n' >"$proj/src/main/java/com/example/package-info.java"
+expect "whitespace in the packages fails beside a @NullMarked package-info.java" 14 "$whitespace"
+project "$(parent)$own<properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties>"
+expect "whitespace in the packages fails in a pom without main sources" 14 "$whitespace"
+project "$(parent)$own<properties><nullaway.excluded.field.annotations>a.B c.D</nullaway.excluded.field.annotations></properties>"
+expect "whitespace in the excluded field annotations fails" 14 "<nullaway.excluded.field.annotations> is 'a.B c.D', $whitespace"
 packages ''
 expect "empty annotated packages fail, naming them empty" 14 "annotated packages (nullaway.annotated.packages) are empty, but no source"
 project "$(parent)$own"

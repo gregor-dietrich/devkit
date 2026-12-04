@@ -383,37 +383,47 @@ before Maven runs: the Java build read it as a path separator, so it
 compiled nothing, ran no test and still passed. Move such a checkout to a
 path without one.
 
-`parent_check` refuses four more things before Maven runs:
+`parent_check` refuses more before Maven runs:
 
 - a pom that inherits a devkit parent from a directory behind a symlink
   that changes the depth, from which no `<relativePath>` reaches the parent
   for Maven, so it looked the parent up remotely and the project did not
   build anyway. Reach the pom only by its real path, in `<modules>` and in
-  any `<relativePath>`. A link at the same depth as its target still passes,
-  but a module listed a second time through a link, which Maven fails as
-  duplicated, is now refused before Maven runs;
-- a broken rule in a pom that only a `<parent><relativePath>` reaches, such
-  as an intermediate parent that no `<modules>` lists, or that a `<module>`
-  names with a backslash, which Maven reads as a slash. Every rule for
-  project poms now applies to it, and through it: no project pom may set a
+  any `<relativePath>`. A link at the same depth as its target still passes;
+- layouts Maven fails on, possibly after a remote lookup: a module listed a
+  second time through a symlink, and one parent reached by two paths
+  (through a symlink, or as two files with one groupId, artifactId and
+  version), which Maven reads locally by the first path only. Reach each by
+  one path, its real one;
+- a broken rule in a pom `main` did not read: one only a
+  `<parent><relativePath>` reaches, such as an intermediate parent that no
+  `<modules>` lists, or one a `<module>` names with a backslash, which Maven
+  reads as a slash. Every rule for project poms now applies to it, and
+  through a parent only a `<relativePath>` reaches, no project pom may set a
   version that a derived parent inherited through it owns. Fix what the
   message names, as for any other project pom;
 - a module whose main sources lie in none of the packages
   `nullaway.annotated.packages` names (by default the groupId), so that
-  NullAway checked none of its code, and a value holding whitespace, which
-  Error Prone read as flags of its own. Set `<nullaway.annotated.packages>`
-  in the pom's own `<properties>`, not a profile's, to the package prefix of
-  the code, as package names separated by commas only; a `-D` value is not
-  read. NullAway then checks that code for the first time, so expect its
-  errors to fail the build until they are fixed, and run `make clean` once
-  so a stale `target/` does not hide them. Naming only a subpackage at first
-  lets the check pass while the rest is adopted. A module whose
-  `module-info.java`, or a `package-info.java` beside a class of its
-  package, declares `@NullMarked` is exempt, as NullAway checks that code
-  anyway. Only `src/main/java` is read;
+  NullAway checked none of its code. Set `<nullaway.annotated.packages>` in
+  `<properties>`, not a profile's, to the package prefix of the code; a `-D`
+  value is not read. NullAway then checks that code for the first time, so
+  expect its errors to fail the build until they are fixed, and run
+  `make clean` once so a stale `target/` does not hide them. Naming only a
+  subpackage at first lets the check pass while the rest is adopted. A
+  module whose `module-info.java`, or a `package-info.java` beside a class
+  of its package, declares `@NullMarked` is exempt, as NullAway checks that
+  code anyway. Only `src/main/java` is read;
+- whitespace in `nullaway.annotated.packages` or
+  `nullaway.excluded.field.annotations`, which Error Prone read as flags of
+  its own. Separate the names by commas only;
 - a `<module>` holding a property (`${…}`), which Maven expands but
   `parent_check` skipped, with every pom below it. Name the module's
   directory literally.
+
+`parent_check` now trims a pom's text as Maven does, removing only spaces,
+tabs and line breaks, so a value with another blank, such as a non-breaking
+space before a `<relativePath>`, now fails as it does in Maven, where it
+made Maven look devkit's parent up remotely. Delete it.
 
 ### Upgrading from v0.11.x
 

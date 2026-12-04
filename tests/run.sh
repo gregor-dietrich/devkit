@@ -177,7 +177,8 @@
 #          whose name holds a backslash to fail before Maven, and the pinned
 #          Maven to resolve devkit's parent from symlinked module
 #          directories where parent_check lets them pass, and not where it
-#          refuses them, on six layouts. Expect
+#          refuses them, on six layouts (five symlinked and a real
+#          directory). Expect
 #          test of a java-multimodule copy without core's tests to fail
 #          naming core, with ONLY=core and under every enforcer.* switch too,
 #          and coverage of it likewise; to
@@ -2588,9 +2589,9 @@ devkit_pom() {
 # reaches it once the link is followed, which is parent_check's rule (#211); on these six layouts Maven and
 # parent_check agree: parent_check exits 0 exactly where Maven resolved the parent and 14 where it did not.
 # Resolving gets past the parent, to the first plugin the empty repository lacks. The layouts are a real module
-# directory, a link at the same depth, a real directory below a link, a link that changes depth (by either path),
-# and a parent of a module reached through a symlinked relativePath. Uses $work/java-multimodule/.devkit, which
-# the fixture loop links earlier.
+# directory, a link at the same depth, a real directory below a link at the same depth, a link that changes depth
+# (by either path), and a parent of a module reached through a symlinked relativePath. Uses
+# $work/java-multimodule/.devkit, which the fixture loop links earlier.
 symlinked_module_parent() {
   local dir=$work/symlinked-module mvn layout name rel mod want out checked status
   local parent=.devkit/java/parent/pom.xml
@@ -2639,7 +2640,8 @@ symlinked_module_parent() {
     }
     status=0
     checked=$(PROJECT_ROOT=$dir DEVKIT=$root python3 -I "$root/scripts/java/parent_check.py" 2>&1) || status=$?
-    if [[ $status != "$([[ -n $want ]] && echo 14 || echo 0)" ]]; then
+    if [[ $status != "$([[ -n $want ]] && echo 14 || echo 0)" ||
+      (-n $want && $checked != *"lies in or below a symlinked directory"*) ]]; then
       printf 'Maven:\n%s\nparent_check (exit %s):\n%s\n%s: parent_check disagrees with Maven\n' \
         "$out" "$status" "$checked" "$name $rel"
       return 1
@@ -2680,7 +2682,7 @@ java_part() {
     analyzer_version "$work/java-monolith/target/spotbugsXml.xml"
   check "java-multimodule: every module's SpotBugs run reports no analysis error" \
     no_analysis_errors "$work/java-multimodule" core app
-  check "parent: the pinned Maven and parent_check agree on whether devkit's parent resolves from six symlinked layouts" \
+  check "parent: the pinned Maven and parent_check agree on whether devkit's parent resolves from six layouts, five symlinked and a real directory" \
     symlinked_module_parent
   check "java-monolith: the parent's UTF-8 source and report encoding reach a fixture that sets neither" \
     source_encoding "$work/java-monolith"

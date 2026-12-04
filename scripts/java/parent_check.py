@@ -42,6 +42,8 @@ APPEND_LISTS = {
 SINKS_KEY = "findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector"
 # The parent's property for the packages NullAway checks: a prefix that names none of the sources checks none of them.
 NULLAWAY_PACKAGES = "nullaway.annotated.packages"
+# The parent's property for the field annotations NullAway excludes: it shares Error Prone's argument with the packages.
+NULLAWAY_EXCLUDED = "nullaway.excluded.field.annotations"
 # A package prefix: anything else (".", "/etc") names no directory below the sources, never an absolute path.
 PACKAGE_PREFIX = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 # Sources that hold no class NullAway checks.
@@ -52,6 +54,11 @@ NULL_MARKED = re.compile(r"@(?:org\.jspecify\.annotations\.)?NullMarked\b")
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 # A version Maven compares as a literal: no property, range or list.
 PLAIN_VERSION = re.compile(r"[^$\[\](),]+")
+# The whitespace XML allows and Java's trim removes; Maven keeps any other (a U+00A0 stays in a <relativePath>).
+XML_SPACE = " \t\n\r"
+# The elements holding a pom's modules and properties: its own and its profiles', not those of a plugin's configuration.
+MODULES = ("{*}modules/{*}module", "{*}profiles/{*}profile/{*}modules/{*}module")
+PROPERTIES = ("{*}properties/*", "{*}profiles/{*}profile/{*}properties/*")
 EXIT_FAILED = 14
 
 
@@ -62,7 +69,20 @@ class Failure(Exception):
 def text(element: ET.Element, path: str) -> str | None:
     """The trimmed text at a '/'-separated child path, in any or no XML namespace."""
     found = element.findtext("/".join(f"{{*}}{tag}" for tag in path.split("/")))
-    return (found or "").strip() or None
+    return (found or "").strip(XML_SPACE) or None
+
+
+def coordinates(pom: ET.Element) -> tuple[str | None, str | None, str | None]:
+    """The pom's groupId, artifactId and version, the first and the last taken from its <parent> when absent."""
+    return (
+        text(pom, "groupId") or text(pom, "parent/groupId"),
+        text(pom, "artifactId"),
+        text(pom, "version") or text(pom, "parent/version"),
+    )
+
+
+def elements(pom: ET.Element, paths: tuple[str, ...]) -> list[ET.Element]:
+    return [found for path in paths for found in pom.iterfind(path)]
 
 
 def local_name(element: ET.Element) -> str:
@@ -118,60 +138,69 @@ def parent_pom(path: Path, pom: ET.Element) -> Path | None:
     if parent is None or text(parent, "groupId") == DEVKIT_GROUP:
         return None
     element = parent.find("{*}relativePath")
-    relative = "../pom.xml" if element is None else (element.text or "").strip()
+    relative = "../pom.xml" if element is None else (element.text or "").strip(XML_SPACE)
     file = pom_file(path.parent, relative) if relative else None
     if file is None or not resolved(file).is_relative_to(REPO_ROOT):
         return None
-    found = load(file)
     wanted = (text(parent, "groupId"), text(parent, "artifactId"))
-    got = (text(found, "groupId") or text(found, "parent/groupId"), text(found, "artifactId"))
-    versions = (text(parent, "version"), text(found, "version") or text(found, "parent/version"))
+    group, artifact, version = coordinates(load(file))
+    versions = (text(parent, "version"), version)
     literals = all(v is not None and PLAIN_VERSION.fullmatch(v) for v in versions)
-    return file if None not in wanted and got == wanted and not (literals and versions[0] != versions[1]) else None
+    differs = literals and versions[0] != versions[1]
+    return file if None not in wanted and (group, artifact) == wanted and not differs else None
 
 
 def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
     """The poms the checks cover, as (location, element): each lexical location a pom is reached at, root first.
 
-    The root and every <module> target (profiles included) are reactor members, whose <modules> are followed; a pom
-    reached only as a <parent><relativePath> target (default ../pom.xml, with the parent's groupId, artifactId and
-    version, never one of devkit's parents) is listed and its own parent followed, but its <modules> are not built.
-    A pom file reached as a member at a second location, through a symlink, fails: Maven builds it twice and fails
-    too. Parent edges are followed once per physical directory.
+    Two edges are followed from every location listed. A <module> (profiles included) makes a reactor member, whose
+    <modules> are followed in turn. A <parent><relativePath> (default ../pom.xml) reaches a pom with the parent's
+    groupId, artifactId and version, never one of devkit's parents: it is listed and its own parent followed, but its
+    <modules> are not, as Maven does not build them. The walk itself refuses three things: a <module> holding ${, which
+    Maven expands and parent_check does not; one pom file named twice as a module, through a symlink; and one parent's
+    coordinates at two paths, which Maven reads locally by the first only.
 
-    scripts/gate.sh's reactor_poms walks the same edges for the push gate's POM scope, without the coordinate filter,
-    from physical paths and reading `\\` as written.
+    scripts/gate.sh's reactor_poms walks a superset of these edges for the push gate's POM scope (the <modules> of every
+    pom it reaches), without the coordinate filter, from physical paths and reading `\\` as written.
     """
     poms: list[tuple[Path, ET.Element]] = []
     listed: set[Path] = set()
     members: dict[Path, Path] = {}
-    parent_of: set[tuple[Path, Path]] = set()
+    parents: dict[tuple[str | None, str | None, str | None], tuple[Path, Path]] = {}
     pending, queued = [(root_pom, True)], {(root_pom, True)}
     while pending:
         location, member = pending.pop(0)
-        key = (resolved(location), resolved(location.parent))
         element = load(location)
         if location not in listed:
             listed.add(location)
             poms.append((location, element))
         targets = []
         if member:
-            if (first := members.setdefault(key[0], location)) != location:
+            key = resolved(location)
+            if (first := members.setdefault(key, location)) != location:
                 raise Failure(
-                    f"{shown(location)} and {shown(first)} are one pom file, reached through a symlink: Maven would "
-                    "build it twice and fail (duplicated in the reactor), possibly after looking a devkit parent up "
-                    "remotely for a module below it; list the module once, by its real path."
+                    f"{shown(location)} and {shown(first)} are one pom file, {shown(key)}, reached through a "
+                    "symlink: Maven fails on it, possibly after looking a devkit parent up remotely; reach every "
+                    "module by one path, its real one."
                 )
-            written = [(m.text or "").strip() for m in element.iterfind(".//{*}modules/{*}module")]
-            if expanded := next((w for w in written if "${" in w), None):
+            written = [(m.text or "").strip(XML_SPACE) for m in elements(element, MODULES)]
+            if unexpanded := next((w for w in written if "${" in w), None):
                 raise Failure(
-                    f"{shown(location)} lists the module {expanded}, which Maven expands from the pom's properties but "
-                    "parent_check does not, so no pom below it would be checked; name the module's directory literally."
+                    f"{shown(location)} lists the module {unexpanded}, which Maven expands from the pom's properties "
+                    "but parent_check does not, so no pom below it would be checked; name the module's directory "
+                    "literally."
                 )
             targets += [(pom_file(location.parent, w), True) for w in written]
-        if key not in parent_of:
-            parent_of.add(key)
-            targets.append((parent_pom(location, element), False))
+        if (target := parent_pom(location, element)) is not None:
+            found = coordinates(load(target))
+            if (first_target := parents.setdefault(found, (target, location)))[0] != target:
+                raise Failure(
+                    f"{shown(location)} reaches the parent {':'.join(part or '?' for part in found)} at "
+                    f"{shown(target)}, and {shown(first_target[1])} at {shown(first_target[0])}: Maven reads it "
+                    "locally by one of these paths only and looks it up in a repository for the other; reach it by "
+                    "one path, its real one."
+                )
+            targets.append((target, False))
         for target, is_member in targets:
             if target is not None and (target, is_member) not in queued:
                 queued.add((target, is_member))
@@ -179,12 +208,15 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
     return poms
 
 
+def holds_class(name: str) -> bool:
+    """Whether a file name is a source that holds a class NullAway checks."""
+    return name.endswith(".java") and name not in IGNORED_JAVA
+
+
 def has_java(directory: Path) -> bool:
     # os.walk follows no symlinked subdirectory: sources reachable only through one are not seen, an accepted gap,
     # as following links could walk without bound.
-    return any(
-        name.endswith(".java") and name not in IGNORED_JAVA for _, _, names in os.walk(directory) for name in names
-    )
+    return any(holds_class(name) for _, _, names in os.walk(directory) for name in names)
 
 
 def null_marked(sources: Path) -> bool:
@@ -199,9 +231,8 @@ def null_marked(sources: Path) -> bool:
     try:
         for directory, _, names in os.walk(sources):
             file = Path(directory) / "package-info.java"
-            if "package-info.java" in names and file.is_file():
-                if any(n.endswith(".java") and n not in IGNORED_JAVA for n in names):
-                    files.append(file)
+            if "package-info.java" in names and file.is_file() and any(holds_class(n) for n in names):
+                files.append(file)
         if (module_info := sources / "module-info.java").is_file():
             files.append(module_info)
         for file in files:
@@ -215,7 +246,7 @@ def null_marked(sources: Path) -> bool:
 def property_of(pom: ET.Element, name: str) -> str | None:
     """The trimmed text of the pom's own <properties><name>, '' when empty, None when absent."""
     element = pom.find(f"{{*}}properties/{{*}}{name}")
-    return None if element is None else (element.text or "").strip()
+    return None if element is None else (element.text or "").strip(XML_SPACE)
 
 
 def pinned_version() -> str:
@@ -301,7 +332,7 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
                     f"and without <{SINKS_KEY}>, which drops find-sec-bugs' JBoss Logging sinks",
                     f"; drop the override, or keep {sinks} in the ':'-joined value of <{SINKS_KEY}>.",
                 )
-            if entry is not None and sinks not in (entry.text or "").strip().split(":"):
+            if entry is not None and sinks not in (entry.text or "").strip(XML_SPACE).split(":"):
                 fail(
                     f"{shown(path)} sets spotbugs-maven-plugin <{SINKS_KEY}> without the parent's {sinks}; "
                     "it replaces the parent's value and drops find-sec-bugs' JBoss Logging sinks",
@@ -325,45 +356,51 @@ def inherits(pom: ET.Element, shipped: list[Parent]) -> tuple[ET.Element, Parent
 
 
 def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -> None:
-    """NullAway checks the annotated packages and @NullMarked code: each pom under a devkit parent with sources must
-    have some in one of them."""
+    """NullAway checks the annotated packages and @NullMarked code: each pom with sources must have some in one.
+
+    Applies to each pom under a devkit parent. Whatever its sources, whitespace in a property of Error Prone's argument
+    is refused (the argument is split on it), and so is a release defining no annotated packages.
+    """
     for path, pom in poms:
         chain, seen, step = [], set(), (path, pom)
-        while step is not None and resolved(step[0]) not in seen:
-            seen.add(resolved(step[0]))
+        while step is not None and (real := resolved(step[0])) not in seen:
+            seen.add(real)
             chain.append(step[1])
             step = (up, load(up)) if (up := parent_pom(*step)) is not None else None
-        reached = next((found[1] for p in chain if (found := inherits(p, shipped)) is not None), None)
+        if (reached := next((found[1] for p in chain if (found := inherits(p, shipped)) is not None), None)) is None:
+            continue
+        above = list(reversed(shipped[: shipped.index(reached) + 1]))
+        group = coordinates(pom)[0]
+        values = {}
+        for name in (NULLAWAY_PACKAGES, NULLAWAY_EXCLUDED):
+            value = next((v for p in chain if (v := property_of(p, name)) is not None), None)
+            if value is None:
+                value = next((v for e in above if (v := property_of(e.pom, name)) is not None), None)
+            if value is None and name == NULLAWAY_PACKAGES:
+                raise Failure(
+                    f"devkit {pinned_version()}'s parents define no <{name}>: a defective devkit release; "
+                    "pin another one."
+                )
+            if value is None:
+                continue
+            values[name] = value = value.replace("${project.groupId}", group or "${project.groupId}")
+            if any(c.isspace() for c in value):
+                raise Failure(
+                    f"{shown(path)}: <{name}> is {value!r}, which holds whitespace: Error Prone splits its argument "
+                    "on it and reads the rest as its own flags; list its entries separated by commas only."
+                )
+        packages = values[NULLAWAY_PACKAGES]
         sources = path.parent / "src" / "main" / "java"
-        if reached is None or not has_java(sources):
+        if "${" in packages or not has_java(sources):
             continue
-        value = next((v for p in chain if (v := property_of(p, NULLAWAY_PACKAGES)) is not None), None)
-        if value is None:
-            above = reversed(shipped[: shipped.index(reached) + 1])
-            value = next((v for e in above if (v := property_of(e.pom, NULLAWAY_PACKAGES)) is not None), None)
-        if value is None:
+        named = any(
+            PACKAGE_PREFIX.fullmatch(p) and has_java(sources.joinpath(*p.split("."))) for p in packages.split(",")
+        )
+        if not named and not null_marked(sources):
             raise Failure(
-                f"devkit {pinned_version()}'s parents define no <{NULLAWAY_PACKAGES}>: a defective devkit release; "
-                "pin another one."
-            )
-        group = text(pom, "groupId") or text(pom, "parent/groupId")
-        value = value.replace("${project.groupId}", group or "${project.groupId}")
-        if any(c.isspace() for c in value):
-            raise Failure(
-                f"{shown(path)}: NullAway's annotated packages ({NULLAWAY_PACKAGES}) are {value!r}, which holds "
-                "whitespace: Error Prone splits its argument on it and reads the rest as its own flags; list the "
-                "package names separated by commas only."
-            )
-        if "${" in value:
-            continue
-        prefixes = value.split(",")
-        if not any(PACKAGE_PREFIX.fullmatch(p) and has_java(sources.joinpath(*p.split("."))) for p in prefixes) and (
-            not null_marked(sources)
-        ):
-            raise Failure(
-                f"{shown(path)}: NullAway's annotated packages ({NULLAWAY_PACKAGES}) are {value or 'empty'}, but no source "
-                f"under {shown(sources)} lies in them, so NullAway checks none of its code; set <{NULLAWAY_PACKAGES}> to "
-                "the package prefix of the code."
+                f"{shown(path)}: NullAway's annotated packages ({NULLAWAY_PACKAGES}) are {packages or 'empty'}, but no "
+                f"source under {shown(sources)} lies in them, so NullAway checks none of its code; set "
+                f"<{NULLAWAY_PACKAGES}> to the package prefix of the code."
             )
 
 
@@ -485,7 +522,7 @@ def check() -> str:
     if sinks is None:
         raise Failure(f"the parent POM has no spotbugs-maven-plugin <{SINKS_KEY}>: a defective devkit release.")
     for path, pom in poms:
-        for prop in pom.iterfind(".//{*}properties/*"):
+        for prop in elements(pom, PROPERTIES):
             if local_name(prop) in owned:
                 raise Failure(
                     f"partial migration: remove <{local_name(prop)}> from {shown(path)}; the parent owns it."
@@ -509,7 +546,7 @@ def main() -> None:
     try:
         print(check())
     except Failure as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print("ERROR:", " ".join(str(exc).splitlines()), file=sys.stderr)
         sys.exit(EXIT_FAILED)
 
 
