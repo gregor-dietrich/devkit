@@ -454,16 +454,19 @@ changes instead.
     included, unless a plain `services:` line), a value continued on a
     deeper line, a quoted value that does not close on its own line, a
     flow collection over several lines that holds anything but scalars
-    in sequences, and a backslash escape in a double-quoted value;
+    in sequences, a backslash escape in a double-quoted value, and a line
+    holding a U+0085, U+2028 or U+2029 line break;
   - in compose, `dockerfile_inline:`, `BUILDKIT_SYNTAX`,
     `additional_contexts`, a build argument whose list-form name holds
     `${`, a flow or aliased `args:`, `include:` or `extends:`, and an
     `include:` or `extends:` entry other than a path, `path:`, `file:`
     or `service:`;
   - in a Dockerfile, a line that is not a plain instruction (a heredoc,
-    another frontend's syntax, `# escape=`, a lone trailing `\`), and a
-    `FROM` continued across lines, even one whose keyword a continuation
-    splits.
+    another frontend's syntax, `# escape=`, a lone trailing `\`); a
+    `FROM` it cannot place, such as one with a bare `--flag` or extra
+    words, and a `FROM` continued across lines, even one whose keyword a
+    continuation splits; a `COPY --from=` value holding a `\`; and any
+    other `from=` build source, such as a `RUN --mount`'s `from=`.
 - A `first-party` entry is a lowercase image name without tag or digest,
   and a prefix: every image under `<entry>/` is exempt, so a registry
   host alone (`ghcr.io`) exempts every image on it. Name the images the
@@ -483,11 +486,11 @@ changes instead.
 - An action with no exact `vX.Y.Z` release (only `v1`, `1.2.3`, a
   prerelease or a branch) cannot pass: vendor it as a `./` action, or tag
   a fork and pin that.
-- Limits: the check is one level deep. Images pulled by `run:` steps,
-  `RUN` commands or code, and the references inside a pinned action or
-  reusable workflow, are not read. Remote build contexts are not read,
-  nor are files named only through `COMPOSE_FILE` or `-f`. Submodule
-  content, and anything above `$PROJECT_ROOT`, is not listed.
+- Limits: the check is one level deep. Images pulled by `run:` steps, by
+  the commands a `RUN` runs or by code, and the references inside a
+  pinned action or reusable workflow, are not read. Remote build contexts
+  are not read, nor are files named only through `COMPOSE_FILE` or `-f`.
+  Submodule content, and anything above `$PROJECT_ROOT`, is not listed.
 - `lint-decisions` checks `docs/decisions.md` when it exists. An entry is
   a `## ADR-<digits>` heading and the lines up to the next heading starting
   with `##` followed by a space
