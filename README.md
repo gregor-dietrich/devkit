@@ -376,6 +376,16 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
+### Upgrading from v0.12.x
+
+`devkitw` is now revision 5. Its fetch no longer starts git's automatic
+maintenance, which can detach a process that stays a zombie under a PID 1
+that does not reap (a CI job container's). A fetch failure's line replaces
+each byte 0x80-0x9F (a control to an 8-bit terminal) in git's message along
+with the UTF-8 character it is part of, so printable ones such as `€` or `ß`
+go too. Copy the wrapper with the bump (`cp .devkit/devkitw devkitw`) and
+commit it; `make lint` fails until then (`lint-devkitw`).
+
 ### Upgrading from v0.11.x
 
 The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its

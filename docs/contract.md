@@ -104,7 +104,9 @@ include .devkit/make/java-maven.mk
   path of the pinned devkit checkout, fetching it on first use into
   `${XDG_CACHE_HOME:-$HOME/.cache}/devkit/<commit>/`, and points the
   project's `./.devkit` symlink at it. No network when cached. The cached
-  checkout is read-only, and the pinned `version` is recorded with it.
+  checkout is read-only, and the pinned `version` is recorded with it. The
+  fetch starts no automatic git maintenance or gc, whatever git's configuration
+  says.
 - `devkitw` carries a `# devkitw revision N` line; devkit raises N, once
   per release, whenever the file changes, and `lint-devkitw` fails while a
   project's copy is older than the pinned commit's.
@@ -120,18 +122,20 @@ include .devkit/make/java-maven.mk
   a symlink. It never falls back to another version. A fetch failure's line
   carries git's own message for it: at most the last 2000 bytes of what git
   wrote to stderr, on that one line, each run of ASCII control characters
-  (line ends included) and spaces becoming one space, the UTF-8 encoded
-  U+0080-U+009F replaced too, trimmed, and `git fetch exited N` when nothing
-  is left. A fetch that GNU's or uutils' `timeout` stopped (below) reads
+  (line ends included) and spaces becoming one space, each byte 0x80-0x9F (a
+  C1 control to an 8-bit terminal) replaced too, along with the rest of the
+  UTF-8 character it is part of (U+0080-U+009F, but also printable ones such
+  as `€`, `ß` or a curly quote; outside valid UTF-8, non-ASCII bytes next to
+  it may go too), trimmed, and `git fetch exited N` when nothing is left. A
+  fetch that GNU's or uutils' `timeout` stopped (below) reads
   `timed out after 300 seconds` first, in place of `git fetch exited 124`;
   one that busybox's stopped carries the shell's own note (such as
   `Terminated`) after what git wrote.
   When every remote tried failed, the line names each with its own
   message, separated by semicolons. A fetched tag that is not a tag of a
-  commit is named as such, with its remote. A raw byte 0x80-0x9F outside UTF-8
-  passes through. Where `ssh-keygen` fails for another reason than a bad
-  signature, the line is "ssh-keygen failed verifying tag …" with its first
-  message.
+  commit is named as such, with its remote. Where `ssh-keygen` fails for
+  another reason than a bad signature, the line is "ssh-keygen failed verifying
+  tag …" with its first message.
 - A cache miss verifies the tag with `ssh-keygen -Y verify` (principal
   `devkit-release`, namespace `git`) against the allowed-signers line
   `devkitw` carries. It reads no git signing configuration and needs no gpg.

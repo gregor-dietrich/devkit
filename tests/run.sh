@@ -476,7 +476,7 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
 # /etc/gitattributes, and copies GIT_TEMPLATE_DIR's hooks into every repository it inits. Each such
 # file also points GIT_CONFIG_GLOBAL at its own $work/gitconfig and writes maintenance.auto false and
 # gc.auto 0 into that file by path: git starts automatic maintenance after commits, fetches, merges
-# and pushes into a local repository, which detaches a process that stays a zombie holding its pid
+# and pushes into a local repository, which can detach a process that stays a zombie holding its pid
 # under a PID 1 that does not reap (a CI job container's), until fork fails. Names what each file
 # misses. It matches the values, and reads top-level lines, so it cannot see that no later line undoes
 # a setting. prepare does the same for the template, attributes and XDG files of the java and python
