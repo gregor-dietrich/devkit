@@ -2569,6 +2569,46 @@ sys.exit(f"{sys.argv[1]}: {errors} analysis errors") if errors != "0" else None'
   done
 }
 
+# devkit_pom REL ARTIFACT EXTRA: a pom devkit.fixture:ARTIFACT:1 inheriting devkit's parent by REL, EXTRA
+# before its end.
+devkit_pom() {
+  printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent>'
+  printf '<groupId>de.vptr.devkit</groupId><artifactId>devkit-parent</artifactId><version>%s</version>' "${tag#v}"
+  printf '<relativePath>%s</relativePath></parent><groupId>devkit.fixture</groupId><artifactId>%s</artifactId>' "$1" "$2"
+  printf '<version>1</version>%s</project>\n' "$3"
+}
+
+# symlinked_module_parent: the pinned Maven itself, offline with an empty local repository, does not resolve
+# devkit's parent for a module whose directory is a symlink below the project root, neither by the
+# relativePath from the link nor by the one from its real directory, which is why parent_check refuses such
+# a module (#211). The control, the module in a real directory, gets past its parent, to the first plugin
+# the empty repository lacks.
+symlinked_module_parent() {
+  local dir=$work/symlinked-module mvn case kind rel out
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  for case in real:../.devkit/java/parent/pom.xml link:../.devkit/java/parent/pom.xml \
+    link:../../.devkit/java/parent/pom.xml; do
+    kind=${case%%:*} rel=${case#*:}
+    rm -rf "$dir" "$dir.m2" && mkdir -p "$dir/x/mod" "$dir.m2" &&
+      ln -s "$work/java-multimodule/.devkit" "$dir/.devkit" || return
+    if [[ $kind == link ]]; then ln -s x/mod "$dir/mod"; else mv "$dir/x/mod" "$dir/mod"; fi || return
+    devkit_pom .devkit/java/parent/pom.xml root '<packaging>pom</packaging><modules><module>mod</module></modules>' \
+      >"$dir/pom.xml" && devkit_pom "$rel" mod '' >"$dir/mod/pom.xml" || return
+    if out=$(cd "$dir" && "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate 2>&1); then
+      printf '%s\n%s: Maven passed offline with an empty local repository\n' "$out" "$kind $rel"
+      return 1
+    fi
+    if [[ $kind == link ]]; then
+      [[ $out == *"Non-resolvable parent POM for devkit.fixture:mod:1"* ]]
+    else
+      [[ $out != *"Non-resolvable parent POM"* && $out == *"could not be resolved"* ]]
+    fi || {
+      printf '%s\n%s: not the expected failure\n' "$out" "$kind $rel"
+      return 1
+    }
+  done
+}
+
 # no_warning_lines DIR TARGET...: none of the logs of DIR's passing TARGETs holds a [WARNING] line.
 # Under -q such a line is a finding the two loggers mvn_checked.sh raises let through, or noise to fix.
 no_warning_lines() {
@@ -2602,6 +2642,8 @@ java_part() {
     analyzer_version "$work/java-monolith/target/spotbugsXml.xml"
   check "java-multimodule: every module's SpotBugs run reports no analysis error" \
     no_analysis_errors "$work/java-multimodule" core app
+  check "parent: the pinned Maven resolves devkit's parent for no module whose directory is a symlink below the project root, by either relativePath, which is why parent_check refuses one" \
+    symlinked_module_parent
   check "java-monolith: the parent's UTF-8 source and report encoding reach a fixture that sets neither" \
     source_encoding "$work/java-monolith"
   check "java-monolith: make test with the integration tests on passes, the parent's quarkus.jacoco.report=false reaching failsafe too" \

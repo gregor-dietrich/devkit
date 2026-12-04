@@ -383,6 +383,21 @@ before Maven runs: the Java build read it as a path separator, so it
 compiled nothing, ran no test and still passed. Move such a checkout to a
 path without one.
 
+`parent_check` refuses three more things before Maven runs:
+
+- a pom that inherits a devkit parent from a directory that is, or lies
+  below, a symlink inside the project. Maven resolved no `<relativePath>`
+  from there and looked the parent up remotely, so such a project did not
+  build anyway; make the directory a real one;
+- a broken rule in a pom that only a `<parent><relativePath>` reaches, such
+  as an intermediate parent that no `<modules>` lists. Every module rule
+  now applies to it, and a module that inherits a derived parent through
+  it may no longer set that parent's versions;
+- a module whose main sources lie in none of the packages
+  `nullaway.annotated.packages` names (by default the groupId), so that
+  NullAway checked none of its code. Set `<nullaway.annotated.packages>` to
+  the package prefix of the code.
+
 ### Upgrading from v0.11.x
 
 The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its

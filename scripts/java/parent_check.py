@@ -10,6 +10,7 @@ is listed in docs/contract.md ("Parent POM").
 """
 
 import os
+import re
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
@@ -38,6 +39,10 @@ APPEND_LISTS = {
 # The system property that hands find-sec-bugs the JBoss Logging sinks; the parent's value D for it
 # must stay in a project's, joined to its own with ':' (find-sec-bugs splits it on File.pathSeparator).
 SINKS_KEY = "findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector"
+# Maven's property for the packages NullAway checks: a prefix that names none of the sources checks none of them.
+NULLAWAY_PACKAGES = "nullaway.annotated.packages"
+# A package prefix: anything else (".", "/etc") names no directory below the sources, never an absolute path.
+PACKAGE_PREFIX = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 EXIT_FAILED = 14
 
 
@@ -66,8 +71,39 @@ def load(path: Path) -> ET.Element:
         raise Failure(f"cannot read {shown(path)}: {exc}") from exc
 
 
+def parent_pom(path: Path, pom: ET.Element) -> Path | None:
+    """The in-project pom the pom's <parent><relativePath> reaches as Maven reads it, if it has the parent's coordinates.
+
+    None for devkit's own parents (checked elsewhere), an empty relativePath, a path that leads nowhere or out of the
+    project, and a pom with other coordinates. The path is not normalised lexically: the OS resolves .. physically.
+    """
+    parent = pom.find("{*}parent")
+    if parent is None or text(parent, "groupId") == DEVKIT_GROUP:
+        return None
+    element = parent.find("{*}relativePath")
+    relative = "../pom.xml" if element is None else (element.text or "").strip()
+    if not relative:
+        return None
+    candidate = path.parent / relative
+    if not candidate.is_file():
+        candidate = candidate / "pom.xml"
+    if not candidate.is_file() or not (resolved := candidate.resolve()).is_relative_to(REPO_ROOT):
+        return None
+    found = load(resolved)
+    wanted = (text(parent, "groupId"), text(parent, "artifactId"))
+    got = (text(found, "groupId") or text(found, "parent/groupId"), text(found, "artifactId"))
+    return resolved if None not in wanted and got == wanted else None
+
+
 def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
-    """The root pom and every pom its <modules> name, recursively, profiles included."""
+    """The poms the checks cover, each once: the root pom;
+    every pom its <modules> name, recursively, profiles included;
+    every in-project pom a <parent><relativePath> of theirs reaches (default ../pom.xml), when it declares that parent's
+    groupId and artifactId, never one of devkit's parents.
+
+    scripts/gate.sh's reactor_poms walks the same chain for the push gate's POM scope without the coordinate filter, so
+    its set contains this one.
+    """
     poms: list[tuple[Path, ET.Element]] = []
     pending, seen = [root_pom], {root_pom.resolve()}
     while pending:
@@ -80,7 +116,20 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
             if pom.is_file() and pom.resolve() not in seen:
                 seen.add(pom.resolve())
                 pending.append(pom)
+        if (up := parent_pom(path, root)) is not None and up not in seen:
+            seen.add(up)
+            pending.append(up)
     return poms
+
+
+def has_java(directory: Path) -> bool:
+    return any(name.endswith(".java") for _, _, names in os.walk(directory) for name in names)
+
+
+def property_of(pom: ET.Element, name: str) -> str | None:
+    """The trimmed text of the pom's own <properties><name>, '' when empty, None when absent."""
+    element = pom.find(f"{{*}}properties/{{*}}{name}")
+    return None if element is None else (element.text or "").strip()
 
 
 def pinned_version() -> str:
@@ -182,6 +231,36 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
                 )
 
 
+def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent], inherits) -> None:
+    """NullAway checks only the annotated packages: each pom under a devkit parent with sources must have some in them."""
+    by_path = {path.resolve(): (path, pom) for path, pom in poms}
+    for path, pom in poms:
+        chain, seen, step = [], set(), (path, pom)
+        while step is not None and step[0].resolve() not in seen:
+            seen.add(step[0].resolve())
+            chain.append(step[1])
+            step = by_path.get(up) if (up := parent_pom(*step)) is not None else None
+        reached = next((found[1] for p in chain if (found := inherits(p)) is not None), None)
+        sources = path.parent / "src" / "main" / "java"
+        if reached is None or not has_java(sources):
+            continue
+        value = next((v for p in chain if (v := property_of(p, NULLAWAY_PACKAGES)) is not None), None)
+        if value is None:
+            above = reversed(shipped[: shipped.index(reached) + 1])
+            value = next((v for e in above if (v := property_of(e.pom, NULLAWAY_PACKAGES)) is not None), None)
+        group = text(pom, "groupId") or text(pom, "parent/groupId")
+        value = None if value is None else value.replace("${project.groupId}", group or "${project.groupId}")
+        if value is None or "${" in value:
+            continue
+        prefixes = [part.strip() for part in value.split(",") if part.strip()]
+        if not any(PACKAGE_PREFIX.fullmatch(p) and has_java(sources.joinpath(*p.split("."))) for p in prefixes):
+            raise Failure(
+                f"{shown(path)}: NullAway's annotated packages ({NULLAWAY_PACKAGES}) are {value or 'empty'}, but no source "
+                f"under {shown(sources)} lies in them, so NullAway checks none of its code; set <{NULLAWAY_PACKAGES}> to "
+                "the package prefix of the code."
+            )
+
+
 def check() -> str:
     """Raise Failure on the first broken rule; return the pass line."""
     # SpotBugs splits its plugin list, and find-sec-bugs its sink files, on the path separator, so in
@@ -216,8 +295,13 @@ def check() -> str:
 
     def check_parent(path: Path, pom: ET.Element, parent: ET.Element, entry: Parent) -> str:
         """The rules for a pom that inherits one of devkit's parents; return the pin."""
-        # Physical: Maven opens <pom's dir>/<relativePath> as is, so .. leaves a symlinked directory.
-        required = os.path.relpath(REPO_ROOT / ".devkit" / entry.path, path.parent.resolve())
+        # Maven cannot resolve devkit's parent from a module below a symlink by any relativePath.
+        if path.parent.resolve() != Path(os.path.abspath(path.parent)):
+            raise Failure(
+                f"{shown(path)} lies below a symlinked directory, where no <parent><relativePath> reaches "
+                f"{entry.coordinate} for Maven; make its directory a real one."
+            )
+        required = os.path.relpath(REPO_ROOT / ".devkit" / entry.path, path.parent)
         relative_path = text(parent, "relativePath")
         if relative_path != required:
             raise Failure(
@@ -313,6 +397,7 @@ def check() -> str:
             check_lists(DEVKIT / entry.path, entry.pom, sinks, advice=False)
         except Failure as exc:
             raise Failure(f"{exc}; devkit's own {entry.path}: a defective devkit release; pin another one.") from exc
+    check_nullaway(poms, shipped, inherits)
     return f"devkit parent version check passed. ({text(root_parent, 'version')} == {pin})"
 
 

@@ -1113,8 +1113,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   caller's `JAVA_HOME`, so one set in `/etc/mavenrc` or `~/.mavenrc` is not
   seen), then runs `python3_floor`, which exits 13 below python3 3.11, then
   `scripts/java/parent_check.py`, and only then the download, so a bad python3
-  or parent fails offline. That fails, with one `ERROR` line and exit status 14,
-  when
+  or parent fails offline. It reads the project poms: the root pom, every pom
+  its `<modules>` name (recursively, profiles included), and every pom inside
+  the project that a `<parent><relativePath>` of theirs reaches (by default
+  `../pom.xml`, a directory meaning its `pom.xml`, an empty one none) and that
+  declares that parent's groupId and artifactId, as Maven reads a parent, but
+  never one of devkit's own. It fails, with one `ERROR` line and exit status
+  14, when
   - the project's path contains `:`, on which SpotBugs splits its plugin list,
     so find-sec-bugs would silently not load;
   - the project's path contains `&`, `<` or `"`, which the resources
@@ -1123,20 +1128,23 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     Vaadin parent later does not break);
   - the project's path contains `\`, which the Java build reads as a path
     separator, so it would compile nothing, run no test and still pass;
-  - the root pom or any module pom (`<modules>`, recursively, profiles
-    included) sets `devkit.spotbugs.filters` or `devkit.pmd.ruleset`, hooks of
-    the derived parents, not override points (a `-D` on the command line, in
-    `MAVEN_ARGS` or in `.mvn/maven.config` is not refused, as for the
+  - any project pom sets `devkit.spotbugs.filters` or `devkit.pmd.ruleset`,
+    hooks of the derived parents, not override points (a `-D` on the command
+    line, in `MAVEN_ARGS` or in `.mvn/maven.config` is not refused, as for the
     versions);
   - the root pom's `<parent>` is none of devkit's parents;
-  - the `<relativePath>` of the root pom, or of any module pom
-    (`<modules>`, recursively, profiles included) whose `<parent>` is
-    one of devkit's parents, is not exactly the path from that pom's directory
+  - a project pom whose `<parent>` is one of devkit's parents lies in or below
+    a symlinked directory inside the project: Maven resolves no
+    `<relativePath>` from there, neither the path from the link nor the one
+    from the real directory, and would look the parent up remotely (a project
+    reached through a symlinked ancestor of its root is fine);
+  - the `<relativePath>` of any project pom whose `<parent>` is one of
+    devkit's parents is not exactly the path from that pom's directory
     to that parent's file: `.devkit/java/parent/pom.xml`,
     `.devkit/java/quarkus/pom.xml` or `.devkit/java/vaadin/pom.xml` for the
     root pom, `../.devkit/java/vaadin/pom.xml` for an `app-ui/pom.xml` that
     inherits `devkit-vaadin-parent`;
-  - the root's or any module pom's `<parent>` has the groupId `de.vptr.devkit`
+  - any project pom's `<parent>` has the groupId `de.vptr.devkit`
     and an artifactId none of devkit's parents has: Maven would look it up
     remotely;
   - the `<version>` of any of those poms is not `devkit.toml`'s `version`
@@ -1149,9 +1157,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   - any of those poms has no `<groupId>` of its own: it would inherit
     `de.vptr.devkit`, for its artifacts and for NullAway's default
     packages;
-  - the root pom or any module pom (`<modules>`, recursively, profiles
-    included) defines one of the parent's `*.version` properties, or one of
-    the derived parents' the project inherits: a partial migration. To try
+  - any project pom defines one of the parent's `*.version` properties, or one
+    of the derived parents' a project pom inherits: a partial migration. To try
     another tool version, pass it on the command line
     (`mvn -Dcheckstyle.version=… verify`) instead, which is unchecked as a
     bare build is; through `MAVEN_ARGS` or
@@ -1159,15 +1166,22 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     unrecorded and so unchecked ([Plugin checksums](#plugin-checksums)),
     except that `make lint` and `make install` fail on a `vaadin.version`
     with the frontend selected ([Vaadin parent](#vaadin-parent));
-  - any of those poms sets `maven-compiler-plugin`'s `<compilerArgs>` or
+  - any project pom sets `maven-compiler-plugin`'s `<compilerArgs>` or
     `<annotationProcessorPaths>`, or spotbugs-maven-plugin's `<plugins>`,
     without `combine.children="append"` or with `combine.self="override"`, or
     sets `combine.self="override"` on spotbugs-maven-plugin's `<configuration>`;
-  - any of those poms sets spotbugs-maven-plugin's `<systemPropertyVariables>`
+  - any project pom sets spotbugs-maven-plugin's `<systemPropertyVariables>`
     property `findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector`
     to a value that does not keep the parent's entry among its `:`-separated
     parts, overrides `<systemPropertyVariables>` without keeping it, or sets
     that property in `<jvmArgs>`;
+  - a project pom that inherits one of devkit's parents, directly or through
+    project poms, has `.java` files under its `src/main/java`, but none in a
+    package `nullaway.annotated.packages` names, so NullAway would check none
+    of its code. The value is the pom's own, else the nearest one up its
+    chain of project poms, else the parent's `${project.groupId}`, with
+    `${project.groupId}` replaced by the pom's groupId; one still holding
+    another `${` is not checked;
   - the append and sinks rules above fail for a derived parent itself (a
     defective release, reported as such).
 - maven-enforcer-plugin (execution `environment`, goal `enforce`, at `validate`)
@@ -1353,7 +1367,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `vaadin.ci.build` | `true`; Vaadin parent only: Vaadin's `ci-build` for the Quarkus build step (see [Vaadin parent](#vaadin-parent)) |
   | `jvm.args` | empty; Quarkus parent only: Quarkus' own property, appended, space-separated, to the quarkus-maven-plugin's `<jvmArgs>` after the shared ones (see [Quarkus parent](#quarkus-parent)) |
   | `devkit.maven.range` | `[3.9.9,)`; the enforcer's Maven range for a bare or IDE build, which the pinned Maven under make meets at the default; an override is the project's call, lowering it at its own risk (Maven 3.9.8 built Quarkus projects that failed at runtime), and must still admit the pinned Maven |
-  | `nullaway.annotated.packages` | `${project.groupId}`; comma-separated, without spaces |
+  | `nullaway.annotated.packages` | `${project.groupId}`; comma-separated, without spaces; must name the package of a module's main sources, or `parent_check` fails |
   | `nullaway.excluded.field.annotations` | `io.quarkus.test.InjectMock,io.quarkus.test.junit.mockito.InjectSpy`; comma-separated, without spaces, added to NullAway's own `ExcludedFieldAnnotations`, which an override keeps; an override replaces this whole value, these two included, so a project adding a name repeats them |
   | `error-prone.extra.args` | empty; appended to the Error Prone argument, e.g. `-XepExcludedPaths:.*/generated-sources/.*` |
 
