@@ -1689,11 +1689,13 @@ repository, fails the build with
   `trustedChecksumsSource.summaryFile` and `trustedChecksums` post-processor
   keys (SHA-256, basedir `$DEVKIT/java/checksums`, `originAware=false` so that a
   mirror cannot bypass the file, `scope=all` so that it covers every artifact)
-  on Maven's command line, and pins the post-processor's `record` to `false`, so
-  that a project cannot switch verification off through these keys (unlisted
-  code inside Maven still can, below). A command-line key beats
-  `MAVEN_ARGS` and `.mvn/maven.config`, so for these keys those calls ignore a
-  project's own setting. The wrapper fails closed when the file is missing or
+  last on Maven's command line, after the call's own arguments, and pins the
+  post-processor's `record` to `false`, so that neither a project nor a script
+  calling `MVN_CMD` can switch verification off through these keys (unlisted
+  code inside Maven still can, below). A command-line key beats `MAVEN_ARGS`
+  and `.mvn/maven.config`, and of two equal ones the last wins, so for these
+  keys and the JDK range those calls ignore a project's own setting and the
+  caller's. The wrapper fails closed when the file is missing or
   empty. It also puts
   `org.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler` and
   `org.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd` at `warn` on the

@@ -65,9 +65,9 @@ printf '%s\n' '<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"><mirrors
 
 # get_maven.sh picks this mvn as the pinned one: it stands at the launcher's place in a throwaway
 # tools cache. Every Maven call of the targets below goes through mvn_checked.sh (MVN_CMD), which
-# puts its verify keys first; the keys after the build's own arguments win. So only what differs
-# from them is set here: the file is recorded into $tmp/basedir, from a local repository that reads
-# through to nothing.
+# puts its verify keys after the call's own arguments; this mvn appends its own after that whole
+# list, and of two equal keys the last wins. So only what differs from them is set here: the file
+# is recorded into $tmp/basedir, from a local repository that reads through to nothing.
 shim=$tmp/cache/${real#"${XDG_CACHE_HOME:-$HOME/.cache}/"}
 mkdir -p "${shim%/*}" "$tmp/basedir"
 printf '%s\n' '#!/bin/bash' \
