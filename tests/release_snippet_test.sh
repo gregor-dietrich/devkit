@@ -2,13 +2,14 @@
 # Hermetic tests for the release snippet in README.md: the first sh block of
 # its "Releasing" section is extracted and run as printed, under bash and,
 # when installed, zsh (-f). Per case, a fresh bare origin and a clone of it
-# with one commit on main holding a copy of java/parent/pom.xml and a
-# devkitw stand-in whose allowed-signers line carries a throwaway SSH key's
-# public key (one case uses a copy of the real devkitw instead); the snippet
-# signs with that key through DEVKIT_RELEASE_KEY, passing the signing format
-# and key itself. git reads no user or system config, ignore or attributes
-# file, and not the caller's template directory, and runs no automatic gc or
-# maintenance. Prints PASS/FAIL per case.
+# with one commit on main holding a copy of java/parent/pom.xml and a copy of
+# the real devkitw whose signers line carries a throwaway SSH key's public key
+# (swap_signers, tests/swap_signers.sh); the snippet signs with that key
+# through DEVKIT_RELEASE_KEY, passing the signing format and key itself, and
+# runs that devkitw before the push. git reads no user or system config,
+# ignore or attributes file, and not the caller's template directory, and runs
+# no automatic gc or maintenance; devkitw's cache root (XDG_CACHE_HOME) is the
+# test's own. Prints PASS/FAIL per case.
 # Needs git 2.35 or later (2.34.1 signs with SSH, but still creates a tag
 # whose signing failed, and its %(contents:subject) keeps the signature
 # block), ssh-keygen (OpenSSH 8.1 or later) and python3; zsh is optional, and
@@ -17,10 +18,11 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'chmod -R u+w "$work" 2>/dev/null || :; rm -rf "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
 unset $(git rev-parse --local-env-vars) GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR XDG_CONFIG_HOME SSH_AUTH_SOCK
 export HOME=$work/home GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1
+export XDG_CACHE_HOME=$work/cache # never the caller's: devkitw's cache root
 export GIT_CONFIG_GLOBAL=$work/gitconfig # never the caller's, nor XDG's
 git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
 git config --file "$work/gitconfig" gc.auto 0
@@ -29,6 +31,13 @@ export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 export LC_ALL=C
 mkdir -p "$HOME"
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/key"
+ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/otherkey"
+# shellcheck source=SCRIPTDIR/swap_signers.sh
+. "$root/tests/swap_signers.sh"
+swap_signers "$root/devkitw" "$work/devkitw" "$work/key.pub" # once: `t` runs a case where set -e is off
+# A signer that signs git's buffer (the last argument) with the other key, whatever key git names.
+# shellcheck disable=SC2016 # the $ are the stub's own
+printf '#!/bin/sh\nfor a; do last=$a; done\nexec ssh-keygen -Y sign -n git -f '\''%s'\'' "$last"\n' "$work/otherkey" >"$work/othersign" && chmod +x "$work/othersign"
 git config --global init.defaultBranch main # no signing config: the snippet passes its own
 
 # The first sh block after the Releasing heading, as printed.
@@ -48,13 +57,15 @@ tag=v$(python3 -c 'import sys, xml.etree.ElementTree as ET; print(ET.parse(sys.a
 origin=$work/origin.git clone=$work/clone
 read -r keytype keyblob _ <"$work/key.pub"
 printf 'devkit-release namespaces="git" %s %s\n' "$keytype" "$keyblob" >"$work/signers" # as devkitw's line
-fresh() { # a new bare origin and a clone of it, one commit on main
-  rm -rf "$origin" "$clone"
+fresh() { # a new bare origin and a clone of it, one commit on main; the snippet's TMPDIR and the cache emptied
+  chmod -R u+w "$work/tmp" "$work/cache" 2>/dev/null || : # a sealed cache is read-only
+  rm -rf "$origin" "$clone" "$work/tmp" "$work/cache"
+  mkdir "$work/tmp" # the snippet's TMPDIR: it must leave nothing in it
   git init -q --bare "$origin"
   git clone -q "$origin" "$clone" 2>/dev/null
   mkdir -p "$clone/java/parent"
   cp "$root/java/parent/pom.xml" "$clone/java/parent/pom.xml"
-  printf "signers='%s'\n" "$(<"$work/signers")" >"$clone/devkitw"
+  cp "$work/devkitw" "$clone/devkitw"
   git -C "$clone" add .
   git -C "$clone" commit -q -m one
   git -C "$clone" push -q origin main
@@ -65,11 +76,12 @@ shell=() # the shell under test, with its flags; a loop below sets it
 run() { # the snippet in the clone; sets rc, out, err and the tags before
   before="$(tags "$origin")|$(tags "$clone")"
   rc=0
-  out=$(cd "$clone" && env DEVKIT_RELEASE_KEY="$work/key" "${shell[@]}" -c "$snippet" 2>"$work/err") || rc=$?
+  out=$(cd "${rundir:-$clone}" && env DEVKIT_RELEASE_KEY="$work/key" TMPDIR="$work/tmp" "${shell[@]}" -c "$snippet" 2>"$work/err") || rc=$?
   err=$(<"$work/err")
 }
+no_tmp() { ! compgen -G "$work/tmp/*" >/dev/null; } # nothing left in the snippet's TMPDIR
 untouched() { [[ "$(tags "$origin")|$(tags "$clone")" == "$before" ]]; } # no tag created, locally or on origin
-refused() { [[ $rc != 0 && $err == *"$1"* ]] && untouched; }
+refused() { [[ $rc != 0 && $err == *"$1"* ]] && untouched && no_tmp; }
 fails=0
 t() { # t NAME COMMAND...: report whether COMMAND succeeds
   local name=$1
@@ -88,11 +100,11 @@ signed() { # the tag's signature verifies against the throwaway key, split and c
     sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' "$work/tagobj" |
     ssh-keygen -Y verify -f "$work/signers" -I devkit-release -n git -s "$work/sig" >/dev/null 2>&1
 }
-tagged() { # a tag the throwaway key signed, locally and on origin, on origin's tip
-  [[ $rc == 0 && "$(tags "$origin")" == "$tag " && "$(tags "$clone")" == "$tag " ]] &&
+tagged() { # [ORIGIN_TAGS [CLONE_TAGS]]: a tag the throwaway key signed, locally and on origin, on origin's main (tag lists as `tags` prints them, default "$tag ")
+  [[ $rc == 0 && "$(tags "$origin")" == "${1-$tag }" && "$(tags "$clone")" == "${2-$tag }" ]] &&
     [[ $(g cat-file -t "refs/tags/$tag") == tag ]] && signed &&
     [[ $(g tag -l --format='%(contents:subject)' "$tag") == "devkit $tag" ]] &&
-    [[ $(g rev-parse "refs/tags/$tag^{commit}") == "$(git -C "$origin" rev-parse main)" ]]
+    [[ $(g rev-parse "refs/tags/$tag^{commit}") == "$(git -C "$origin" rev-parse refs/heads/main)" ]] && no_tmp
 }
 case_tags() {
   fresh
@@ -179,7 +191,7 @@ case_exists_remote() { # a tag only origin holds is not seen: the push is reject
   g tag -d "$tag" >/dev/null
   run
   [[ $rc != 0 && $err == *"tag push failed; deleted local $tag"* && -z $(tags "$clone") &&
-    $(git -C "$origin" rev-parse "refs/tags/$tag") == "$obj" ]]
+    $(git -C "$origin" rev-parse "refs/tags/$tag") == "$obj" ]] && no_tmp
 }
 case_branch_named() { # a branch named like the tag does not make the push ambiguous
   fresh
@@ -198,14 +210,16 @@ case_sign_fails() { # a tag that cannot be signed is not created, and nothing is
   fresh
   g config gpg.ssh.program false
   run
-  [[ $rc != 0 && $err == *"unable to sign the tag"* && $err != *"tag push failed"* ]] && untouched
+  [[ $rc != 0 && $err == *"unable to sign the tag"* && $err != *"tag push failed"* &&
+    $err != *"devkitw check"* ]] && untouched && no_tmp
 }
 case_delete_fails() { # a deletion that fails is not reported as done
   fresh
   printf '#!/bin/sh\n: >"%s"\nexit 1\n' "$clone/.git/refs/tags/$tag.lock" >"$origin/hooks/pre-receive"
   chmod +x "$origin/hooks/pre-receive"
   run
-  [[ $rc != 0 && $err != *"deleted local"* && "$(tags "$clone")" == "$tag " && -z $(tags "$origin") ]]
+  [[ $rc != 0 && $err != *"deleted local"* && $err == *"deleting local $tag failed: run git tag -d $tag before any other push"* &&
+    "$(tags "$clone")" == "$tag " && -z $(tags "$origin") ]] && no_tmp
 }
 case_no_signers() { # a devkitw without the allowed-signers line
   fresh
@@ -231,6 +245,85 @@ case_wrong_key() { # devkitw's real line is not the throwaway key's
   run
   refused "is not the release key devkitw trusts"
 }
+case_status_fails() { # a git status that fails is refused, not read as clean
+  fresh
+  g config status.renames bogus
+  ! g status --porcelain >/dev/null 2>&1 || return 1 # the premise
+  run
+  refused "cannot read the working tree's status (git status failed)"
+}
+case_follow_tags() { # push.followTags sends no other local tag
+  fresh
+  g config push.followTags true
+  g tag -a -m x stray HEAD
+  run
+  tagged "$tag " "stray $tag " # the stray tag stays local
+}
+case_devkitw_refuses() { # a tag HEAD's devkitw refuses is deleted, not pushed
+  fresh
+  g config gpg.ssh.program "$work/othersign"
+  run
+  refused "devkitw check of $tag failed (above); deleted local $tag, nothing pushed" &&
+    [[ $err == *"not signed by devkit's release key"* ]]
+}
+case_check_delete_fails() { # a refused tag that cannot be deleted is named, not reported deleted
+  fresh
+  # HEAD's devkitw: `$work/devkitw`'s swapped signers line, then a body that blocks the tag's deletion and fails
+  printf '#!/bin/sh\n%s\n: >"%s"\nexit 1\n' "$(grep '^signers=' "$work/devkitw")" "$clone/.git/refs/tags/$tag.lock" >"$clone/devkitw"
+  g commit -q -am blocking-devkitw
+  g push -q origin main
+  run
+  [[ $rc != 0 && $err == *"deleting local $tag failed: run git tag -d $tag before any other push"* &&
+    $err != *"deleted local $tag, nothing pushed"* && "$(tags "$clone")" == "$tag " && -z $(tags "$origin") ]] && no_tmp
+}
+case_hidden_edits() { # the key and the version come from HEAD, not from hidden working-tree edits
+  local st
+  fresh
+  g update-index --skip-worktree devkitw
+  cp "$root/devkitw" "$clone/devkitw"
+  g update-index --assume-unchanged java/parent/pom.xml
+  # the first <version>, the project's own (0,/re/ would be GNU sed only)
+  awk '!d && sub(/<version>[^<]*<\/version>/, "<version>9.9.9</version>") { d = 1 } 1' \
+    "$root/java/parent/pom.xml" >"$clone/java/parent/pom.xml"
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1 # the premise
+  grep -q '<version>9.9.9</version>' "$clone/java/parent/pom.xml" || return 1
+  run
+  tagged
+}
+case_replace_refs() { # replace refs do not change what HEAD holds: the key, the devkitw the check runs, the version
+  local st
+  fresh
+  # the real, unswapped devkitw replaces the committed one: the key would not match
+  g replace "$(g rev-parse HEAD:devkitw)" "$(g hash-object -w "$root/devkitw")"
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1 # the premise: clean ...
+  [[ $(g show HEAD:devkitw) == "$(<"$root/devkitw")" ]] || return 1 # ... and a plain read is replaced
+  run
+  tagged || return 1
+  fresh
+  awk '!d && sub(/<version>[^<]*<\/version>/, "<version>9.9.9</version>") { d = 1 } 1' \
+    "$root/java/parent/pom.xml" >"$work/pom9"
+  g replace "$(g rev-parse HEAD:java/parent/pom.xml)" "$(g hash-object -w "$work/pom9")"
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1
+  g show HEAD:java/parent/pom.xml | grep -q '<version>9.9.9</version>' || return 1
+  run
+  tagged
+}
+case_cache_not_trusted() { # the check verifies with an empty cache, not the caller's
+  local commit
+  fresh
+  g config gpg.ssh.program "$work/othersign"
+  commit=$(g rev-parse HEAD)
+  mkdir -p "$XDG_CACHE_HOME/devkit/$commit"
+  echo "$commit $tag" >"$XDG_CACHE_HOME/devkit/$commit/.devkit-commit" # all a cache hit needs
+  # the premise: that marker alone makes devkitw succeed, with no tag to verify
+  mkdir "$work/premise"
+  printf '[devkit]\nurl = "file://%s"\nversion = "%s"\ncommit = "%s"\n' "$clone" "$tag" "$commit" >"$work/premise/devkit.toml"
+  g show HEAD:devkitw >"$work/premise/devkitw"
+  (cd "$work/premise" && sh ./devkitw path >/dev/null 2>&1) || { rm -rf "$work/premise"; return 1; }
+  rm -rf "$work/premise"
+  run
+  refused "devkitw check of $tag failed (above)" && [[ $err == *"not signed by devkit's release key"* ]]
+}
 case_ahead() { # an unpushed commit on main is not origin's main
   fresh
   echo two >"$clone/two"
@@ -238,6 +331,19 @@ case_ahead() { # an unpushed commit on main is not origin's main
   g commit -q -m two
   run
   refused "main differs from origin's main"
+}
+case_from_subdir() { # the check pins the clone by its top level, not by the directory the snippet runs in
+  fresh
+  rundir=$clone/java run
+  tagged
+}
+case_origin_tag_main() { # a tag named main on origin is not what main is pulled as
+  fresh
+  g commit -q --no-verify --allow-empty -m other
+  g push -q --no-verify origin HEAD:refs/tags/main
+  g reset -q --hard HEAD~1
+  run
+  tagged "main $tag "
 }
 
 shells=(bash)
@@ -267,7 +373,16 @@ for sh in "${shells[@]}"; do
   t "$sh: refuses a devkitw without an allowed-signers line" case_no_signers
   t "$sh: refuses a pom without a version" case_no_version
   t "$sh: refuses a key that is not the one devkitw trusts" case_wrong_key
+  t "$sh: a git status that fails is refused, not read as clean" case_status_fails
+  t "$sh: push.followTags sends no other local tag" case_follow_tags
+  t "$sh: a tag HEAD's devkitw refuses is deleted, not pushed" case_devkitw_refuses
+  t "$sh: a tag the check refused and that cannot be deleted is named, not reported deleted" case_check_delete_fails
+  t "$sh: the key and the version come from HEAD, not from hidden working-tree edits" case_hidden_edits
+  t "$sh: replace refs do not change the key, the version or the devkitw that HEAD holds" case_replace_refs
+  t "$sh: the check verifies with an empty cache, ignoring a cached checkout" case_cache_not_trusted
   t "$sh: refuses when main is ahead of origin's" case_ahead
+  t "$sh: a tag named main on origin is not pulled" case_origin_tag_main
+  t "$sh: runs from a subdirectory of the clone" case_from_subdir
 done
 
 [[ $fails == 0 ]] || {

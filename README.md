@@ -288,42 +288,61 @@ its closures to every consumer that bumps to it, so a failing advisory is
 fixed or justified in the closure's `audit-ignore`, in a pull request of its
 own, first.
 
-Then tag with this snippet rather than `make tag`, from the clone's root. It
-needs git 2.35 or later (2.34.1 still creates the tag, unsigned, when signing
-fails), python3, ssh-keygen (OpenSSH 8.1 or later), and the release
-key's private key file (`SHA256:YJ2Fd7DJs457P73/i3q0Q5uHKM9z6X2wcz/pbj14+/8`)
-at `~/.ssh/id_devkit`, or at the path `DEVKIT_RELEASE_KEY` names; no
-ssh-agent is involved. It switches to `main`, fast-forwards it to the
-remote's, refuses when the two still differ, and signs with that file only
-when its public key is the one on `devkitw`'s allowed-signers line, so a tag
-can only be signed by the key the wrapper trusts. It takes no version: it
-tags the one `java/parent/pom.xml` declares, so it runs only once the release
-commit is on `main`, and refuses when this clone already holds that tag. It
-also refuses a working tree that is not clean (untracked files included), and
-deletes the local tag again when its push fails. Where the git hooks are
-installed, that push runs the `pre-push` gate unless `make gate` passed on this
-`main`; interrupted with Ctrl-C, it leaves the local tag, which the next run
-names. A tag only the remote holds is not seen before the push, which the
-remote then rejects. `tests/release_snippet_test.sh` runs the snippet as
-printed here, the first `sh` block of this section, non-interactively:
+Then tag with this snippet rather than `make tag`. It needs git 2.35 or later
+(2.34.1 still creates the tag, unsigned, when signing fails), python3,
+ssh-keygen (OpenSSH 8.1 or later), and the release key's private key file
+(`SHA256:YJ2Fd7DJs457P73/i3q0Q5uHKM9z6X2wcz/pbj14+/8`) at `~/.ssh/id_devkit`, or
+at the path `DEVKIT_RELEASE_KEY` names; no ssh-agent is involved. It switches to
+`main`, fast-forwards it to the remote's, refuses when the two still differ, and
+signs with that file only when its public key is the one on the allowed-signers
+line of `HEAD`'s `devkitw`. It takes no version: it tags the one `HEAD`'s
+`java/parent/pom.xml` declares, so it runs only once the release commit is on
+`main`, and refuses when this clone already holds that tag. It also refuses a
+working tree that is not clean (untracked files included) or where `git status`
+fails, and deletes the local tag again when its push fails or, when it cannot
+delete the tag, says to delete it before any other push. Before the push it runs
+`HEAD`'s `devkitw` as a project pinning the new tag would, with an empty cache,
+from a temporary directory whose `devkit.toml` pins this clone (`file://`), the
+tag and its commit; when that fails it deletes the local tag and pushes nothing,
+or, when it cannot delete the tag, says to delete it before any other push. It
+pushes that tag alone (`--no-follow-tags`). Where the git hooks are installed,
+that push runs the `pre-push` gate unless `make gate` passed on this `main`.
+Interrupted with Ctrl-C, the snippet may leave the local tag, which the next run
+names (delete it before any other push: `push.followTags` would send it along),
+and, during the `devkitw` check, its temporary directory under `$TMPDIR` (`/tmp`
+when unset; `chmod -R u+w` it before removing it, since the cache in it may be
+read-only). A tag only the remote holds is not seen before the push, which the
+remote then rejects. `tests/release_snippet_test.sh` runs the snippet as printed
+here, the first `sh` block of this section, non-interactively:
 
 ```sh
-git switch -q main && git pull -q --ff-only origin main &&
+git switch -q main && git pull -q --ff-only origin refs/heads/main &&
   { [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] ||
     { echo "main differs from origin's main" >&2; false; }; } &&
-  { [ -z "$(git status --porcelain --untracked-files=all --ignore-submodules=none)" ] ||
-    { echo "working tree is not clean" >&2; false; }; } &&
-key=$(sed -n "s/^signers='devkit-release namespaces=\"git\" \(.*\)'$/\1/p" devkitw) &&
+  { st=$(git status --porcelain --untracked-files=all --ignore-submodules=none) ||
+    { echo "cannot read the working tree's status (git status failed)" >&2; false; }; } &&
+  { [ -z "$st" ] || { echo "working tree is not clean" >&2; false; }; } &&
+key=$(git --no-replace-objects -c core.useReplaceRefs=false show HEAD:devkitw | sed -n "s/^signers='devkit-release namespaces=\"git\" \(.*\)'$/\1/p") &&
   : "${key:?devkitw carries no one-line allowed-signers value}" &&
 file=${DEVKIT_RELEASE_KEY:-$HOME/.ssh/id_devkit} &&
   { [ "$(ssh-keygen -y -f "$file" | cut -d' ' -f1,2)" = "$key" ] ||
     { echo "$file is not the release key devkitw trusts" >&2; false; }; } &&
-tag=v$(python3 -I -c 'import sys, xml.etree.ElementTree as ET; v = ET.parse("java/parent/pom.xml").getroot().findtext("{http://maven.apache.org/POM/4.0.0}version"); print((v or "").strip() or sys.exit("java/parent/pom.xml declares no <version>"))') &&
+tag=v$(git --no-replace-objects -c core.useReplaceRefs=false show HEAD:java/parent/pom.xml | python3 -I -c 'import sys, xml.etree.ElementTree as ET; v = ET.parse(sys.stdin.buffer).getroot().findtext("{http://maven.apache.org/POM/4.0.0}version"); print((v or "").strip() or sys.exit("java/parent/pom.xml declares no <version>"))') &&
   { ! git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null ||
     { echo "tag $tag already exists in this clone: land the release commit first if java/parent/pom.xml (${tag#v}) still names the last release, or delete the tag (git tag -d $tag) if a failed run left it" >&2; false; }; } &&
   git -c gpg.format=ssh -c user.signingKey="$file" tag -a -s "$tag" -m "devkit $tag" &&
-  { git push origin "refs/tags/$tag" ||
-    { git tag -d "$tag" >/dev/null && echo "tag push failed; deleted local $tag (check git ls-remote origin refs/tags/$tag before retrying)" >&2; false; }; }
+  { (d=$(mktemp -d) || exit; git --no-replace-objects -c core.useReplaceRefs=false show HEAD:devkitw >"$d/devkitw" &&
+      printf '[devkit]\nurl = "file://%s"\nversion = "%s"\ncommit = "%s"\n' "$(git rev-parse --show-toplevel)" "$tag" "$(git rev-parse "refs/tags/$tag^{commit}")" >"$d/devkit.toml" &&
+      (cd "$d" && XDG_CACHE_HOME="$d/cache" sh ./devkitw path >/dev/null); rc=$?; chmod -R u+w "$d"; rm -rf "$d"; exit "$rc") ||
+    { git tag -d "$tag" >/dev/null &&
+      echo "devkitw check of $tag failed (above); deleted local $tag, nothing pushed" >&2 ||
+      echo "devkitw check of $tag failed (above), and deleting local $tag failed: run git tag -d $tag before any other push" >&2
+    false; }; } &&
+  { git push --no-follow-tags origin "refs/tags/$tag" ||
+    { git tag -d "$tag" >/dev/null &&
+      echo "tag push failed; deleted local $tag (check git ls-remote origin refs/tags/$tag before retrying)" >&2 ||
+      echo "tag push failed, and deleting local $tag failed: run git tag -d $tag before any other push" >&2
+    false; }; }
 ```
 
 The release key signs devkit's release tags and nothing else: a signature
@@ -353,15 +372,15 @@ pinned tag, and then every project without a cached copy fails closed.
 
 A new release key ships in `devkitw` as a second allowed-signers line (the
 single-quoted `signers` value may span lines; the rotation release loosens the
-one-line guards in both `swap_signers` copies, in `tests/`, and has the tagging
-snippet take the key that signs, and `tests/release_snippet_test.sh` with it),
-in a release the old key signs. Every
-existing `v*` tag is re-signed with the new key at its same commit, so a newer
-wrapper still fetches older releases, and later releases are signed with the
-new key. A consumer bumps through the release that carries both lines: a
-wrapper that knows only the old key, bumped straight past it, refuses the tag
-as "not signed by devkit's release key".
-The old line goes once every tag is re-signed and that release has shipped.
+one-line guards of `swap_signers`, in `tests/swap_signers.sh`, and has the
+tagging snippet take the key that signs, and `tests/release_snippet_test.sh`
+with it), in a release the old key signs. Every existing `v*` tag is re-signed
+with the new key at its same commit, so a newer wrapper still fetches older
+releases, and later releases are signed with the new key. A consumer bumps
+through the release that carries both lines: a wrapper that knows only the old
+key, bumped straight past it, refuses the tag as "not signed by devkit's release
+key". The old line goes once every tag is re-signed and that release has
+shipped.
 
 A consumer bumps by editing `version` and `commit` in `devkit.toml` and,
 in a Maven project, the root pom's `<parent><version>` (the version without
@@ -377,6 +396,18 @@ If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
 ### Upgrading from v0.12.x
+
+`devkitw` is now revision 5. Its fetch no longer starts git's automatic
+maintenance, which can detach a process that stays a zombie under a PID 1
+that does not reap (a CI job container's). A fetch failure's line replaces
+each byte 0x80-0x9F (a control to an 8-bit terminal) in git's message along
+with the UTF-8 character it is part of, so printable ones such as `€` or `ß`
+go too. Copy the wrapper with the bump (`cp .devkit/devkitw devkitw`) and
+commit it; `make lint` fails until then (`lint-devkitw`).
+
+Run `make hooks` to refresh the git hooks, so `pre-push` also warns when
+`git status` fails and counts untracked files that
+`status.showUntrackedFiles=no` hides as dirt; `make check` warns until then.
 
 Every Java target now refuses a project path that contains a backslash,
 before Maven runs: the Java build read it as a path separator, so it

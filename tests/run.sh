@@ -381,6 +381,8 @@ newest_python=3.15 # the newest stable CPython; floor_newest_stable fails when t
 check_limit=600 check_grace=10
 # shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
 . "$root/scripts/lib/tree.sh"
+# shellcheck source=SCRIPTDIR/swap_signers.sh
+. "$root/tests/swap_signers.sh"
 
 uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # the caches are read-only, directories too
 # The parent of every check's scratch directory (check_dir), removed at exit with $work. Only this shell cleans up: a
@@ -485,7 +487,7 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
 # /etc/gitattributes, and copies GIT_TEMPLATE_DIR's hooks into every repository it inits. Each such
 # file also points GIT_CONFIG_GLOBAL at its own $work/gitconfig and writes maintenance.auto false and
 # gc.auto 0 into that file by path: git starts automatic maintenance after commits, fetches, merges
-# and pushes into a local repository, which detaches a process that stays a zombie holding its pid
+# and pushes into a local repository, which can detach a process that stays a zombie holding its pid
 # under a PID 1 that does not reap (a CI job container's), until fork fails. Names what each file
 # misses. It matches the values, and reads top-level lines, so it cannot see that no later line undoes
 # a setting. prepare does the same for the template, attributes and XDG files of the java and python
@@ -1175,28 +1177,6 @@ contract_lists_reject() { # contract_lists_reject contract|pom|POM SED TEXT: the
   fi && [[ $err == *"$3"* ]]
 }
 
-# swap_signers FILE KEY.pub: replace the key type and blob of the signers= line
-# of FILE by KEY.pub's, and fail unless that is the one line that changed.
-swap_signers() {
-  local line type blob changed
-  read -r type blob _ <"$2"
-  while IFS= read -r line; do
-    if [[ $line == signers=* ]]; then
-      printf '%s\n' "${line% * *} $type $blob'" # the last two fields
-    else
-      printf '%s\n' "$line"
-    fi
-  done <"$1" >"$1.new"
-  # Unified, the one format busybox diff has: two header lines, then -/+ lines.
-  changed=$(diff -U0 "$1" "$1.new" | tail -n +3 | grep -c '^[-+]' || :)
-  [[ $changed == 2 && $(grep -c '^signers=' "$1") == 1 &&
-    $(grep -c "^signers='.*'\$" "$1") == 1 ]] || { # one line, one key
-    echo "swap_signers: $1 must change in only its signers= line" >&2
-    return 1
-  }
-  cat "$1.new" >"$1" && rm "$1.new" # in place, keeping the mode
-}
-
 # The devkit a fixture pins: the tree under test as tag $tag on main (devkitw
 # refuses a tag off main), signed by a key made here, in bare repo $bare. The
 # tree's devkitw trusts the release key, so the published copy trusts this one.
@@ -1208,7 +1188,8 @@ publish() { # at most once per run
   git config --file "$work/gitconfig" maintenance.auto false
   git config --file "$work/gitconfig" gc.auto 0
   ssh-keygen -q -t ed25519 -N '' -C '' -f "$key"
-  swap_signers "$src/devkitw" "$key.pub"
+  swap_signers "$src/devkitw" "$work/devkitw.swapped" "$key.pub"
+  cat "$work/devkitw.swapped" >"$src/devkitw" # in place, keeping the mode
   git -C "$src" init -q -b main
   git -C "$src" add -A
   git -C "$src" commit -q -m "tree under test"

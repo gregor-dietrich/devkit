@@ -104,7 +104,9 @@ include .devkit/make/java-maven.mk
   path of the pinned devkit checkout, fetching it on first use into
   `${XDG_CACHE_HOME:-$HOME/.cache}/devkit/<commit>/`, and points the
   project's `./.devkit` symlink at it. No network when cached. The cached
-  checkout is read-only, and the pinned `version` is recorded with it.
+  checkout is read-only, and the pinned `version` is recorded with it. The
+  fetch starts no automatic git maintenance or gc, whatever git's configuration
+  says.
 - `devkitw` carries a `# devkitw revision N` line; devkit raises N, once
   per release, whenever the file changes, and `lint-devkitw` fails while a
   project's copy is older than the pinned commit's.
@@ -120,18 +122,20 @@ include .devkit/make/java-maven.mk
   a symlink. It never falls back to another version. A fetch failure's line
   carries git's own message for it: at most the last 2000 bytes of what git
   wrote to stderr, on that one line, each run of ASCII control characters
-  (line ends included) and spaces becoming one space, the UTF-8 encoded
-  U+0080-U+009F replaced too, trimmed, and `git fetch exited N` when nothing
-  is left. A fetch that GNU's or uutils' `timeout` stopped (below) reads
+  (line ends included) and spaces becoming one space, each byte 0x80-0x9F (a
+  C1 control to an 8-bit terminal) replaced too, along with the rest of the
+  UTF-8 character it is part of (U+0080-U+009F, but also printable ones such
+  as `€`, `ß` or a curly quote; outside valid UTF-8, non-ASCII bytes next to
+  it may go too), trimmed, and `git fetch exited N` when nothing is left. A
+  fetch that GNU's or uutils' `timeout` stopped (below) reads
   `timed out after 300 seconds` first, in place of `git fetch exited 124`;
   one that busybox's stopped carries the shell's own note (such as
   `Terminated`) after what git wrote.
   When every remote tried failed, the line names each with its own
   message, separated by semicolons. A fetched tag that is not a tag of a
-  commit is named as such, with its remote. A raw byte 0x80-0x9F outside UTF-8
-  passes through. Where `ssh-keygen` fails for another reason than a bad
-  signature, the line is "ssh-keygen failed verifying tag …" with its first
-  message.
+  commit is named as such, with its remote. Where `ssh-keygen` fails for
+  another reason than a bad signature, the line is "ssh-keygen failed verifying
+  tag …" with its first message.
 - A cache miss verifies the tag with `ssh-keygen -Y verify` (principal
   `devkit-release`, namespace `git`) against the allowed-signers line
   `devkitw` carries. It reads no git signing configuration and needs no gpg.
@@ -277,9 +281,9 @@ include .devkit/make/python-uv.mk
   of the whole name, so a `v`-prefixed tag ranks above any bare one: a
   project keeps to one prefix. Before the prompt, and under `REVISION` too,
   it refuses unless HEAD is the tip as the remote reports it now and the
-  working tree is clean, untracked files included, and refuses when the
-  working tree's status cannot be read; first of all, before touching the
-  network, it refuses a git older than 2.36 or whose version it cannot read.
+  working tree is clean, untracked files included, and refuses when
+  `git status` fails; first of all, before touching the network, it refuses a
+  git older than 2.36 or whose version it cannot read.
   Once tagged, it refuses a tag without a signature block (a signer that
   exited 0 without signing; the block is checked for, not verified): that
   tag is deleted again where git can delete it, and nothing is pushed. The
@@ -291,9 +295,11 @@ include .devkit/make/python-uv.mk
   default without one.
 - `branch` prompts for a target and a source (default `origin/main`), fetches,
   and creates the target at the source, or resets an existing one (local or
-  only on origin) to it. It refuses first while tracked files have uncommitted
-  changes and, through `git reset --keep`, where an untracked file is in the
-  way. It then pushes the target, with `--force-with-lease` when origin has it.
+  only on origin) to it. Before a reset it refuses while tracked files have
+  uncommitted changes or `git status` fails and, through `git reset --keep`,
+  where an untracked file is in the way. It then pushes the target by its full
+  ref, with `--force-with-lease` when origin has it; a local tag of the
+  target's name changes neither the reset nor the push.
   `rebase` prompts for a target (default `origin/main`), fetches, rebases the
   current branch onto it, and pushes nothing.
 - `check`, `lint` and `format` are composed by prerequisites, never by two
@@ -674,7 +680,8 @@ one is missing or stale. A hook it did not write is never overwritten.
   checkout, merge or rewrite runs no code the branch brings. The gates run
   the work tree's make targets, as a `make` there would. `pre-push` gates
   the work tree at HEAD, not the pushed commits, and says so when they
-  differ or the tree is dirty (unless `make gate` verified HEAD, below).
+  differ, when the tree is dirty and when `git status` fails
+  (unless `make gate` verified HEAD, below).
 - `pre-commit` runs `make lint-repo` with `MAKEFLAGS`, `MFLAGS`,
   `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so a commit from inside
   a make recipe cannot let a failing stage pass.

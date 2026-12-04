@@ -24,27 +24,8 @@ mkdir -p "$HOME" "$work/proj" "$work/empty"
 proj=$work/proj cache=$XDG_CACHE_HOME/devkit
 nowhere=file://$work/missing.git bare=$work/devkit.git
 
-# swap_signers SRC DEST KEY.pub: copy SRC to DEST with the key type and blob of
-# its signers= line replaced by KEY.pub's, and fail unless that is the one line
-# that differs.
-swap_signers() {
-  local line type blob changed
-  read -r type blob _ <"$3"
-  while IFS= read -r line; do
-    if [[ $line == signers=* ]]; then
-      printf '%s\n' "${line% * *} $type $blob'" # the last two fields
-    else
-      printf '%s\n' "$line"
-    fi
-  done <"$1" >"$2"
-  # Unified, the one format busybox diff has: two header lines, then -/+ lines.
-  changed=$(diff -U0 "$1" "$2" | tail -n +3 | grep -c '^[-+]' || :)
-  [[ $changed == 2 && $(grep -c '^signers=' "$1") == 1 &&
-    $(grep -c "^signers='.*'\$" "$1") == 1 ]] || { # one line, one key
-    echo "swap_signers: $2 must differ from $1 in only its signers= line" >&2
-    exit 1
-  }
-}
+# shellcheck source=SCRIPTDIR/swap_signers.sh
+. "${wrapper%/*}/tests/swap_signers.sh"
 
 # A test key signs the served tags; another key signs one the wrapper refuses.
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/key"
@@ -131,6 +112,11 @@ exec git "$@"'
   # A literal \n, \0033[2J and \c, then CR, DEL, NUL, the UTF-8 encoded C1
   # U+009B, U+0080 and U+009F, and U+00A0 and an e-acute, which stay.
   failfetch hostile "printf 'a\\\\nb \\\\0033[2J \\\\ctail\\r\\177\\000\\302\\233x\\302\\200y\\302\\237z\\302\\240\\303\\251 end\\n' >&2"
+  # A bare 0x9B, the UTF-8 encoded U+009B, and a 0x9B that ends a valid U+209B:
+  # an 8-bit terminal takes each for CSI. U+20AC, U+4E01 and U+1F600 go whole,
+  # though only one byte of each is in 0x80-0x9F, and so does an invalid lead
+  # 0xF8 before a 0x9B; the e-acutes around a U+009B stay.
+  failfetch c1fetch "printf 'remote: a\\2332Jb \\302\\233c \\033[31md\\n\\342\\202\\2332J \\342\\202\\254e \\344\\270\\201f \\303\\251\\302\\233\\303\\251 \\360\\237\\230\\200g \\370\\233h\\n' >&2"
   failfetch longfetch "i=0; while [ \$i -lt 500 ]; do printf 'abcdefghi '; i=\$((i+1)); done >&2
 printf 'ENDWORD\\n' >&2"
   fake silentfetch git 'PATH=${PATH#*:}; case " $* " in *" fetch "*) exit 3 ;; esac
@@ -414,6 +400,15 @@ case_mirror_wrong_commit() { # the pin binds the mirror's tag as it binds url's
   one_line_error && [[ $rc == 1 && $err == *"tag v0.0.4 is $c2, not the pinned $c1" ]] &&
     [ ! -e "$cache/$c1" ] && no_temp_left
 }
+case_c1_bytes() { # each byte 0x80-0x9F goes, with the character it is in
+  local -x LC_ALL=C.UTF-8 # the wrapper's own filter must not depend on it
+  uncache "${cache:?}/$c2"
+  pin "file://$bare" "" v0.0.2 "$c2"
+  run_with "$work/c1fetch" path
+  one_line_error &&
+    [[ $err == "devkitw: fetch from file://$bare failed: remote: a 2Jb c [31md 2J e f "$'\303\251 \303\251'" g h" ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
 case_repoint() {
   pin "file://$bare" "" v0.0.2 "$c2"
   run path
@@ -491,6 +486,17 @@ case_git_quiet() { # a global post-checkout hook, and git writing to stdout
   run_with "$work/noisy" path
   git config --global --unset core.hooksPath
   ok_at "$c2" && [ ! -e "$work/hooks/ran" ]
+}
+case_no_maintenance() { # git's default, on in the global config: no maintenance child starts
+  uncache "${cache:?}/$c2"
+  rm -f "$work/maintenance-on" "$work/trace2"
+  git config --file "$work/maintenance-on" maintenance.auto true
+  pin "file://$bare" "" v0.0.2 "$c2"
+  # Its own global config, so $work/gitconfig keeps maintenance off for the
+  # rest. trace2 logs each child git starts, so also one that would detach.
+  GIT_CONFIG_GLOBAL=$work/maintenance-on GIT_TRACE2_EVENT=$work/trace2 run path
+  ok_at "$c2" && grep -q '"name":"fetch"' "$work/trace2" &&
+    ! grep -q '"maintenance","run"' "$work/trace2"
 }
 case_ssh_batch() {
   uncache "${cache:?}/$c2"
@@ -645,6 +651,8 @@ t "4i a long message keeps only its end" case_long_text
 t "4j a tag of a blob is not blamed on the fetch" case_tag_of_blob
 t "4k a mirror's tag of another commit fails and caches nothing" \
   case_mirror_wrong_commit
+t "4l a byte 0x80-0x9F in git's message goes, bare or inside a character" \
+  case_c1_bytes
 t "5 new pin repoints the link" case_repoint
 t "6 .devkit that is a directory fails" case_not_a_link
 t "7a missing devkit.toml fails" case_no_toml
@@ -660,6 +668,8 @@ t "12 a cache dir without its marker fails" case_incomplete
 t "13 a concurrent relink leaves one link and nothing in the cache" \
   case_relink_race
 t "14 neither git hooks nor git's stdout reach the path" case_git_quiet
+t "14b a fetch starts no git maintenance, whatever the global config says" \
+  case_no_maintenance
 t "15 ssh runs in batch mode" case_ssh_batch
 t "15b a rejected credential fails without asking an askpass" case_askpass
 t "15c a fetch that timeout(1) stops fails in one line, naming the bound" \
