@@ -198,6 +198,12 @@ def check() -> str:
             "would carry unescaped into its XML (refused for every project, so a module that adopts the "
             "Vaadin parent later does not break); move the checkout to a path without it."
         )
+    # The Java build reads a backslash in it as a path separator: Maven compiles nothing and the gates pass (#253).
+    if "\\" in str(REPO_ROOT):
+        raise Failure(
+            f"the project path {REPO_ROOT} contains '\\', which the Java build reads as a path separator: "
+            "it would compile nothing and run no test, and still pass; move the checkout to a path without it."
+        )
     shipped = shipped_parents()
     base = shipped[0]
     poms = project_poms(REPO_ROOT / "pom.xml")

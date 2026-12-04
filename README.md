@@ -376,6 +376,13 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
+### Upgrading from v0.12.x
+
+Every Java target now refuses a project path that contains a backslash,
+before Maven runs: the Java build read it as a path separator, so it
+compiled nothing, ran no test and still passed. Move such a checkout to a
+path without one.
+
 ### Upgrading from v0.11.x
 
 The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its

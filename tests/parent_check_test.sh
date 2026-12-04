@@ -397,6 +397,9 @@ proj="$work/lt<x" project "$(parent)$own"
 proj="$work/lt<x" expect "a project path with '<' fails" 14 "the project path $work/lt<x contains '<'"
 proj="$work/q\"x" project "$(parent)$own"
 proj="$work/q\"x" expect "a project path with '\"' fails" 14 "the project path $work/q\"x contains '\"'"
+proj="$work/bs\\x" project "$(parent)$own"
+proj="$work/bs\\x" expect "a project path with '\\' fails, as the Java build would read it as a path separator" 14 \
+  "the project path $work/bs\\x contains '\\'"
 project "$(parent)$own<profiles><profile><id>p</id><properties><devkit.pmd.ruleset>x.xml</devkit.pmd.ruleset></properties></profile></profiles>"
 expect "a root profile setting devkit.pmd.ruleset fails" 14 \
   "<devkit.pmd.ruleset> in pom.xml is a hook of devkit's derived parents, not an override point; remove it." "$dk"

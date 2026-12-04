@@ -1121,6 +1121,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     filtering of the Vaadin parent's PMD ruleset copy would write unescaped
     into its XML (refused for every project, so a module that adopts the
     Vaadin parent later does not break);
+  - the project's path contains `\`, which the Java build reads as a path
+    separator, so it would compile nothing, run no test and still pass;
   - the root pom or any module pom (`<modules>`, recursively, profiles
     included) sets `devkit.spotbugs.filters` or `devkit.pmd.ruleset`, hooks of
     the derived parents, not override points (a `-D` on the command line, in

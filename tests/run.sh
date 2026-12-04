@@ -1612,6 +1612,16 @@ nullaway_below_src_test() {
     make_says fail "$dir" lint "Do not suppress NullAway"
 }
 
+# backslash_path: make test on a monolith copy whose directory name holds a backslash fails before Maven
+# runs, naming the character. Maven read it as a path separator: it wrote a sibling bs/x/target, compiled
+# nothing and passed (#253).
+backslash_path() {
+  local dir="$work/bs\\x"
+  setup "$root/tests/fixtures/java-monolith" "$dir" &&
+    make_says fail "$dir" test "/bs\\x contains '\\'" &&
+    [[ ! -e $dir/target && ! -e $work/bs ]]
+}
+
 # nullaway_in_tests DIR FILE: FILE of the monolith copy DIR carries the suppression (the sed must have
 # changed it), and make lint passes.
 nullaway_in_tests() {
@@ -2050,6 +2060,8 @@ negatives() {
   local parent_off_pin='/<parent>/,/<\/parent>/s|<version>[^<]*</version>|<version>0.0.0</version>|'
   negative parent-version check "devkit.toml pins" pom.xml "$parent_off_pin"
   negative parent-version-lint lint "devkit.toml pins" pom.xml "$parent_off_pin"
+  check "java-monolith: make test in a directory whose name holds a backslash fails before Maven, naming the character" \
+    backslash_path
   negative devkitw lint "cp .devkit/devkitw devkitw" devkitw '/^# devkitw revision/d'
   negative no-parent check "which devkit requires since v0.2.0" pom.xml '/<parent>/,/<\/parent>/d'
   negative java-version check "point JAVA_HOME at that JDK" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
