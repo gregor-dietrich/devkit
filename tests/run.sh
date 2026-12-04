@@ -2154,7 +2154,8 @@ negatives() {
 # own keys in MAVEN_ARGS asking for record mode (which would write what the build resolves instead
 # of verifying it) and for verification off, and again with scope=project, then with record=true
 # and the scope in .mvn/maven.config, then with record mode and verification off as the call's own
-# arguments to mvn_checked.sh: the wrapper's keys, last on the command line, must win.
+# arguments to mvn_checked.sh, and with an argument that opens a double quote it does not close, which
+# Maven would join the wrapper's keys into: the wrapper's keys, last on the command line, must win.
 tampered_plugin() {
   local proj=$work/negative-checksum m2=$work/m2-checksum version dir jar hash
   version=$(parent_property compiler-plugin.version)
@@ -2174,14 +2175,15 @@ tampered_plugin() {
       -Daether.artifactResolver.postProcessor.trustedChecksums.scope=project >"$proj/.mvn/maven.config" &&
     make_says fail "$proj" lint "$hash" && rm "$proj/.mvn/maven.config" &&
     caller_key_fails "$proj" "$hash" -Daether.artifactResolver.postProcessor.trustedChecksums=false &&
-    caller_key_fails "$proj" "$hash" -Daether.artifactResolver.postProcessor.trustedChecksums.record=true
+    caller_key_fails "$proj" "$hash" -Daether.artifactResolver.postProcessor.trustedChecksums.record=true &&
+    caller_key_fails "$proj" "$hash" '"-Ddevkit.probe=a' 'b"'
 }
 
-# caller_key_fails DIR HASH KEY: mvn_checked.sh with KEY among the call's own arguments still fails DIR's
-# compile on the tampered jar, with the checksum failure naming HASH; prints the output otherwise.
+# caller_key_fails DIR HASH ARG...: mvn_checked.sh compile ARG... still fails DIR's compile on the tampered jar,
+# with the checksum failure naming HASH; prints the output otherwise.
 caller_key_fails() {
   local out
-  if out=$(mvn_checked_in "$1" "$1" -B -q "$3" compile 2>&1) || [[ $out != *"Checksum validation failed, expected '$2'"* ]]; then
+  if out=$(mvn_checked_in "$1" "$1" -B -q compile "${@:3}" 2>&1) || [[ $out != *"Checksum validation failed, expected '$2'"* ]]; then
     printf '%s\n' "$out"
     return 1
   fi

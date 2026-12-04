@@ -1696,8 +1696,12 @@ repository, fails the build with
   code inside Maven still can, below). A command-line key beats `MAVEN_ARGS`
   and `.mvn/maven.config`, and of two equal ones the last wins, so for these
   keys and the JDK range those calls ignore a project's own setting and the
-  caller's. The wrapper fails closed when the file is missing or
-  empty. It also puts
+  caller's. Nor can either take the keys out of Maven's options: a token in
+  double quotes right after the call's arguments ends an argument that opens a
+  double quote without closing it, which Maven would otherwise join the keys
+  into, and the wrapper refuses a `--` among the call's arguments or the words
+  of `MAVEN_ARGS`, after which Maven would take the keys for goals. The wrapper
+  fails closed when the file is missing or empty. It also puts
   `org.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler` and
   `org.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd` at `warn` on the
   command line: `-q` alone keeps ERROR only, so a failing build would name

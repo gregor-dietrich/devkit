@@ -418,8 +418,9 @@ Run `make hooks` to refresh the git hooks, so `pre-push` also warns when
 
 A script that calls `MVN_CMD` can no longer set the resolver's
 trusted-checksums keys or `devkit.jdk.range` with its own arguments: the
-wrapper's now come last and win. Drop any such argument it passes. Builds on
-Linux arm64 and on Intel macOS now verify brotli4j's per-platform native too.
+wrapper's now come last and win. Drop any such argument it passes. `MVN_CMD`
+also refuses a `--` among its arguments or in `MAVEN_ARGS`. Builds on Linux
+arm64 and on Intel macOS now verify brotli4j's per-platform native too.
 
 ### Upgrading from v0.11.x
 
