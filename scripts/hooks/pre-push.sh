@@ -5,10 +5,11 @@
 # CI stays the backstop.
 #
 # It gates the work tree at HEAD, not the commits git names on stdin: it says
-# so when a pushed commit is not HEAD, or when the tree is dirty. It skips the
-# gate for a HEAD that `make gate` passed (scripts/gate.sh recorded it) while
-# the tree is still strictly clean, no clean filter applies to a tracked file
-# and every shell function it inherited was removed.
+# so when a pushed commit is not HEAD, when the tree is dirty, or when git
+# status fails. It skips the gate for a HEAD that `make gate` passed
+# (scripts/gate.sh recorded it) while the tree is still strictly clean, no
+# clean filter applies to a tracked file and every shell function it inherited
+# was removed.
 #
 # It never narrows the gate: it removes every shell function it inherits, unsets
 # ONLY and clears the outer make's flags, as `make gate` does. It warns, but
@@ -756,7 +757,10 @@ if [[ -n "$not_head" ]]; then
     echo "WARNING: pushing$not_head, which is not HEAD. The gate checks the work"
     echo "         tree at HEAD, so its verdict is not about what you push."
 fi
-if [[ -n "$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain 2> /dev/null)" ]]; then
+if ! tree_status=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=all --ignore-submodules=none 2> /dev/null); then
+    echo "WARNING: git status failed, so the work tree may be dirty: the gate below"
+    echo "         may check uncommitted edits too, not just the commits being pushed."
+elif [[ -n "$tree_status" ]]; then
     echo "WARNING: the work tree is dirty, so the gate below checks your"
     echo "         uncommitted edits too, not just the commits being pushed."
 fi

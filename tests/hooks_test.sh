@@ -94,6 +94,7 @@ gate() { # gate [VAR=value...]
 g() { git -C "$clone" "$@"; }
 logged() { [[ "$(<"$HOOK_LOG")" == "$1" ]]; }
 quiet() { [[ $rc == 0 && -z $out && -z $err ]]; }
+prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing: a failing status is not clean
 stamped() { [[ -x $1 && ! -L $1 ]] && grep -qxF "$stamp" "$1"; }
 foreign() { # foreign HOOK: a hook of the user's own, which logs its stdin
   printf '#!/bin/sh\ncat >"%s"\n' "$work/$1.stdin" >"$hooks/$1"
@@ -324,6 +325,38 @@ case_pre_push_warns() { # a ref that is not HEAD, a dirty tree
   say git push -q origin other
   [[ $rc == 0 && $out == *"WARNING: pushing refs/heads/other, which is not HEAD."* &&
     $out == *"WARNING: the work tree is dirty"* ]] && logged $'lint-repo index=unset dir=unset\ntest index=unset dir=unset'
+}
+case_pre_push_status_fails() { # git status fails, so the tree may be dirty
+  fresh
+  install
+  g commit -q --no-verify --allow-empty -m one
+  g config status.renames bogus
+  [[ -z $(g --no-optional-locks status --porcelain 2>/dev/null) ]] && ! prints_nothing g --no-optional-locks status --porcelain 2>/dev/null || return 1
+  say git push -q origin main
+  [[ $rc == 0 && $out == *"WARNING: git status failed"* && $out != *"work tree is dirty"* ]] && logged $'lint-repo index=unset dir=unset\ntest index=unset dir=unset'
+}
+case_pre_push_warns_hidden() { # untracked dirt that status.showUntrackedFiles=no hides from a plain status
+  fresh
+  install
+  g commit -q --no-verify --allow-empty -m one
+  g config status.showUntrackedFiles no
+  echo dirt >"$clone/untracked"
+  prints_nothing g --no-optional-locks status --porcelain || return 1
+  say git push -q origin main
+  [[ $rc == 0 && $out == *"WARNING: the work tree is dirty"* ]] && logged $'lint-repo index=unset dir=unset\ntest index=unset dir=unset'
+}
+case_pre_push_warns_submodule() { # a dirty submodule that submodule.<name>.ignore=all hides from a plain status
+  fresh
+  install
+  local sub=$work/case/sub
+  git init -q "$sub" && echo x >"$sub/f" && git -C "$sub" add f && git -C "$sub" commit -q -m s
+  g -c protocol.file.allow=always submodule -q add "$sub" sm
+  g commit -q --no-verify -m sm
+  g config submodule.sm.ignore all
+  echo dirt >>"$clone/sm/f"
+  prints_nothing g --no-optional-locks status --porcelain || return 1
+  say git push -q origin main
+  [[ $rc == 0 && $out == *"WARNING: the work tree is dirty"* ]] && logged $'lint-repo index=unset dir=unset\ntest index=unset dir=unset'
 }
 case_pre_push_deletion() {
   fresh
@@ -720,7 +753,7 @@ case_symlink_tracked() { # an equal-content symlink to a tracked file
   [[ $rc == 0 && $out == *"hooks pre-commit differ"* ]] || return 1
   install
   [[ $rc == 0 && -z $err && $out == *"Updated pre-commit hook"* ]] && regular_copy "$hooks/pre-commit" &&
-    cmp -s "$clone/tracked-hook" "$work/case/before" && [[ -z $(g status --porcelain) ]]
+    cmp -s "$clone/tracked-hook" "$work/case/before" && prints_nothing g status --porcelain
 }
 case_symlink_side() { # a symlinked pre-commit.devkit beside a foreign hook
   fresh
@@ -1446,7 +1479,7 @@ unimported() { # true, with a SKIP line, when /bin/bash imports no BASH_FUNC_<na
   echo "SKIP: /bin/bash imports no BASH_FUNC_<name>%% variable; not asserting the removal of an exported function" >&2
 }
 hidden() { # the clone's status is empty although file holds an edit (the premise of the cases below)
-  [[ -z $(g --no-optional-locks status --porcelain) && $(<"$clone/file") == two ]]
+  prints_nothing g --no-optional-locks status --porcelain && [[ $(<"$clone/file") == two ]]
 }
 strip() { # strip: a clean filter that maps "two" to the committed "one", for file; edit then changes the content, not the size
   echo 'file filter=strip' >>"$clone/.git/info/attributes"
@@ -1551,7 +1584,7 @@ case_gate_ident() { # ident collapses $Id: sha $ to $Id$, so a same-size edit in
   # -i.bak: BSD sed takes the word after a bare -i as the backup suffix.
   sed -i.bak 's/[0-9a-f]\{40\}/0000000000000000000000000000000000000000/' "$clone/file" && rm "$clone/file.bak"
   [[ $(<"$clone/file") != "$before" ]] || return 1 # the same-size edit happened
-  [[ -z $(g --no-optional-locks status --porcelain) ]] || return 1
+  prints_nothing g --no-optional-locks status --porcelain || return 1
   norecord "git reads tracked files through a clean filter or the ident attribute (it can hide an edit): ident attribute"
 }
 case_gate_dedup_collisions() { # the dedup key is the submodule and the driver, not their joined label
@@ -1593,12 +1626,12 @@ replaced() { # replaced DIR FILE: stage an edit of FILE and replace HEAD by a co
   tree=$(git -C "$1" write-tree)
   fake=$(git -C "$1" commit-tree "$tree" -m fake)
   git -C "$1" replace -f "$(git -C "$1" rev-parse HEAD)" "$fake"
-  [[ -z $(git -C "$1" --no-optional-locks status --porcelain) ]]
+  prints_nothing git -C "$1" --no-optional-locks status --porcelain
 }
 case_gate_replace_ref() { # a replace ref hides an edit from a plain status
   fresh
   replaced "$clone" file || return 1
-  [[ -z $(g --no-optional-locks status --porcelain) ]] || return 1
+  prints_nothing g --no-optional-locks status --porcelain || return 1
   norecord "the tree was not clean at the start" || return 1
   # The same in a submodule, where --no-replace-objects does not reach.
   fresh
@@ -1607,7 +1640,7 @@ case_gate_replace_ref() { # a replace ref hides an edit from a plain status
   g -c protocol.file.allow=always submodule -q add "$sub" sm
   g commit -q --no-verify -m sm
   replaced "$clone/sm" f || return 1
-  [[ -z $(g --no-optional-locks status --porcelain) ]] || return 1
+  prints_nothing g --no-optional-locks status --porcelain || return 1
   norecord "the tree was not clean at the start"
 }
 case_pre_push_clean_filter() { # the record does not skip the gate while a clean filter applies
@@ -1654,7 +1687,7 @@ case_gate_env() { # git's local environment variables are unset, as pre-push doe
   edit
   [[ -n $(g --no-optional-locks status --porcelain) ]] || return 1
   local params="'filter.strip.clean=sed s/two/one/'"
-  [[ -z $(GIT_CONFIG_PARAMETERS=$params g --no-optional-locks status --porcelain) ]] || return 1
+  GIT_CONFIG_PARAMETERS=$params prints_nothing g --no-optional-locks status --porcelain || return 1
   norecord "the tree was not clean at the start" GIT_CONFIG_PARAMETERS="$params"
 }
 case_gate_functions() { # an inherited shell function replaces no command of the screens or the stages
@@ -1662,7 +1695,7 @@ case_gate_functions() { # an inherited shell function replaces no command of the
   if ! unimported; then
     fresh
     echo dirt >"$clone/untracked"
-    [[ -z $(plain "BASH_FUNC_git%%=$hide_status" /bin/bash -c 'git status --porcelain') ]] || return 1
+    prints_nothing plain "BASH_FUNC_git%%=$hide_status" /bin/bash -c 'git status --porcelain' || return 1
     norecord "the tree was not clean at the start" "BASH_FUNC_git%%=$hide_status" || return 1
     fresh
     # shellcheck disable=SC2016 # DURING is evaluated by the stage's recipe
@@ -1673,7 +1706,7 @@ case_gate_functions() { # an inherited shell function replaces no command of the
   fresh
   echo dirt >"$clone/untracked"
   printf 'git%s\n' "$hide_status" >"$work/bash_env"
-  [[ -z $(plain BASH_ENV="$work/bash_env" /bin/bash -c 'git status --porcelain') ]] || return 1
+  prints_nothing plain BASH_ENV="$work/bash_env" /bin/bash -c 'git status --porcelain' || return 1
   norecord "the tree was not clean at the start; $envwhy" BASH_ENV="$work/bash_env" || return 1
   fresh
   printf '%s\n' 'f() { :; }' 'readonly -f f' >"$work/bash_env"
@@ -1684,7 +1717,7 @@ case_pre_push_functions() { # the hook removes inherited shell functions before 
   gated || return 1
   if ! unimported; then
     echo dirt >"$clone/untracked"
-    [[ -z $(plain "BASH_FUNC_git%%=$hide_status" /bin/bash -c 'git status --porcelain') ]] || return 1
+    prints_nothing plain "BASH_FUNC_git%%=$hide_status" /bin/bash -c 'git status --porcelain' || return 1
     say env "BASH_FUNC_git%%=$hide_status" git push -q origin main
     [[ $rc == 0 && $out != *skipping* ]] && logged "$both" || return 1
     rm "$clone/untracked"
@@ -1703,7 +1736,7 @@ case_pre_push_functions() { # the hook removes inherited shell functions before 
   gated || return 1
   echo dirt >"$clone/untracked"
   printf 'git%s\n' "$hide_status" >"$bash_env"
-  [[ -z $(plain BASH_ENV="$bash_env" /bin/bash -c 'git status --porcelain') ]] || return 1
+  prints_nothing plain BASH_ENV="$bash_env" /bin/bash -c 'git status --porcelain' || return 1
   say env BASH_ENV="$bash_env" git push -q origin main
   [[ $rc == 0 && $out != *skipping* && $out == *"$envwarn"* && $out != *"could not be removed"* ]] && logged "$both" || return 1
   gated || return 1
@@ -1721,7 +1754,7 @@ case_pre_push_functions() { # the hook removes inherited shell functions before 
   gated || return 1
   echo dirt >"$clone/untracked"
   printf 'git%s\nreadonly -f git\n' "$hide_status" >"$bash_env"
-  [[ -z $(plain BASH_ENV="$bash_env" /bin/bash -c 'git status --porcelain') ]] || return 1
+  prints_nothing plain BASH_ENV="$bash_env" /bin/bash -c 'git status --porcelain' || return 1
   say env BASH_ENV="$bash_env" git push -q origin main
   [[ $rc == 0 && $out != *skipping* && $out == *"$envwarn"* && $out == *"$leftwarn"* ]] && logged "$both" || return 1
   # The same body lets pre-commit's hook pass no more.
@@ -2303,6 +2336,9 @@ t "pre-commit: outer make flags do not reach lint-repo" case_pre_commit_outer_fl
 t "--no-verify bypasses pre-commit" case_no_verify
 t "pre-push runs lint-repo and test, and blocks on a failure" case_pre_push
 t "pre-push warns on a ref that is not HEAD and on a dirty tree" case_pre_push_warns
+t "pre-push warns when git status fails" case_pre_push_status_fails
+t "pre-push warns on untracked dirt that status.showUntrackedFiles=no hides" case_pre_push_warns_hidden
+t "pre-push warns on a dirty submodule that submodule.<name>.ignore=all hides" case_pre_push_warns_submodule
 t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs

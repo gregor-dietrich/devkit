@@ -281,9 +281,9 @@ include .devkit/make/python-uv.mk
   of the whole name, so a `v`-prefixed tag ranks above any bare one: a
   project keeps to one prefix. Before the prompt, and under `REVISION` too,
   it refuses unless HEAD is the tip as the remote reports it now and the
-  working tree is clean, untracked files included, and refuses when the
-  working tree's status cannot be read; first of all, before touching the
-  network, it refuses a git older than 2.36 or whose version it cannot read.
+  working tree is clean, untracked files included, and refuses when
+  `git status` fails; first of all, before touching the network, it refuses a
+  git older than 2.36 or whose version it cannot read.
   Once tagged, it refuses a tag without a signature block (a signer that
   exited 0 without signing; the block is checked for, not verified): that
   tag is deleted again where git can delete it, and nothing is pushed. The
@@ -295,9 +295,11 @@ include .devkit/make/python-uv.mk
   default without one.
 - `branch` prompts for a target and a source (default `origin/main`), fetches,
   and creates the target at the source, or resets an existing one (local or
-  only on origin) to it. It refuses first while tracked files have uncommitted
-  changes and, through `git reset --keep`, where an untracked file is in the
-  way. It then pushes the target, with `--force-with-lease` when origin has it.
+  only on origin) to it. Before a reset it refuses while tracked files have
+  uncommitted changes or `git status` fails and, through `git reset --keep`,
+  where an untracked file is in the way. It then pushes the target by its full
+  ref, with `--force-with-lease` when origin has it; a local tag of the
+  target's name changes neither the reset nor the push.
   `rebase` prompts for a target (default `origin/main`), fetches, rebases the
   current branch onto it, and pushes nothing.
 - `check`, `lint` and `format` are composed by prerequisites, never by two
@@ -678,7 +680,8 @@ one is missing or stale. A hook it did not write is never overwritten.
   checkout, merge or rewrite runs no code the branch brings. The gates run
   the work tree's make targets, as a `make` there would. `pre-push` gates
   the work tree at HEAD, not the pushed commits, and says so when they
-  differ or the tree is dirty (unless `make gate` verified HEAD, below).
+  differ, when the tree is dirty and when `git status` fails
+  (unless `make gate` verified HEAD, below).
 - `pre-commit` runs `make lint-repo` with `MAKEFLAGS`, `MFLAGS`,
   `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so a commit from inside
   a make recipe cannot let a failing stage pass.
