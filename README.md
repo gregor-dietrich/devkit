@@ -207,9 +207,10 @@ Maven Central and a machine on a platform devkit supports (Linux or macOS,
 x86-64 or arm64), but no Maven on `PATH`.
 `tests/run.sh shell` fails on a pinned jar, every imported BOM's `.pom` or a
 build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
-pinned Maven distribution's line, that the file lacks, and on a per-platform
-native (brotli4j's `native-<os>-<arch>`) it lists for fewer platforms than
-devkit supports (the recording resolves the others by name), but not on a
+pinned Maven distribution's line, that the file lacks, when it lists a
+per-platform native (brotli4j's `native-<os>-<arch>`) for fewer platforms than
+devkit supports (the recording resolves the others by name) or lists none,
+but not on a
 changed transitive closure, which only the re-record catches. The hashes are
 trust on first use: whatever Central served over https when the target ran.
 They detect a later substitution by a mirror, a proxy or the local
@@ -414,6 +415,11 @@ commit it; `make lint` fails until then (`lint-devkitw`).
 Run `make hooks` to refresh the git hooks, so `pre-push` also warns when
 `git status` fails and counts untracked files that
 `status.showUntrackedFiles=no` hides as dirt; `make check` warns until then.
+
+A script that calls `MVN_CMD` can no longer set the resolver's
+trusted-checksums keys or `devkit.jdk.range` with its own arguments: the
+wrapper's now come last and win. Drop any such argument it passes. Builds on
+Linux arm64 and on Intel macOS now verify brotli4j's per-platform native too.
 
 ### Upgrading from v0.11.x
 

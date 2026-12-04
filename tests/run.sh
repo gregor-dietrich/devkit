@@ -28,6 +28,7 @@
 #          tests/markdown_test.sh, tests/hooks_test.sh,
 #          tests/uv_project_test.sh, tests/get_uv_test.sh,
 #          tests/pinned_maven_test.sh, tests/mvn_checked_test.sh,
+#          tests/native_gaps_test.sh,
 #          tests/formatter_lockfile_test.sh, tests/vaadin_node_version_test.sh,
 #          tests/vaadin_dev_keys_test.sh, tests/jboss_sinks_current_test.sh,
 #          tests/sealed_dir_test.sh,
@@ -89,8 +90,7 @@
 #          maven-checksums (the Vaadin BOM's .pom and plugin jar included),
 #          that every per-platform native it lists (brotli4j's
 #          native-<os>-<arch>) is listed, .jar and .pom, for every platform
-#          devkit supports, and that a file without one, or with a path
-#          naming an operating system in another shape, is rejected,
+#          devkit supports (tests/native_gaps_test.sh tests that check),
 #          that a derived parent redefining any property of an earlier
 #          parent but the two hooks (devkit.spotbugs.filters and
 #          devkit.pmd.ruleset) is rejected (its ${...} resolve against the
@@ -159,8 +159,9 @@
 #          of an earlier run, to ignore it and say so (the monolith leaving
 #          no earlier .coverage.md, the multimodule copy reporting core alone
 #          and ignoring an earlier failing test report); then alter the compiler plugin's jar in a copy's local
-#          repository (read-through to ~/.m2 otherwise) and expect lint to
-#          fail on a checksum mismatch (java/checksums), and
+#          repository (read-through to ~/.m2 otherwise) and expect lint, and
+#          mvn_checked.sh with the resolver's keys among its own arguments,
+#          to fail on a checksum mismatch (java/checksums), and
 #          break copies of the monolith
 #          (format, a shared and a project checkstyle rule, the project
 #          rule's suppression, coverage, a failing test under make coverage,
@@ -562,6 +563,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "get_uv tests" "$root/tests/get_uv_test.sh"
   check "pinned_maven tests" "$root/tests/pinned_maven_test.sh"
   check "mvn_checked tests" "$root/tests/mvn_checked_test.sh"
+  check "native_gaps tests" "$root/tests/native_gaps_test.sh"
   check "sealed_dir tests" "$root/tests/sealed_dir_test.sh"
   check "coverage_floor tests" "$root/tests/coverage_floor_test.sh"
   check "coverage tests" "$root/tests/coverage_test.sh"
@@ -753,12 +755,6 @@ shell_part() {
     "maven-help-plugin-" "maven-dependency-plugin-" "make maven-checksums"
   check "parent: java/checksums lists every per-platform native it lists, .jar and .pom, for every platform devkit supports" \
     natives_complete "$root/java/checksums/checksums.sha256"
-  check "parent: the natives check rejects a file without one platform's native jar, naming it and make maven-checksums" \
-    natives_reject '/\/native-osx-aarch64\/.*\.jar$/d' ":native-osx-aarch64:" "make maven-checksums"
-  check "parent: the natives check rejects a file without one platform's native .pom" \
-    natives_reject '/\/native-linux-x86_64\/.*\.pom$/d' ":native-linux-x86_64:"
-  check "parent: the natives check rejects a path naming an operating system in another shape, naming it" \
-    natives_reject 's|\(/native-linux-x86_64-[^/]*\)\.jar$|\1-linux-x86_64.jar|' "-linux-x86_64.jar" "teach native_gaps"
   check "parent: the checksums check rejects a derived parent that redefines an earlier parent's property, but for the two hooks" \
     checksums_cover_reject 's|<quarkus.platform.version>|<eclipse-formatter.version>1</eclipse-formatter.version>&|' "redefines the property eclipse-formatter.version"
   check "parent: the checksums check rejects a derived parent that redefines a property a collected coordinate references" \
@@ -942,13 +938,6 @@ natives_complete() {
   local gaps
   gaps=$(native_gaps "$1") || return
   [[ -z $gaps ]] || { echo "java/checksums/checksums.sha256 lacks the .jar or .pom of ${gaps//$'\n'/, }: run make maven-checksums on a platform devkit supports and commit the result"; return 1; }
-}
-
-natives_reject() { # natives_reject SED TEXT...: the check fails on the checksums file run through SED (which must change it), saying each TEXT
-  local file=$root/java/checksums/checksums.sha256 edited err text
-  edited=$(sed "$1" "$file") && [[ $edited != "$(<"$file")" ]] &&
-    ! err=$(natives_complete /dev/stdin <<<"$edited" 2>&1) || return
-  for text in "${@:2}"; do [[ $err == *"$text"* ]] || return; done
 }
 
 # quarkus_copy SED COMMAND...: runs COMMAND with the parent POMs appended (parent_poms), java/quarkus/pom.xml
@@ -1286,14 +1275,16 @@ make_out() {
   return "$rc"
 }
 
-# mvn_checked_in DIR JAVA_DIR ARG...: mvn_checked.sh ARG... run in DIR with the pinned Maven and the JAVA_VERSION of
-# JAVA_DIR's Makefile (the fixture's, as a consumer's make would pass it). Its output is the caller's to redirect.
+# mvn_checked_in DIR JAVA_DIR ARG...: JAVA_DIR's mvn_checked.sh (its .devkit link's, the sealed copy a consumer's make
+# runs, so that no call can write into this checkout's java/checksums) run with ARG... in DIR with the pinned Maven and
+# the JAVA_VERSION of JAVA_DIR's Makefile (the fixture's, as a consumer's make would pass it). Its output is the
+# caller's to redirect.
 mvn_checked_in() {
   local mvn java
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
   java=$(sed -n 's/^JAVA_VERSION := //p' "$2/Makefile")
   [[ -n $java ]] || { echo "mvn_checked_in: no JAVA_VERSION in $2/Makefile" >&2; return 1; }
-  (cd "$1" && MVN_LAUNCHER=$mvn JAVA_VERSION=$java "$root/scripts/lib/mvn_checked.sh" "${@:3}")
+  (cd "$1" && MVN_LAUNCHER=$mvn JAVA_VERSION=$java "$2/.devkit/scripts/lib/mvn_checked.sh" "${@:3}")
 }
 
 make_says() { # make_says pass|fail DIR TARGET TEXT...: make TARGET ends so, saying each TEXT
@@ -2148,7 +2139,7 @@ negatives() {
     make_says fail "$proj" check "checkstyle-project.xml"
   NVD_API_KEY='' check "java-monolith: make audit fails without an NVD key" \
     make_says fail "$work/java-monolith" audit "NVD_API_KEY not set"
-  check "java-monolith: a plugin jar altered in the local repository fails make lint on a checksum mismatch" \
+  check "java-monolith: a plugin jar altered in the local repository fails make lint and a caller's keys on a checksum mismatch" \
     tampered_plugin
   launcher_checks
 }

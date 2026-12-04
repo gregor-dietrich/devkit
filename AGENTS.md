@@ -59,11 +59,10 @@ break a gate silently.
   what pins the Maven plugin closure (`java/checksums/`,
   `scripts/maven_checksums.sh`,
   `scripts/lib/get_maven.sh`, `scripts/lib/mvn_checked.sh`,
-  `scripts/lib/tree.sh`, whose `frontend_plugins`, `maven_pin` and
-  `native_gaps` decide what the recording resolves and the shell tests
-  require, and `scripts/java/check_frontend_deps.py`, whose constants name
-  plugins the file must hold and which verifies the Vaadin jars it reads
-  against it, and `scripts/java/formatter_lockfile.py`, which refuses a
+  `scripts/lib/tree.sh`, whose helpers steer the recording and decide what the
+  shell tests require of it, and `scripts/java/check_frontend_deps.py`, whose
+  constants name plugins the file must hold and which verifies the Vaadin jars
+  it reads against it, and `scripts/java/formatter_lockfile.py`, which refuses a
   formatter version Spotless would fetch from P2);
   what silences or adds a SpotBugs finding for every consumer
   (`java/config/spotbugs-baseline.xml` and

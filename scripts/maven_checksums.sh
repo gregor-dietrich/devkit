@@ -16,7 +16,8 @@
 # every per-platform native the recording lacks for a platform devkit supports (native_gaps of
 # scripts/lib/tree.sh): a build resolves only its own platform's, through a profile its OS
 # activates, so the file would otherwise cover the recording machine's alone. A recorded path that
-# names an operating system but is no such native fails the run. The result replaces
+# names an operating system or architecture in a word native_gaps lists but is no such native fails
+# the run, and so does a recording without any such native. The result replaces
 # the file, sorted by path, and nothing else stays behind; one path recorded with two hashes
 # fails the run, and so does a path the committed file lists with another hash (a release path on
 # Central never changes: delete that line from the file to accept the new bytes, then re-run).
@@ -62,16 +63,16 @@ vaadin=com.vaadin:vaadin-maven-plugin:$(parent_property vaadin.version "$root/ja
     echo "ERROR: java/vaadin/pom.xml declares no vaadin.version on one line." >&2
     exit 1
 }
+# The two Vaadin jars check_frontend_deps.py reads, at the version the check above validated.
+jars="com.vaadin:vaadin-core-internal:${vaadin##*:} com.vaadin:vaadin-dev-bundle:${vaadin##*:}"
 
 # The dependency:get goal of the plugin check_frontend_deps.py pins, which record.mk's byname
 # target runs.
 get=$(sed -n 's/^\(.*:maven-dependency-plugin:.*\)$/\1:get/p' <<<"$frontend")
-[[ $get == *:maven-dependency-plugin:*:get ]] || {
-    echo "ERROR: check_frontend_deps.py pins no maven-dependency-plugin." >&2
+[[ $get =~ ^[A-Za-z0-9_.-]+:maven-dependency-plugin:[0-9][0-9A-Za-z.-]*:get$ ]] || {
+    echo "ERROR: check_frontend_deps.py does not pin exactly one maven-dependency-plugin." >&2
     exit 1
 }
-# The two Vaadin jars check_frontend_deps.py reads, at the version the check above validated.
-jars="com.vaadin:vaadin-core-internal:${vaadin##*:} com.vaadin:vaadin-dev-bundle:${vaadin##*:}"
 
 # No user or system settings (profile repositories, proxy) steer what is recorded, and the global
 # settings mirror every repository to Central over https, so that is the only place a transitive
@@ -96,9 +97,10 @@ printf '%s\n' '#!/bin/bash' \
     "    -Daether.artifactResolver.postProcessor.trustedChecksums.record=true" >"$shim"
 chmod +x "$shim"
 
-# The Maven goals of the java targets, without the repository gates (lint-repo, format-md). The
-# fixture's Makefile exports the profile the scripts read; the help goals run through the same
-# wrapper, MVN_LAUNCHER being the recording mvn, as get_maven.sh picks it for the targets.
+# The Maven goals of the java targets, without the repository gates (lint-repo, format-md), and
+# byname's gets. The fixture's Makefile exports the profile the scripts read; the help and get goals
+# run through the same wrapper, MVN_LAUNCHER being the recording mvn, as get_maven.sh picks it for
+# the targets.
 cat >"$tmp/record.mk" <<'MK'
 record:
 	@set -e; for t in lint test coverage install format; do "$(DEVKIT)/scripts/java/$$t.sh"; done; \
@@ -136,10 +138,11 @@ done
     echo "ERROR: nothing was recorded; the resolver's keys did not take effect." >&2
     exit 1
 }
-# The jars and natives no fixture's build resolves, through the last fixture copy ($proj, which
-# stays until the EXIT trap). Each without its dependencies: a get makes its artifact the root,
-# whose optional dependencies resolve too (brotli4j's natives inherit an optional netty-buffer that
-# no build reaching them through brotli4j resolves); its .pom and parent POMs are recorded anyway.
+# The two jars, and the natives the fixture builds did not resolve, by name through the last fixture
+# copy ($proj, which stays until the EXIT trap). Each without its dependencies: a get makes its
+# artifact the root, whose optional dependencies resolve too (brotli4j's natives inherit an optional
+# netty-buffer that no build reaching them through brotli4j resolves); its .pom and parent POMs are
+# recorded anyway.
 natives=$(native_gaps "$tmp/basedir/checksums.sha256")
 record_make "$proj" GET="$get" ARTIFACTS="$jars ${natives//$'\n'/ }" byname
 # A file of its own: the resolver ends its file without a line break.

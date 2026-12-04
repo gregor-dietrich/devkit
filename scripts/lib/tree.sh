@@ -47,15 +47,17 @@ maven_pin() {
 # ends in one of PLATFORMS (Linux and macOS, x86-64 and arm64: the platforms scripts/secrets.sh
 # pins gitleaks for, spelled as brotli4j's per-platform artifactIds); a build resolves only its own
 # platform's, through a profile its OS activates. For every group, id prefix and version FILE lists
-# one of, every platform's .jar and .pom is required. Fails, naming them, on a path that names an
-# operating system but is no such native.
+# one of, every platform's .jar and .pom is required. Fails, naming them, on a path that holds one
+# of WORDS (an operating system or architecture, in any case, not inside a longer word) but is no
+# such native, and on a FILE that lists no such native at all.
 native_gaps() {
   python3 -I -c 'import re, sys
 PLATFORMS = ("linux-x86_64", "linux-aarch64", "osx-x86_64", "osx-aarch64")
+WORDS = ("linux", "linux32", "linux64", "osx", "osx64", "mac", "macos", "macosx", "darwin", "windows", "win", "win32", "win64", "freebsd", "openbsd", "netbsd", "solaris", "sunos", "aix", "amd64", "x86_64", "x86-64", "aarch64", "aarch_64", "arm64", "ppc64le", "s390x", "riscv64")
 seg = "[A-Za-z0-9_.-]+"
 platforms = "|".join(re.escape(p) for p in PLATFORMS)
 native = re.compile("(?P<g>" + seg + "(?:/" + seg + ")*)/(?P<p>[A-Za-z0-9_.-]*-)(?P<x>" + platforms + ")/(?P<v>" + seg + r")/(?P=p)(?P=x)-(?P=v)\.(?:jar|pom)")
-os_name = re.compile("(^|[-_./])(linux|osx|macos|darwin|windows|win32|win64)([-_./]|$)", re.I)
+platform_word = re.compile("(?<![a-z0-9])(?:" + "|".join(re.escape(w) for w in WORDS) + ")(?![a-z0-9])", re.I)
 with open(sys.argv[1]) as f:
     paths = {line.split("  ", 1)[1] for line in f.read().splitlines() if "  " in line}
 families, stray = set(), []
@@ -63,12 +65,14 @@ for path in sorted(paths):
     match = native.fullmatch(path)
     if match:
         families.add((match["g"], match["p"], match["v"]))
-    elif os_name.search(path):
+    elif platform_word.search(path):
         stray.append(path)
 for path in stray:
-    print(path + " names an operating system but is no per-platform native of a platform devkit supports: record on a platform devkit supports, or teach native_gaps (scripts/lib/tree.sh) this shape", file=sys.stderr)
+    print(path + " names an operating system or architecture but is no per-platform native of a platform devkit supports: record on a platform devkit supports, or teach native_gaps (scripts/lib/tree.sh) this shape", file=sys.stderr)
 if stray:
     sys.exit(1)
+if not families:
+    sys.exit(sys.argv[1] + " lists no per-platform native: record on a platform devkit supports, or, if the closure no longer has one, drop native_gaps (scripts/lib/tree.sh) and its checks")
 gaps = set()
 for g, p, v in families:
     for x in PLATFORMS:
