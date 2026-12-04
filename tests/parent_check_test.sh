@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Tests for scripts/java/parent_check.py: per case, a fresh temp project, or the previous case's with
-# one pom rewritten (pom.xml, devkit.toml pinned to devkit's parent version, optionally modules
-# and other in-project poms, some behind symlinks) checked against this
-# checkout's java/parent/pom.xml, or against a copy declaring another version,
-# or against a fake devkit tree with derived parent POMs. No Maven, no
-# network. Prints PASS/FAIL per case.
+# Tests for scripts/java/parent_check.py: per case, a temp project (pom.xml,
+# devkit.toml pinned to devkit's parent version, optionally modules and other
+# in-project poms, some behind symlinks), fresh or the previous case's with one
+# pom rewritten, checked against this checkout's java/parent/pom.xml, or
+# against a copy declaring another version, or against a fake devkit tree with
+# derived parent POMs. No Maven, no network. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -58,7 +58,8 @@ fake_release() {
     '<vaadin.version>1</vaadin.version><vaadin.node.version>1</vaadin.node.version>'
 }
 
-# list_module PATH...: list the modules PATH... in one <modules> block of the root pom (their poms are written by pom_at)
+# list_module PATH...: list the modules PATH... in one <modules> block of the root pom (their poms are written by pom_at);
+# its sed treats &, | and \ specially, so a case escapes them
 list_module() {
   local modules='' path
   for path in "$@"; do modules+="<module>$path</module>"; done
@@ -111,26 +112,14 @@ spotbugs() {
   printf '<configuration>%s</configuration></plugin></plugins></build>' "$1"
 }
 
-# expect LABEL WANT-STATUS WANT-TEXT [DEVKIT]: run the check; the output must contain WANT-TEXT
+# expect LABEL WANT-STATUS WANT-TEXT [DEVKIT]: run the check; the output must be one line holding WANT-TEXT
 expect() {
   local out rc=0
   out=$(PROJECT_ROOT=$proj DEVKIT=${4:-$root} python3 "$check" 2>&1) || rc=$?
-  if [[ $rc == "$2" && $out == *"$3"* && $out != *Traceback* ]]; then
+  if [[ $rc == "$2" && $out == *"$3"* && $out != *Traceback* && $out != *$'\n'* ]]; then
     echo "PASS $1"
   else
     echo "FAIL $1: exit $rc, want $2 and '$3' in:"
-    printf '%s\n' "$out"
-    fails=$((fails + 1))
-  fi
-}
-# one_line LABEL: the check prints one line only, an ERROR
-one_line() {
-  local out
-  out=$(PROJECT_ROOT=$proj DEVKIT=$root python3 "$check" 2>&1) || true
-  if [[ $out == ERROR:* && $out != *$'\n'* ]]; then
-    echo "PASS $1"
-  else
-    echo "FAIL $1: want one ERROR line in:"
     printf '%s\n' "$out"
     fails=$((fails + 1))
   fi
@@ -214,6 +203,7 @@ ln -s ../real/deep/mid "$proj/sub/lnk"
 expect "an unlisted parent reached through a symlinked relativePath, on devkit's parent by its real path, fails" 14 \
   "sub/lnk/pom.xml lies in or below a symlinked directory"
 parents="reaches the parent my.app:"
+first="when both are built, Maven reads it locally by the first of these paths only"
 for order in "a m" "m a"; do
   project "$(parent)$own"
   # shellcheck disable=SC2086 # the order is two words
@@ -225,7 +215,7 @@ for order in "a m" "m a"; do
   ln -s ../a "$proj/x/alink"
   ln -s ../p "$proj/x/p"
   expect "a parent reached by one path from one module and by another through a link from another fails, modules '$order'" 14 \
-    "${parents}p:1 at x/p/pom.xml, and a/pom.xml at p/pom.xml: Maven reads it locally by one of these paths only"
+    "x/alink/pom.xml (the pom file a/pom.xml) ${parents}p:1 at x/p/pom.xml, and a/pom.xml at p/pom.xml: $first"
 done
 project "$(parent)$own"
 list_module m1 m2
@@ -247,7 +237,32 @@ project "$(parent)$own"
 list_module a
 pom_at a "$(other_parent my.app a '<relativePath>lnk/pom.xml</relativePath>')<groupId>my.app</groupId><artifactId>a</artifactId>"
 ln -s . "$proj/a/lnk"
-expect "a parent that is its own coordinates through a link terminates, refused" 14 "${parents}a:1 at a/lnk/lnk/pom.xml"
+expect "a pom whose parent is itself through a link (lnk -> .) terminates, refused" 14 "${parents}a:1 at a/lnk/lnk/pom.xml"
+# vr_parents ASKED1 ASKED2 VERSION1 PATH2: modules m1 and m2 whose parent my.app:p asks version ASKED1 by ../p1 and
+# ASKED2 by PATH2; p1 is the parent's pom at VERSION1 (the file PATH2 names is written by the case)
+vr_parents() {
+  project "$(parent)$own"
+  list_module m1 m2
+  pom_at m1 "$(other_parent my.app p '<relativePath>../p1/pom.xml</relativePath>' "$1")<artifactId>m1</artifactId>"
+  pom_at m2 "$(other_parent my.app p "<relativePath>$4</relativePath>" "$2")<artifactId>m2</artifactId>"
+  pom_at p1 "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>p</artifactId><version>$3</version>"
+}
+vr_parents '[1,2)' '[1,2)' 1 ../p2/pom.xml
+pom_at p2 "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>p</artifactId><version>1.5</version>"
+expect "two modules asking one parent range, by two files holding its coordinates, fail" 14 \
+  "m2/pom.xml ${parents}p:[1,2) at p2/pom.xml, and m1/pom.xml at p1/pom.xml: $first"
+vr_parents 1 '[1,2)' 1 ../plink/pom.xml
+ln -s p1 "$proj/plink"
+expect "a parent asked as p:1 by a file and as p:[1,2) by a link to it passes, Maven keying on what is asked" 0 "$passed"
+vr_parents 1 '[1,2)' 1 ../p2/pom.xml
+pom_at p2 "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>p</artifactId><version>1</version>"
+expect "two files holding one parent's coordinates, asked as p:1 and as p:[1,2), pass" 0 "$passed"
+project "$(parent)$own"
+list_module a b/c
+pom_at a "$(other_parent my.app p '<relativePath>../p/pom.xml</relativePath>')<artifactId>a</artifactId>"
+pom_at b/c "$(other_parent my.app p '<relativePath>../../p/pom.xml</relativePath>')<artifactId>c</artifactId>"
+pom_at p "$(parent "$version" "$mpath")<groupId>my.app</groupId><artifactId>p</artifactId><version>1</version>"
+expect "two modules at different depths reaching one parent by different written paths to one file pass" 0 "$passed"
 project "$(parent)$own"
 list_module x/app-api
 pom_at x/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
@@ -258,7 +273,7 @@ pom_at x/app-api "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
 ln -s x/app-api "$proj/lnk"
 twice="are one pom file"
 expect "the same module also listed through a link that changes depth, a second project to Maven, fails" 14 \
-  "lnk/pom.xml and x/app-api/pom.xml $twice"
+  "lnk/pom.xml and x/app-api/pom.xml $twice, x/app-api/pom.xml, reached through a symlink: when both are built, Maven fails on it"
 project "$(parent)$own"
 list_module app-api lnk
 pom_at app-api "$(parent "$version" "$mpath")$own"
@@ -316,6 +331,13 @@ ln -s ../z/w "$proj/a/b"
 ln -s c "$proj/a/c"
 pom_at z/c "$(parent "$version" ../../.devkit/java/parent/pom.xml)$own"
 expect "a module path through a symlink loop fails, naming it, with no traceback" 14 "a/c/pom.xml: "
+project "$(parent)$own"
+module "$(other_parent my.app mid '<relativePath>../a/b/../c/pom.xml</relativePath>')<artifactId>app-api</artifactId>"
+mkdir -p "$proj/a" "$proj/z/w"
+ln -s ../z/w "$proj/a/b"
+ln -s c "$proj/a/c"
+pom_at z/c "$mid"
+expect "a relativePath through a symlink loop fails, naming it, with no traceback, before the pom is read" 14 "a/c/pom.xml: "
 project "$(parent)$own"
 module "$(parent)$own"
 expect "a module inheriting devkit's parent by the root's path fails" 14 \
@@ -380,13 +402,16 @@ pom_at app-api "$(parent "$version" "$mpath")$own"
 expect "a module holding a property, which Maven expands, is refused" 14 "lists the module \${m}, which Maven expands"
 project "$(parent)$own"
 list_module "\${m}\\&#10;x"
-one_line "a module text with a line break is reported on one ERROR line"
+expect "a module text with a line break is reported on one ERROR line, the break escaped" 14 "lists the module \${m}\\nx,"
 module_on_mid '<relativePath>..\mid\pom.xml</relativePath>'
 pom_at mid "$mid$hook"
 expect "a relativePath with backslashes is read as a separator and walked" 14 "in mid/pom.xml $hooked"
 module_on_mid "<relativePath>$proj/mid/pom.xml</relativePath>"
 pom_at mid "$mid$hook"
 expect "an absolute relativePath is appended to the module's directory, so it reaches nothing and passes" 0 "$passed"
+module_on_mid '<relativePath>&#160;../mid/pom.xml</relativePath>'
+pom_at mid "$mid$hook"
+expect "an in-project relativePath with a leading no-break space reaches nothing, Maven keeping it, and is not walked" 0 "$passed"
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
 pom_at mid "$mid<version>2</version>$hook"
 expect "a parent whose literal version differs from the one asked for is not walked" 0 "$passed"
@@ -425,6 +450,8 @@ expect "<compilerArgs> without append in a module's profile fails" 14 \
   'app-api/pom.xml sets maven-compiler-plugin <compilerArgs> without combine.children="append"'
 project "$(parent)$own$(compiler_args ' combine.children="append"')"
 expect "<compilerArgs> with append passes" 0 "$passed"
+project "$(parent)$own$(spotbugs '<properties><checkstyle.version>1.0</checkstyle.version></properties>')"
+expect "a plugin <configuration> holding <properties> with a property the parent owns is no property of the pom" 0 "$passed"
 plugins='<plugin><groupId>x</groupId><artifactId>y</artifactId><version>1</version></plugin>'
 project "$(parent)$own$(spotbugs "<plugins>$plugins</plugins>")"
 expect "SpotBugs <plugins> without append fails" 14 \
@@ -448,6 +475,9 @@ expect "SpotBugs <systemPropertyVariables> override that keeps the parent's sink
 in_module "$(sysprops '' "<$key>own.txt|CRLF_INJECTION_LOGS</$key>")"
 expect "SpotBugs <systemPropertyVariables> sinks entry without the parent's value, in a module's profile, fails" 14 \
   "app-api/pom.xml sets spotbugs-maven-plugin <$key> without the parent's $sinks"
+in_module "$(sysprops '' "<$key>&#160;$sinks</$key>")"
+expect "SpotBugs <systemPropertyVariables> sinks entry with a no-break space before the parent's value fails, Maven keeping it" 14 \
+  "without the parent's $sinks"
 in_module "$(sysprops '' "<$key></$key>")"
 expect "SpotBugs <systemPropertyVariables> with an empty sinks entry fails" 14 \
   "sets spotbugs-maven-plugin <$key> without the parent's $sinks; it replaces the parent's value and drops find-sec-bugs' \
@@ -691,6 +721,15 @@ project "$(parent)$own<properties><nullaway.excluded.field.annotations>a.B c.D</
 expect "whitespace in the excluded field annotations fails" 14 "<nullaway.excluded.field.annotations> is 'a.B c.D', $whitespace"
 packages ''
 expect "empty annotated packages fail, naming them empty" 14 "annotated packages (nullaway.annotated.packages) are empty, but no source"
+# twice_packages FIRST LAST: a root whose <properties> hold two nullaway.annotated.packages entries
+twice_packages() {
+  packages "$1</nullaway.annotated.packages><nullaway.annotated.packages>$2"
+}
+twice_packages com.example org.other
+expect "two annotated packages entries, the last naming none of the sources, fail as Maven takes the last" 14 \
+  "annotated packages (nullaway.annotated.packages) are org.other, but no source under src/main/java"
+twice_packages org.other com.example
+expect "two annotated packages entries, the last naming the sources, pass" 0 "$passed"
 project "$(parent)$own"
 mkdir -p "$proj/src/main/java"
 echo 'module x { }' >"$proj/src/main/java/module-info.java"

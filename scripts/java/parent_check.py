@@ -82,6 +82,7 @@ def coordinates(pom: ET.Element) -> tuple[str | None, str | None, str | None]:
 
 
 def elements(pom: ET.Element, paths: tuple[str, ...]) -> list[ET.Element]:
+    """The elements at any of the paths, in the paths' order."""
     return [found for path in paths for found in pom.iterfind(path)]
 
 
@@ -153,20 +154,22 @@ def parent_pom(path: Path, pom: ET.Element) -> Path | None:
 def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
     """The poms the checks cover, as (location, element): each lexical location a pom is reached at, root first.
 
-    Two edges are followed from every location listed. A <module> (profiles included) makes a reactor member, whose
-    <modules> are followed in turn. A <parent><relativePath> (default ../pom.xml) reaches a pom with the parent's
-    groupId, artifactId and version, never one of devkit's parents: it is listed and its own parent followed, but its
+    A <module> (profiles included) makes a reactor member, whose <modules> are followed in turn. A
+    <parent><relativePath> (default ../pom.xml) reaches a pom with the parent's groupId and artifactId (and its version,
+    where both are literals), never one of devkit's parents: it is listed and its own parent followed, but its
     <modules> are not, as Maven does not build them. The walk itself refuses three things: a <module> holding ${, which
-    Maven expands and parent_check does not; one pom file named twice as a module, through a symlink; and one parent's
-    coordinates at two paths, which Maven reads locally by the first only.
+    Maven expands and parent_check does not; one pom file named twice as a module, through a symlink; and one parent, as
+    a child's <parent> writes its groupId, artifactId and version, at two paths, which Maven reads locally by the first
+    only.
 
-    scripts/gate.sh's reactor_poms walks a superset of these edges for the push gate's POM scope (the <modules> of every
-    pom it reaches), without the coordinate filter, from physical paths and reading `\\` as written.
+    scripts/gate.sh's reactor_poms walks these edges and the <modules> of every pom it reaches, for the push gate's POM
+    scope, without the coordinate filter, from physical paths (so a lexical path through a link may reach a pom it does
+    not) and reading `\\` as written.
     """
     poms: list[tuple[Path, ET.Element]] = []
     listed: set[Path] = set()
     members: dict[Path, Path] = {}
-    parents: dict[tuple[str | None, str | None, str | None], tuple[Path, Path]] = {}
+    parents: dict[tuple[str | None, ...], tuple[Path, Path]] = {}
     pending, queued = [(root_pom, True)], {(root_pom, True)}
     while pending:
         location, member = pending.pop(0)
@@ -180,8 +183,8 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
             if (first := members.setdefault(key, location)) != location:
                 raise Failure(
                     f"{shown(location)} and {shown(first)} are one pom file, {shown(key)}, reached through a "
-                    "symlink: Maven fails on it, possibly after looking a devkit parent up remotely; reach every "
-                    "module by one path, its real one."
+                    "symlink: when both are built, Maven fails on it, possibly after looking a devkit parent up "
+                    "remotely; list the module once, by its real path, and drop the listing through the link."
                 )
             written = [(m.text or "").strip(XML_SPACE) for m in elements(element, MODULES)]
             if unexpanded := next((w for w in written if "${" in w), None):
@@ -191,20 +194,23 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
                     "literally."
                 )
             targets += [(pom_file(location.parent, w), True) for w in written]
-        if (target := parent_pom(location, element)) is not None:
-            found = coordinates(load(target))
-            if (first_target := parents.setdefault(found, (target, location)))[0] != target:
+        if (up := parent_pom(location, element)) is not None:
+            asked = tuple(text(element, f"parent/{tag}") for tag in ("groupId", "artifactId", "version"))
+            first_up, first_child = parents.setdefault(asked, (up, location))
+            if first_up != up:
+                gav = ":".join(part or "?" for part in asked)
+                alias = f" (the pom file {shown(real)})" if (real := resolved(location)) != location else ""
                 raise Failure(
-                    f"{shown(location)} reaches the parent {':'.join(part or '?' for part in found)} at "
-                    f"{shown(target)}, and {shown(first_target[1])} at {shown(first_target[0])}: Maven reads it "
-                    "locally by one of these paths only and looks it up in a repository for the other; reach it by "
-                    "one path, its real one."
+                    f"{shown(location)}{alias} reaches the parent {gav} at {shown(up)}, and {shown(first_child)} at "
+                    f"{shown(first_up)}: when both are built, Maven reads it locally by the first of these paths only "
+                    f"and looks it up in a repository for the other; point every <relativePath> asking for {gav} at "
+                    "one file, by its real path."
                 )
-            targets.append((target, False))
-        for target, is_member in targets:
-            if target is not None and (target, is_member) not in queued:
-                queued.add((target, is_member))
-                pending.append((target, is_member))
+            targets.append((up, False))
+        for target, member in targets:
+            if target is not None and (target, member) not in queued:
+                queued.add((target, member))
+                pending.append((target, member))
     return poms
 
 
@@ -244,9 +250,9 @@ def null_marked(sources: Path) -> bool:
 
 
 def property_of(pom: ET.Element, name: str) -> str | None:
-    """The trimmed text of the pom's own <properties><name>, '' when empty, None when absent."""
-    element = pom.find(f"{{*}}properties/{{*}}{name}")
-    return None if element is None else (element.text or "").strip(XML_SPACE)
+    """The trimmed text of the pom's own last <properties><name>, as Maven reads it; '' if empty, None if absent."""
+    found = pom.findall(f"{{*}}properties/{{*}}{name}")
+    return None if not found else (found[-1].text or "").strip(XML_SPACE)
 
 
 def pinned_version() -> str:
@@ -356,10 +362,12 @@ def inherits(pom: ET.Element, shipped: list[Parent]) -> tuple[ET.Element, Parent
 
 
 def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -> None:
-    """NullAway checks the annotated packages and @NullMarked code: each pom with sources must have some in one.
+    """NullAway checks the annotated packages and @NullMarked code: each pom with main sources must have some in an
+    annotated package, or @NullMarked code.
 
-    Applies to each pom under a devkit parent. Whatever its sources, whitespace in a property of Error Prone's argument
-    is refused (the argument is split on it), and so is a release defining no annotated packages.
+    Applies to each pom under a devkit parent. Whatever its sources, whitespace in nullaway.annotated.packages or
+    nullaway.excluded.field.annotations is refused (Error Prone splits its argument on it), and so is a release
+    defining no annotated packages.
     """
     for path, pom in poms:
         chain, seen, step = [], set(), (path, pom)
@@ -371,25 +379,26 @@ def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -
             continue
         above = list(reversed(shipped[: shipped.index(reached) + 1]))
         group = coordinates(pom)[0]
-        values = {}
         for name in (NULLAWAY_PACKAGES, NULLAWAY_EXCLUDED):
             value = next((v for p in chain if (v := property_of(p, name)) is not None), None)
             if value is None:
                 value = next((v for e in above if (v := property_of(e.pom, name)) is not None), None)
-            if value is None and name == NULLAWAY_PACKAGES:
-                raise Failure(
-                    f"devkit {pinned_version()}'s parents define no <{name}>: a defective devkit release; "
-                    "pin another one."
-                )
             if value is None:
+                if name == NULLAWAY_PACKAGES:
+                    raise Failure(
+                        f"devkit {pinned_version()}'s parents define no <{name}>: a defective devkit release; "
+                        "pin another one."
+                    )
                 continue
-            values[name] = value = value.replace("${project.groupId}", group or "${project.groupId}")
+            value = value.replace("${project.groupId}", group or "${project.groupId}")
             if any(c.isspace() for c in value):
                 raise Failure(
                     f"{shown(path)}: <{name}> is {value!r}, which holds whitespace: Error Prone splits its argument "
-                    "on it and reads the rest as its own flags; list its entries separated by commas only."
+                    "on spaces and reads the rest as its own flags, and an entry holding any other blank names "
+                    "nothing; list its entries separated by commas only."
                 )
-        packages = values[NULLAWAY_PACKAGES]
+            if name == NULLAWAY_PACKAGES:
+                packages = value
         sources = path.parent / "src" / "main" / "java"
         if "${" in packages or not has_java(sources):
             continue
@@ -546,7 +555,7 @@ def main() -> None:
     try:
         print(check())
     except Failure as exc:
-        print("ERROR:", " ".join(str(exc).splitlines()), file=sys.stderr)
+        print("ERROR: " + "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(exc)), file=sys.stderr)
         sys.exit(EXIT_FAILED)
 
 

@@ -389,13 +389,17 @@ path without one.
   that changes the depth, from which no `<relativePath>` reaches the parent
   for Maven, so it looked the parent up remotely and the project did not
   build anyway. Reach the pom only by its real path, in `<modules>` and in
-  any `<relativePath>`. A link at the same depth as its target still passes;
-- layouts Maven fails on, possibly after a remote lookup: a module listed a
-  second time through a symlink, and one parent reached by two paths
-  (through a symlink, or as two files with one groupId, artifactId and
-  version), which Maven reads locally by the first path only. Reach each by
-  one path, its real one;
-- a broken rule in a pom `main` did not read: one only a
+  any `<relativePath>`. A link at the same depth as its target still passes
+  this rule;
+- a module listed a second time through a symlink, which Maven fails on when
+  both listings are built, possibly after a remote lookup. List it once, by
+  its real path;
+- one parent that two poms' `<parent>` elements write with the same groupId,
+  artifactId and version and reach by two paths (through a symlink, or as
+  two files): when both are built, Maven reads it locally by the first path
+  only and looks it up in a repository for the other. Point every
+  `<relativePath>` asking for it at one file, by its real path;
+- a broken rule in a pom `parent_check` did not read: one only a
   `<parent><relativePath>` reaches, such as an intermediate parent that no
   `<modules>` lists, or one a `<module>` names with a backslash, which Maven
   reads as a slash. Every rule for project poms now applies to it, and
@@ -421,9 +425,10 @@ path without one.
   directory literally.
 
 `parent_check` now trims a pom's text as Maven does, removing only spaces,
-tabs and line breaks, so a value with another blank, such as a non-breaking
-space before a `<relativePath>`, now fails as it does in Maven, where it
-made Maven look devkit's parent up remotely. Delete it.
+tabs and line breaks, so a non-breaking space in a devkit `<parent>` (before
+its `<relativePath>`, which made Maven look the parent up remotely) or in a
+NullAway value now fails. Delete it. Of a duplicated `<properties>` entry it
+now reads the last, as Maven does.
 
 ### Upgrading from v0.11.x
 
