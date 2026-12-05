@@ -422,6 +422,58 @@ wrapper's now come last and win. Drop any such argument it passes. `MVN_CMD`
 also refuses a `--` among its arguments or in `MAVEN_ARGS`. Builds on Linux
 arm64 and on Intel macOS now verify brotli4j's per-platform native too.
 
+Every Java target now refuses a project path that contains a backslash,
+before Maven runs: the Java build read it as a path separator, so it
+compiled nothing, ran no test and still passed. Move such a checkout to a
+path without one.
+
+`parent_check` refuses more before Maven runs:
+
+- a pom that inherits a devkit parent from a directory behind a symlink
+  that changes the depth, from which no `<relativePath>` reaches the parent
+  for Maven, so it looked the parent up remotely and the project did not
+  build anyway. Reach the pom only by its real path, in `<modules>` and in
+  any `<relativePath>`. A link at the same depth as its target still passes
+  this rule;
+- a module listed a second time through a symlink, which Maven fails on when
+  both listings are built, possibly after a remote lookup. List it once, by
+  its real path;
+- one parent that two poms' `<parent>` elements write with the same groupId,
+  artifactId and version and reach by two paths (through a symlink, or as
+  two files): when both are built, Maven reads it locally by the first path
+  only and looks it up in a repository for the other. Point every
+  `<relativePath>` asking for it at one file, by its real path;
+- a broken rule in a pom `parent_check` did not read: one only a
+  `<parent><relativePath>` reaches, such as an intermediate parent that no
+  `<modules>` lists, or one a `<module>` names with a backslash, which Maven
+  reads as a slash. Every rule for project poms now applies to it, and
+  through a parent only a `<relativePath>` reaches, no project pom may set a
+  version that a derived parent inherited through it owns. Fix what the
+  message names, as for any other project pom;
+- a module whose main sources lie in none of the packages
+  `nullaway.annotated.packages` names (by default the groupId), so that
+  NullAway checked none of its code. Set `<nullaway.annotated.packages>` in
+  `<properties>`, not a profile's, to the package prefix of the code; a `-D`
+  value is not read. NullAway then checks that code for the first time, so
+  expect its errors to fail the build until they are fixed, and run
+  `make clean` once so a stale `target/` does not hide them. Naming only a
+  subpackage at first lets the check pass while the rest is adopted. A
+  module whose `module-info.java`, or a `package-info.java` beside a class
+  of its package, declares `@NullMarked` is exempt, as NullAway checks that
+  code anyway. Only `src/main/java` is read;
+- whitespace in `nullaway.annotated.packages` or
+  `nullaway.excluded.field.annotations`, which Error Prone read as flags of
+  its own. Separate the names by commas only;
+- a `<module>` holding a property (`${…}`), which Maven expands but
+  `parent_check` skipped, with every pom below it. Name the module's
+  directory literally.
+
+`parent_check` now trims a pom's text as Maven does, removing only spaces,
+tabs and line breaks, so a non-breaking space in a devkit `<parent>` (before
+its `<relativePath>`, which made Maven look the parent up remotely) or in a
+NullAway value now fails. Delete it. Of a duplicated `<properties>` entry it
+now reads the last, as Maven does.
+
 ### Upgrading from v0.11.x
 
 The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its

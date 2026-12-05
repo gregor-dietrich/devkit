@@ -182,9 +182,18 @@
 #          without devkit's parent, on a JDK other than JAVA_VERSION
 #          (test too) and on a Maven outside devkit.maven.range, and on a
 #          parent version that differs from the pin, and lint to fail on the
-#          latter too, before Maven runs. Expect test of a java-multimodule
-#          copy without core's tests to fail naming core, with ONLY=core and
-#          under every enforcer.* switch too, and coverage of it likewise; to
+#          latter too, before Maven runs. Expect make test in a directory
+#          whose name holds a backslash to fail before Maven, and the pinned
+#          Maven to resolve devkit's parent where parent_check lets it
+#          pass, and not where it refuses it, naming the symlinked
+#          directory, on six layouts (a real module directory, four behind
+#          a symlinked directory, and a parent behind a symlinked
+#          relativePath), and Maven's model to read the local parent of
+#          seven layouts of one parent at one path or two where parent_check
+#          passes them, and not where it refuses them, naming the parent. Expect
+#          test of a java-multimodule copy without core's tests to fail
+#          naming core, with ONLY=core and under every enforcer.* switch too,
+#          and coverage of it likewise; to
 #          pass under maven.test.skip, jacoco.skip (TRUE too),
 #          jacoco.check.skip, a by-id skip of the coverage-data execution in
 #          core, and with a package-info.java as core's only source (its
@@ -1632,6 +1641,16 @@ nullaway_in_tests() {
   grep -qF '@SuppressWarnings("NullAway")' "$1/$2" && make_says pass "$1" lint "Lint checks completed."
 }
 
+# backslash_path: make test on a monolith copy whose directory name holds a backslash fails before Maven
+# runs, naming the character. The Java build read it as a path separator: it wrote a sibling bs/x/target,
+# compiled nothing and passed (#253).
+backslash_path() {
+  local dir="$work/bs\\x"
+  setup "$root/tests/fixtures/java-monolith" "$dir" &&
+    make_says fail "$dir" test "/bs\\x contains '\\'" &&
+    [[ ! -e $dir/target && ! -e $work/bs ]]
+}
+
 # javac_lint LINT SED PATTERN [NAME [PMD]]: SED's break of Greeter in a monolith copy fails make
 # lint on javac's LINT under -Werror, naming the file and position of the warning (mvn_checked.sh's
 # logger keys keep it under -q). Once the copy appends -Xlint:-LINT to its compilerArgs, as a module
@@ -2064,6 +2083,8 @@ negatives() {
   local parent_off_pin='/<parent>/,/<\/parent>/s|<version>[^<]*</version>|<version>0.0.0</version>|'
   negative parent-version check "devkit.toml pins" pom.xml "$parent_off_pin"
   negative parent-version-lint lint "devkit.toml pins" pom.xml "$parent_off_pin"
+  check "java-monolith: make test in a directory whose name holds a backslash fails before Maven, naming the character" \
+    backslash_path
   negative devkitw lint "cp .devkit/devkitw devkitw" devkitw '/^# devkitw revision/d'
   negative no-parent check "which devkit requires since v0.2.0" pom.xml '/<parent>/,/<\/parent>/d'
   negative java-version check "point JAVA_HOME at that JDK" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
@@ -2586,6 +2607,165 @@ sys.exit(f"{sys.argv[1]}: {errors} analysis errors") if errors != "0" else None'
   done
 }
 
+# devkit_pom REL ARTIFACT EXTRA: a pom devkit.fixture:ARTIFACT:1 inheriting devkit's parent by REL, EXTRA
+# before its end.
+devkit_pom() {
+  printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent>'
+  printf '<groupId>de.vptr.devkit</groupId><artifactId>devkit-parent</artifactId><version>%s</version>' "${tag#v}"
+  printf '<relativePath>%s</relativePath></parent><groupId>devkit.fixture</groupId><artifactId>%s</artifactId>' "$1" "$2"
+  printf '<version>1</version>%s</project>\n' "$3"
+}
+
+# symlinked_module_parent: the pinned Maven itself, offline with an empty local repository, resolves devkit's
+# parent from a symlinked directory where the path written from the location Maven reaches the pom at still
+# reaches it once the link is followed, which is parent_check's rule (#211); on these six layouts Maven and
+# parent_check agree: parent_check exits 0 exactly where Maven resolved the parent, and 14 where it did not, naming
+# the symlinked directory. Resolving gets past the parent, to the first plugin the empty repository lacks. The
+# layouts are a real module directory, a module that is a link at the same depth, a real module directory below a
+# link at the same depth, a module that is a link changing depth (by either path), and a parent of a module
+# reached through a symlinked relativePath. Uses $work/java-multimodule/.devkit, which the fixture loop links
+# earlier.
+symlinked_module_parent() {
+  local dir=$work/symlinked-module mvn layout name rel mod want out checked status
+  local parent=.devkit/java/parent/pom.xml
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  for layout in real:../$parent same:../$parent below:../../$parent deep-link:../$parent deep-real:../../$parent \
+    chain:../../../$parent; do
+    name=${layout%%:*} rel=${layout#*:} mod=mod want="Non-resolvable parent POM for devkit.fixture:mod:1"
+    rm -rf "$dir" "$dir.m2" && mkdir -p "$dir" "$dir.m2" &&
+      ln -s "$work/java-multimodule/.devkit" "$dir/.devkit" || return
+    case $name in
+      real)
+        mkdir "$dir/mod" || return
+        want=
+        ;;
+      same) mkdir "$dir/realmod" && ln -s realmod "$dir/mod" && want= || return ;;
+      below)
+        mkdir -p "$dir/real/mod" && ln -s real "$dir/lnk" || return
+        mod=lnk/mod want=
+        ;;
+      deep-*) mkdir -p "$dir/x/mod" && ln -s x/mod "$dir/mod" || return ;;
+      chain)
+        mkdir -p "$dir/a" "$dir/sub" "$dir/real/deep/mid" && ln -s ../real/deep/mid "$dir/sub/lnk" || return
+        mod=a want="Non-resolvable parent POM for devkit.fixture:mid:1"
+        printf '%s<groupId>devkit.fixture</groupId><artifactId>mid</artifactId><version>1</version>%s\n' \
+          '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent>' \
+          '<relativePath>../sub/lnk/pom.xml</relativePath></parent><artifactId>a</artifactId></project>' \
+          >"$dir/a/pom.xml" &&
+          devkit_pom "$rel" mid '' >"$dir/real/deep/mid/pom.xml" || return
+        ;;
+    esac
+    devkit_pom "$parent" root "<packaging>pom</packaging><modules><module>$mod</module></modules>" \
+      >"$dir/pom.xml" || return
+    [[ $name == chain ]] || devkit_pom "$rel" mod '' >"$dir/$mod/pom.xml" || return
+    printf '[devkit]\nversion = "%s"\n' "$tag" >"$dir/devkit.toml" || return
+    if out=$(cd "$dir" && "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate 2>&1); then
+      printf '%s\n%s: Maven passed offline with an empty local repository\n' "$out" "$name $rel"
+      return 1
+    fi
+    if [[ -n $want ]]; then
+      [[ $out == *"$want"* ]]
+    else
+      [[ $out != *"Non-resolvable parent POM"* && $out == *"could not be resolved"* ]]
+    fi || {
+      printf '%s\n%s: not the expected failure\n' "$out" "$name $rel"
+      return 1
+    }
+    status=0
+    checked=$(PROJECT_ROOT=$dir DEVKIT=$root python3 -I "$root/scripts/java/parent_check.py" 2>&1) || status=$?
+    if [[ $status != "$([[ -n $want ]] && echo 14 || echo 0)" ||
+      (-n $want && $checked != *"lies in or below a symlinked directory"*) ]]; then
+      printf 'Maven:\n%s\nparent_check (exit %s):\n%s\n%s: parent_check disagrees with Maven\n' \
+        "$out" "$status" "$checked" "$name $rel"
+      return 1
+    fi
+  done
+}
+
+# local_pom ARTIFACT REL PARENT-ARTIFACT PARENT-VERSION: a pom devkit.fixture:ARTIFACT:1 of packaging pom, asking for
+# the parent devkit.fixture:PARENT-ARTIFACT:PARENT-VERSION at REL.
+local_pom() {
+  printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent>'
+  printf '<groupId>devkit.fixture</groupId><artifactId>%s</artifactId><version>%s</version>' "$3" "$4"
+  printf '<relativePath>%s</relativePath></parent><artifactId>%s</artifactId><version>1</version>' "$2" "$1"
+  printf '<packaging>pom</packaging></project>\n'
+}
+
+# pom_in DIR: stdin is DIR's pom.xml.
+pom_in() { mkdir -p "$1" && cat >"$1/pom.xml"; }
+
+# parent_read_agreement: the pinned Maven itself, offline with an empty local repository, reads a parent in the
+# project by the first path asked under the parent's coordinates as the child writes them (groupId, artifactId and
+# version) and looks it up in a repository for the same coordinates at another path, which is parent_check's rule.
+# On these seven layouts Maven and parent_check agree: where Maven's model reads every parent locally (no
+# "Non-resolvable parent POM"; it gets to the reactor) parent_check exits 0, and where it does not parent_check
+# exits 14 and prints "reaches the parent". The layouts: a module's parent reached by two paths one through a
+# symlink, with a module of one of them listed before and after (w1, w1swap), a parent reached at one depth by two
+# paths one through a link (palias), two files holding one parent's coordinates (twocopies), the same range asked of
+# two such files (vrpass), and one parent asked as 1 and as [1,2), by a link to the file (vrref) and by a second
+# file (vrmix). Uses $work/java-multimodule/.devkit, which the fixture loop links earlier.
+parent_read_agreement() {
+  local dir=$work/parent-reads mvn layout name order out checked status want modules ask1 ask2 p2version
+  local up=../.devkit/java/parent/pom.xml
+  local -a listed
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  for layout in "w1:a m" "w1swap:m a" "palias:m1 m2" "twocopies:m1 m2" "vrpass:m1 m2" "vrref:m1 m2" "vrmix:m1 m2"; do
+    name=${layout%%:*} order=${layout#*:} want="Non-resolvable parent POM"
+    rm -rf "$dir" "$dir.m2" && mkdir -p "$dir" "$dir.m2" &&
+      ln -s "$work/java-multimodule/.devkit" "$dir/.devkit" || return
+    read -ra listed <<<"$order"
+    ask1=1 ask2=1 p2version=1
+    case $name in
+      vrpass) ask1='[1,2)' ask2='[1,2)' p2version=1.5 ;;
+      vrref | vrmix) ask2='[1,2)' want= ;;
+    esac
+    modules=$(printf '<module>%s</module>' "${listed[@]}")
+    case $name in
+      w1 | w1swap)
+        local_pom a ../p/pom.xml p 1 | pom_in "$dir/a" &&
+          local_pom m ../x/alink/pom.xml a 1 | pom_in "$dir/m" &&
+          devkit_pom "$up" p '<packaging>pom</packaging>' | pom_in "$dir/p" &&
+          mkdir "$dir/x" && ln -s ../a "$dir/x/alink" && ln -s ../p "$dir/x/p" || return
+        ;;
+      palias)
+        devkit_pom "$up" a '<packaging>pom</packaging>' | pom_in "$dir/a" &&
+          local_pom m1 ../a/pom.xml a 1 | pom_in "$dir/m1" &&
+          local_pom m2 ../alink/pom.xml a 1 | pom_in "$dir/m2" && ln -s a "$dir/alink" || return
+        ;;
+      twocopies | vrpass | vrmix)
+        devkit_pom "$up" p '<packaging>pom</packaging>' | pom_in "$dir/p1" &&
+          devkit_pom "$up" p '<packaging>pom</packaging>' | sed "s|<version>1</version>|<version>$p2version</version>|" |
+          pom_in "$dir/p2" &&
+          local_pom m1 ../p1/pom.xml p "$ask1" | pom_in "$dir/m1" &&
+          local_pom m2 ../p2/pom.xml p "$ask2" | pom_in "$dir/m2" || return
+        ;;
+      vrref)
+        devkit_pom "$up" p '<packaging>pom</packaging>' | pom_in "$dir/p" &&
+          local_pom m1 ../p/pom.xml p "$ask1" | pom_in "$dir/m1" &&
+          local_pom m2 ../plink/pom.xml p "$ask2" | pom_in "$dir/m2" && ln -s p "$dir/plink" || return
+        ;;
+    esac
+    devkit_pom "${up#../}" root "<packaging>pom</packaging><modules>$modules</modules>" >"$dir/pom.xml" || return
+    printf '[devkit]\nversion = "%s"\n' "$tag" >"$dir/devkit.toml" || return
+    out=$(cd "$dir" && "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate 2>&1) || true
+    if [[ -n $want ]]; then
+      [[ $out == *"$want"* ]]
+    else
+      [[ $out != *"Non-resolvable parent POM"* && $out == *"Reactor Build Order"* ]]
+    fi || {
+      printf '%s\n%s: not the expected Maven model result\n' "$out" "$name"
+      return 1
+    }
+    status=0
+    checked=$(PROJECT_ROOT=$dir DEVKIT=$root python3 -I "$root/scripts/java/parent_check.py" 2>&1) || status=$?
+    if [[ $status != "$([[ -n $want ]] && echo 14 || echo 0)" || (-n $want && $checked != *"reaches the parent"*) ]]; then
+      printf 'Maven:\n%s\nparent_check (exit %s):\n%s\n%s: parent_check disagrees with Maven\n' \
+        "$out" "$status" "$checked" "$name"
+      return 1
+    fi
+  done
+}
+
 # no_warning_lines DIR TARGET...: none of the logs of DIR's passing TARGETs holds a [WARNING] line.
 # Under -q such a line is a finding the two loggers mvn_checked.sh raises let through, or noise to fix.
 no_warning_lines() {
@@ -2619,6 +2799,10 @@ java_part() {
     analyzer_version "$work/java-monolith/target/spotbugsXml.xml"
   check "java-multimodule: every module's SpotBugs run reports no analysis error" \
     no_analysis_errors "$work/java-multimodule" core app
+  check "parent: the pinned Maven and parent_check agree on whether devkit's parent resolves from six layouts, a real module directory, four behind a symlinked directory and a parent behind a symlinked relativePath" \
+    symlinked_module_parent
+  check "parent: the pinned Maven's model and parent_check agree on whether a parent in the project is read locally, on seven layouts of one parent at one path or two" \
+    parent_read_agreement
   check "java-monolith: the parent's UTF-8 source and report encoding reach a fixture that sets neither" \
     source_encoding "$work/java-monolith"
   check "java-monolith: make test with the integration tests on passes, the parent's quarkus.jacoco.report=false reaching failsafe too" \
