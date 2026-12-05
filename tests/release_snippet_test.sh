@@ -304,7 +304,8 @@ case_replace_refs() { # replace refs do not change what HEAD holds: the key, the
     "$root/java/parent/pom.xml" >"$work/pom9"
   g replace "$(g rev-parse HEAD:java/parent/pom.xml)" "$(g hash-object -w "$work/pom9")"
   st=$(g status --porcelain) && [[ -z $st ]] || return 1
-  g show HEAD:java/parent/pom.xml | grep -q '<version>9.9.9</version>' || return 1
+  # no `| grep -q`: its early exit SIGPIPEs git show, which pipefail turns into a failed premise
+  [[ $(g show HEAD:java/parent/pom.xml) == *'<version>9.9.9</version>'* ]] || return 1
   run
   tagged
 }
