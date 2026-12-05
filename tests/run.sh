@@ -2776,11 +2776,11 @@ dev_mode() {
       # The dev JVM: the one java below Maven that is not Maven's own JVM (plexus-classworlds' launcher).
       tree=$(descendants "$pid")
       for p in $tree; do
-        c=$(ps -o comm= -p "$p")
-        [[ ${c##*/} == java && $(ps -o args= -p "$p") != *org.codehaus.plexus.classworlds* ]] && jvm+=("$p")
+        c=$(ps -ww -o comm= -p "$p")
+        [[ ${c##*/} == java && $(ps -ww -o args= -p "$p") != *org.codehaus.plexus.classworlds* ]] && jvm+=("$p")
       done
       ((${#jvm[@]} == 1)) || stuck "${#jvm[@]} dev JVMs below Maven (${jvm[*]}) where one is expected"
-      out=$("$want" "$(ps -o args= -p "${jvm[0]}")" 2>&1) || { printf '%s\n' "$out"; stuck "the dev JVM on $module is wrong"; }
+      out=$("$want" "$(ps -ww -o args= -p "${jvm[0]}")" 2>&1) || { printf '%s\n' "$out"; stuck "the dev JVM on $module is wrong"; }
       out=$(make_out "$dir" kill) || { printf '%s\n' "$out"; stuck "make kill failed"; }
       # make kill may match nothing and exit 0: bound the wait by the same deadline.
       while kill -0 "$pid" 2>/dev/null; do

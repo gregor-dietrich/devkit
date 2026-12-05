@@ -2,17 +2,36 @@
 
 set -euo pipefail
 
+# The PWD a recipe inherits is the path the user ran make from, which may be the other form of a
+# symlinked checkout.
+inherited_pwd=${PWD:-}
 # An empty PROJECT_ROOT would match every process below.
 cd "${PROJECT_ROOT:?}"
 
+# The project's directory as PROJECT_ROOT, physically and as the inherited PWD: each that is
+# absolute and names this directory (a relative one would match any argument naming that path).
+roots=()
+for root in "$PROJECT_ROOT" "$(pwd -P)" "$inherited_pwd"; do
+    [[ $root == /* && $root -ef . ]] || continue
+    roots+=("$root")
+done
+
 # pids of this project's Quarkus and Maven processes: JVMs whose command line names the project
-# directory or a path inside it (-Dmaven.multiModuleProjectDirectory, target/ jars, ...). JVMs
-# only, so an editor or shell with the project open survives.
+# directory or a path inside it (-Dmaven.multiModuleProjectDirectory, target/ jars, ...) after a
+# word, = or : boundary, in any of $roots. JVMs only, so an editor or shell with the project open
+# survives. ps -ww: ps may cut its column to a terminal width (procps only when COLUMNS is set).
 project_pids() {
-    local pid comm
+    local pid comm args root
     for pid in $(pgrep -f 'quarkus|maven' || :); do
-        comm=$(ps -o comm= -p "$pid" || :)
-        [[ ${comm##*/} == java && "$(ps -o args= -p "$pid" || :) " == *"$PROJECT_ROOT"[/\ ]* ]] && echo "$pid"
+        comm=$(ps -ww -o comm= -p "$pid" || :)
+        [[ ${comm##*/} == java ]] || continue
+        args=" $(ps -ww -o args= -p "$pid" || :) "
+        for root in "${roots[@]}"; do
+            if [[ $args == *[\ =:]"$root"[/\ ]* ]]; then
+                echo "$pid"
+                break
+            fi
+        done
     done
     return 0
 }
