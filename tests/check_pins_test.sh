@@ -183,6 +183,10 @@ project compose.yaml "services:" "  app:" "    build:" "      dockerfile_inline:
 expect "an inline Dockerfile fails" 1 "compose.yaml:4: live line 'dockerfile_inline: |'" "$unread"
 project compose.yaml "services:" $'  db:\xe2\x80\xa8    image: postgres:18' # U+2028 in UTF-8
 expect "a line holding U+2028 fails" 1 "compose.yaml:2: live line" "$unread"
+project compose.yaml "services:" $'  db:\xc2\x85    image: postgres:18' # U+0085 in UTF-8
+expect "a line holding U+0085 fails" 1 "compose.yaml:2: live line" "$unread"
+project compose.yaml "services:" $'  db:\xe2\x80\xa9    image: postgres:18' # U+2029 in UTF-8
+expect "a line holding U+2029 fails" 1 "compose.yaml:2: live line" "$unread"
 step '- run: echo "image: x"' "# - uses: actions/checkout@v4"
 expect "a key inside a string and a commented key are not read" 0 "1 workflow,"
 
@@ -241,6 +245,14 @@ dockerfile "FROM scratch" "RUN <<EOF" "echo hi" "EOF"
 expect "a heredoc fails" 1 "Dockerfile:2: live line 'RUN <<EOF'" "$unread"
 dockerfile "FROM \\" "  alpine:3.20$digest"
 expect "a continued FROM fails" 1 "Dockerfile:1: live line" "$unread"
+dockerfile "FROM alpine:3.20$digest" "FR\\" "OM busybox:1.36"
+expect "a FROM keyword split by a continuation fails" 1 "Dockerfile:2: live line 'FROM busybox:1.36'" "$unread"
+dockerfile "FROM --platform linux/amd64 alpine:3.20$digest"
+expect "a FROM with a bare --flag fails" 1 "Dockerfile:1: live line" "$unread"
+dockerfile "FROM alpine:3.20$digest AS build extra"
+expect "a FROM with extra words fails" 1 "Dockerfile:1: live line" "$unread"
+dockerfile "FROM scratch" 'COPY --from=alp\ine:3 /a /a'
+expect "a COPY --from= value holding a backslash fails" 1 "Dockerfile:2: live line 'COPY --from=alp\\\\ine:3 /a /a'" "$unread"
 project
 printf '%s\n%s' "FROM scratch" "\\" >"$repo/Dockerfile" # no newline after the backslash
 expect "a lone backslash at the end of a Dockerfile fails" 1 "Dockerfile:2: live line ''" "$unread"
