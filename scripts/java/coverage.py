@@ -6,6 +6,21 @@ import sys
 from typing import Dict, List, Tuple
 
 COLUMNS = ["PACKAGE", "CLASS", "LINE_MISSED", "LINE_COVERED", "BRANCH_MISSED", "BRANCH_COVERED"]
+COUNTERS = COLUMNS[2:]
+
+
+def row_error(row: Dict[str, str | None]) -> str | None:
+    """Why the report cannot read a CSV row (a column it reads missing, a counter not an integer)."""
+    for column in COLUMNS:
+        value = row[column]
+        if value is None:  # csv.DictReader's restval for a row shorter than the header
+            return f"has no {column} value"
+        if column in COUNTERS:
+            try:
+                int(value)
+            except ValueError:
+                return f"has a non-integer {column}: {value!r}"
+    return None
 
 
 def get_module_from_path(csv_path: str) -> str:
@@ -92,17 +107,25 @@ def main() -> None:
         if module not in module_rows:
             module_rows[module] = []
         try:
-            with open(csv_path, "r") as file:
+            with open(csv_path, "r", encoding="utf-8") as file:  # the parent's project.reporting.outputEncoding
                 reader = csv.DictReader(file)
                 missing = [c for c in COLUMNS if c not in (reader.fieldnames or [])]
                 if missing:
                     print(f"Error: {csv_path} is missing expected JaCoCo columns: {', '.join(missing)}")
                     sys.exit(1)
-                csv_data = list(reader)
+                csv_data = []
+                for row in reader:
+                    if error := row_error(row):
+                        print(f"Error: {csv_path}:{reader.line_num} {error}")
+                        sys.exit(1)
+                    csv_data.append(row)
                 rows.extend(csv_data)
                 module_rows[module].extend(csv_data)
         except FileNotFoundError:
             print(f"Warning: CSV file not found: {csv_path}")
+        except (UnicodeDecodeError, csv.Error) as error:
+            print(f"Error: {csv_path} cannot be read as a JaCoCo CSV: {error}")
+            sys.exit(1)
 
     if not rows:
         print("Error: No coverage data found.")

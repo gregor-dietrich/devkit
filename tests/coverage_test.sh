@@ -135,6 +135,23 @@ module blank && : >"$work/blank/$csv"
 expect "a 0-byte CSV fails, listing every column" 1 \
   "Error: blank/$csv is missing expected JaCoCo columns: PACKAGE, CLASS, LINE_MISSED, LINE_COVERED, BRANCH_MISSED, BRANCH_COVERED" blank
 no_report "a 0-byte CSV writes no report"
+module badint 'p,com.a,Ok,0,10,0,0,0,10,0,1,0,1' 'p,com.a,Foo,4,16,1,3,x,8,1,3,0,2'
+expect "a non-integer counter fails, naming the CSV, the line, the column and the value" 1 \
+  "Error: badint/$csv:3 has a non-integer LINE_MISSED: 'x'" badint
+no_report "a non-integer counter writes no report"
+module short 'p,com.a,Foo,4,16,1,3'
+expect "a row shorter than the header fails, naming the CSV, the line and a missing column" 1 \
+  "Error: short/$csv:2 has no LINE_MISSED value" short
+no_report "a row shorter than the header writes no report"
+module blankline '' 'p,com.a,Foo,4,16,1,3,x,8,1,3,0,2'
+expect "a blank line before a bad row leaves the row's own line in the message" 1 \
+  "Error: blankline/$csv:3 has a non-integer LINE_MISSED: 'x'" blankline
+module badbytes $'p,com.\xff,Foo,4,16,1,3,2,8,1,3,0,2'
+expect "a CSV that is not UTF-8 fails, naming the CSV" 1 "Error: badbytes/$csv cannot be read as a JaCoCo CSV" badbytes
+no_report "a CSV that is not UTF-8 writes no report"
+module huge '"p,' && head -c 200000 /dev/zero | tr '\0' a >>"$work/huge/$csv"
+expect "a field larger than the csv module's limit fails, naming the CSV" 1 "Error: huge/$csv cannot be read as a JaCoCo CSV" huge
+no_report "a field larger than the csv module's limit writes no report"
 expect "no CSV at all fails the same way" 1 "Error: No coverage data found." missing
 no_report "no CSV at all writes no report"
 
