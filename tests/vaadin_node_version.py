@@ -15,7 +15,8 @@ against the listing, reads DEFAULT_NODE_VERSION from its FrontendTools class wit
 unless that is vaadin.node.version. A missing property, listing, jar or constant fails it; it never
 passes without comparing the two values. It runs javap on a private copy of the bytes it verified.
 
-tests/run.sh's inline checks and tests/vaadin_dev_keys.py import from this module.
+tests/run.sh's inline checks, tests/vaadin_dev_keys.py and tests/jboss_sinks_current.py import from
+this module.
 """
 
 import hashlib

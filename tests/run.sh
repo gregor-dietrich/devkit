@@ -29,7 +29,8 @@
 #          tests/uv_project_test.sh, tests/get_uv_test.sh,
 #          tests/pinned_maven_test.sh, tests/mvn_checked_test.sh,
 #          tests/formatter_lockfile_test.sh, tests/vaadin_node_version_test.sh,
-#          tests/vaadin_dev_keys_test.sh, tests/sealed_dir_test.sh,
+#          tests/vaadin_dev_keys_test.sh, tests/jboss_sinks_current_test.sh,
+#          tests/sealed_dir_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
@@ -263,6 +264,12 @@
 #          after the fixtures ran, its SHA-256 verified;
 #          tests/vaadin_node_version.py), and the check to fail on a copy with
 #          another Node version, naming both.
+#          Expect java/config/findsecbugs-crlf-jboss-logging.txt to be what
+#          scripts/java/jboss_logging_sinks.py generates from the
+#          jboss-logging and quarkus-core jars the committed checksums list
+#          (in ~/.m2 after the fixtures ran, their SHA-256 verified;
+#          tests/jboss_sinks_current.py), and the check to fail on a copy
+#          without a line, naming it and the regeneration command.
 #          Expect help:evaluate with -Dnative on java-quarkus' api to show the
 #          Quarkus parent's native profile (skipITs false,
 #          quarkus.native.enabled true) and a module's own skipITs to win over
@@ -538,6 +545,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "formatter_lockfile tests" "$root/tests/formatter_lockfile_test.sh"
   check "vaadin_node_version tests" "$root/tests/vaadin_node_version_test.sh"
   check "vaadin_dev_keys tests" "$root/tests/vaadin_dev_keys_test.sh"
+  check "jboss_sinks_current tests" "$root/tests/jboss_sinks_current_test.sh"
   check "parent_check tests" "$root/tests/parent_check_test.sh"
   check "check_pins tests" "$root/tests/check_pins_test.sh"
   check "check_decisions tests" "$root/tests/check_decisions_test.sh"
@@ -2603,6 +2611,10 @@ java_part() {
     vaadin_node_version
   check "vaadin parent: the Node version check rejects another vaadin.node.version, naming both" \
     vaadin_node_reject
+  check "parent: findsecbugs-crlf-jboss-logging.txt is what jboss_logging_sinks.py generates from the jboss-logging and quarkus-core jars the committed checksums list, their SHA-256 verified" \
+    sink_file_current
+  check "parent: the sink file check rejects a stale copy, naming the missing line and the regeneration command" \
+    sink_file_stale
   check "java-quarkus: -Dnative activates the Quarkus parent's native profile on api: skipITs false, quarkus.native.enabled true" \
     native_active
   check "java-quarkus: a module's own skipITs wins over the native profile's, which still enables the native build" \
@@ -2658,6 +2670,26 @@ vaadin_node_reject() {
     return 1
   fi
   [[ $out == *"vaadin.node.version is v0.0.0, but flow-build-tools "*" defaults to v"* ]] || { printf '%s\n' "$out"; return 1; }
+}
+
+# sink_file_current [FILE]: FILE (default java/config/findsecbugs-crlf-jboss-logging.txt) is what
+# jboss_logging_sinks.py generates from the jboss-logging and quarkus-core jars checksums.sha256 lists. The
+# helper verifies both jars' hashes and fails naming the lines each side lacks and the regeneration command.
+sink_file_current() {
+  python3 -I -X pycache_prefix="$work/pycache" "$root/tests/jboss_sinks_current.py" "$root/java/checksums/checksums.sha256" \
+    "$HOME/.m2/repository" "${1:-$root/java/config/findsecbugs-crlf-jboss-logging.txt}"
+}
+
+# sink_file_stale: sink_file_current fails on a copy of the sink file without its first line, naming that line as
+# one only the generated set has, and the regeneration command.
+sink_file_stale() {
+  local file=$root/java/config/findsecbugs-crlf-jboss-logging.txt copy=$work/sink-file-stale.txt out
+  tail -n +2 "$file" >"$copy" && ! cmp -s "$copy" "$file" || return
+  if out=$(sink_file_current "$copy" 2>&1); then
+    echo "sink_file_current passed without the first line"
+    return 1
+  fi
+  [[ $out == *"regenerate it with:"* && $out == *"+ $(head -n 1 "$file")"* ]] || { printf '%s\n' "$out"; return 1; }
 }
 
 # dev_jvm_args ARGS QUARKUS_POM [VAADIN_POM]: ARGS, the argument list of a dev JVM, holds the Quarkus parent's
