@@ -42,6 +42,46 @@ maven_pin() {
   echo "$s  org/apache/maven/apache-maven/$v/apache-maven-$v-bin.tar.gz"
 }
 
+# native_gaps FILE: the per-platform natives FILE (a trusted checksums file) lacks, as
+# groupId:artifactId:version, one per line, sorted. A per-platform native is an artifact whose id
+# ends in one of PLATFORMS (Linux and macOS, x86-64 and arm64: the platforms scripts/secrets.sh
+# pins gitleaks for, spelled as brotli4j's per-platform artifactIds); a build resolves only its own
+# platform's, through a profile its OS activates. For every group, id prefix and version FILE lists
+# one of, every platform's .jar and .pom is required. Fails, naming them, on a path that holds one
+# of WORDS (an operating system or architecture, in any case, after no letter or digit and before
+# no letter) but is no such native, and on a FILE that lists no such native at all.
+native_gaps() {
+  python3 -I -c 'import re, sys
+PLATFORMS = ("linux-x86_64", "linux-aarch64", "osx-x86_64", "osx-aarch64")
+WORDS = ("linux", "linux32", "linux64", "osx", "osx64", "mac", "macos", "macosx", "darwin", "windows", "win", "win32", "win64", "freebsd", "openbsd", "netbsd", "solaris", "sunos", "aix", "amd64", "x86_64", "x86-64", "aarch64", "aarch_64", "arm64", "ppc64le", "s390x", "riscv64", "x86", "x64", "i386", "i686", "arm", "armv7", "armhf", "armel", "ppc64", "sparcv9", "ios")
+seg = "[A-Za-z0-9_.-]+"
+platforms = "|".join(re.escape(p) for p in PLATFORMS)
+native = re.compile("(?P<g>" + seg + "(?:/" + seg + ")*)/(?P<p>[A-Za-z0-9_.-]*-)(?P<x>" + platforms + ")/(?P<v>" + seg + r")/(?P=p)(?P=x)-(?P=v)\.(?:jar|pom)")
+platform_word = re.compile("(?<![a-z0-9])(?:" + "|".join(re.escape(w) for w in WORDS) + ")(?![a-z])", re.I)
+with open(sys.argv[1]) as f:
+    paths = {line.split("  ", 1)[1] for line in f.read().splitlines() if "  " in line}
+families, stray = set(), []
+for path in sorted(paths):
+    match = native.fullmatch(path)
+    if match:
+        families.add((match["g"], match["p"], match["v"]))
+    elif platform_word.search(path):
+        stray.append(path)
+for path in stray:
+    print(path + " names an operating system or architecture but is no per-platform native of a platform devkit supports: record on a platform devkit supports, or teach native_gaps (scripts/lib/tree.sh) this shape", file=sys.stderr)
+if stray:
+    sys.exit(1)
+if not families:
+    sys.exit("the checksums file lists no per-platform native: record on a platform devkit supports, or, if the closure no longer has one, drop native_gaps (scripts/lib/tree.sh) and its checks")
+gaps = set()
+for g, p, v in families:
+    for x in PLATFORMS:
+        base = g + "/" + p + x + "/" + v + "/" + p + x + "-" + v
+        if base + ".jar" not in paths or base + ".pom" not in paths:
+            gaps.add(g.replace("/", ".") + ":" + p + x + ":" + v)
+print("\n".join(sorted(gaps)), end="\n" if gaps else "")' "$1"
+}
+
 # clean_env: unset what the caller's environment could use to steer a build, a git call or the JVM
 # (MAVEN_SKIP_RC, which leaves out ~/.mavenrc and /etc/mavenrc, is for the caller to export)
 clean_env() {

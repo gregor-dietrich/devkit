@@ -1671,7 +1671,8 @@ plus the closure of
 dependency-check's goals (recorded without an NVD key through the plugin's
 `help` goal; the closure its analysis downloads at run time, not through Maven,
 is not) and of the help and dependency plugins that `check_frontend_deps.py`
-runs. Each line is `<sha256>  <repository path>`. Maven's resolver checks every
+runs, and the other supported platforms' per-platform natives (below). Each
+line is `<sha256>  <repository path>`. Maven's resolver checks every
 artifact it resolves against the file, from a download or from the local
 repository, and fails the build on a mismatch, so a repository or mirror that
 serves other bytes for a listed coordinate, or a jar altered in the local
@@ -1689,12 +1690,19 @@ repository, fails the build with
   `trustedChecksumsSource.summaryFile` and `trustedChecksums` post-processor
   keys (SHA-256, basedir `$DEVKIT/java/checksums`, `originAware=false` so that a
   mirror cannot bypass the file, `scope=all` so that it covers every artifact)
-  on Maven's command line, and pins the post-processor's `record` to `false`, so
-  that a project cannot switch verification off through these keys (unlisted
-  code inside Maven still can, below). A command-line key beats
-  `MAVEN_ARGS` and `.mvn/maven.config`, so for these keys those calls ignore a
-  project's own setting. The wrapper fails closed when the file is missing or
-  empty. It also puts
+  last on Maven's command line, after the call's own arguments, and pins the
+  post-processor's `record` to `false`, so that neither a project nor a script
+  calling `MVN_CMD` can switch verification off through these keys (unlisted
+  code inside Maven still can, below). A command-line key beats `MAVEN_ARGS`
+  and `.mvn/maven.config`, and of two equal ones the last wins, so for these
+  keys and the JDK range those calls ignore a project's own setting and the
+  caller's. Nor can either take the keys out of Maven's options: a token in
+  double quotes right after the call's arguments ends an argument that opens a
+  double quote without closing it, which Maven would otherwise join the keys
+  into, and the wrapper refuses a `--` among the call's arguments or the words
+  of `MAVEN_ARGS` (split on whitespace alone, quotes stripped), after which
+  Maven would take the keys for goals. The wrapper
+  fails closed when the file is missing or empty. It also puts
   `org.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler` and
   `org.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd` at `warn` on the
   command line: `-q` alone keeps ERROR only, so a failing build would name
@@ -1723,7 +1731,10 @@ repository, fails the build with
     `LATEST`, `RELEASE`); none is in devkit's closure;
   - the deployment modules of a Quarkus extension a module uses, which run in
     Maven's JVM during `quarkus:build` and `quarkus:generate-code`: the file
-    lists only those devkit's fixtures use.
+    lists only those devkit's fixtures use;
+  - a per-platform native for a platform devkit does not support, and any
+    other dependency a profile adds only on a platform other than the one
+    `make maven-checksums` ran on.
 
   The file protects devkit's gate tooling at its pinned versions, not the
   project's dependency graph, and only while no unlisted code runs inside
@@ -1734,6 +1745,16 @@ repository, fails the build with
   extension or plugin the project adds, or a plugin the parent manages whose
   version the project overrides with a literal `<version>` can defeat
   verification of the listed tools too.
+- A per-platform native, an artifact whose id ends in the platform it is
+  built for and which a build resolves only for its own platform, through a
+  profile the build machine's OS activates (brotli4j's `native-<os>-<arch>`),
+  is listed, `.jar` and `.pom`, for every platform devkit supports (Linux and
+  macOS, on x86-64 and arm64) once the recording resolves it for its own.
+  `make maven-checksums` resolves the other platforms' by name, so the
+  natives the file lists do not depend on where it is recorded. It fails on
+  a recorded path that names an operating system or architecture in a word
+  `scripts/lib/tree.sh` lists but is no such native, and on a recording
+  without any such native.
 - The hashes are trust on first use: whatever Maven Central served over
   https when `make maven-checksums` ran. They detect a later substitution by
   a mirror, a proxy or the local repository, not an artifact that was
@@ -1771,8 +1792,9 @@ repository, fails the build with
   plugin, plugin dependency and annotation processor the parents pin,
   every imported BOM's `.pom` and the build extension jars, for
   the two plugins of `check_frontend_deps.py` and the two Vaadin jars it
-  reads, and for the pinned Maven. It
-  is no consumer's to edit.
+  reads, and for the pinned Maven; they also fail when it lists a
+  per-platform native for fewer platforms than devkit supports, or lists
+  none. It is no consumer's to edit.
 
 ## uv projects
 

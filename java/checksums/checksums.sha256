@@ -3,10 +3,14 @@
 7f4f1dfa0bd70d26a1ecee6338595708b0d6f1711c2bb81520d3d4c94634f76f  com/aayushatharva/brotli4j/brotli4j-parent/1.24.0/brotli4j-parent-1.24.0.pom
 cd0ac4425d2c8449723c93d66ec4379faf1093eb6609ede83e49947f90a772e8  com/aayushatharva/brotli4j/brotli4j/1.24.0/brotli4j-1.24.0.jar
 9ac294e9b245a630307bb4678d8cac54fd6348e6c52629eac8d8334e1c3550ea  com/aayushatharva/brotli4j/brotli4j/1.24.0/brotli4j-1.24.0.pom
+25a03e939aba702375563c9248797cc9c76480b91dbd92dfe4a21fc51ce0ffdf  com/aayushatharva/brotli4j/native-linux-aarch64/1.24.0/native-linux-aarch64-1.24.0.jar
+90afa5e7f7c1f991ff55e633c9126c67c6509e8a3042e97cda37cb766f56f1b5  com/aayushatharva/brotli4j/native-linux-aarch64/1.24.0/native-linux-aarch64-1.24.0.pom
 49e5c5bcefb2d4247d3a2859d15ae90086b4c4089e08f2a560b8ac011e61ab06  com/aayushatharva/brotli4j/native-linux-x86_64/1.24.0/native-linux-x86_64-1.24.0.jar
 54477ab590d14aa72cfc4def9d985966b3385d4ef09fbde1ae19ed60216c63d1  com/aayushatharva/brotli4j/native-linux-x86_64/1.24.0/native-linux-x86_64-1.24.0.pom
 e005668daaf6dfaa1d23b6960ab0256ca989e536c1925c4e6478769841f89aad  com/aayushatharva/brotli4j/native-osx-aarch64/1.24.0/native-osx-aarch64-1.24.0.jar
 6bd67e867c0b92bb52bd022da7404a3b4ccccd0355e610e184dd5b8694b58848  com/aayushatharva/brotli4j/native-osx-aarch64/1.24.0/native-osx-aarch64-1.24.0.pom
+adf6e516de53d6c9836759eaf52e9b9cb2c1faca2897cdb8019219d27a72b2c1  com/aayushatharva/brotli4j/native-osx-x86_64/1.24.0/native-osx-x86_64-1.24.0.jar
+4af561fda479d632a3820d5b079c720d4237399f59a66b6694415990dea90860  com/aayushatharva/brotli4j/native-osx-x86_64/1.24.0/native-osx-x86_64-1.24.0.pom
 fb9fb9fdb4206e80fec22c1b5a101f9f09a3b2fea27636f27f86caaa32effd3a  com/aayushatharva/brotli4j/natives/1.24.0/natives-1.24.0.pom
 2fee8a977d617c4904f3260eca8a294927ec5364026478f82014484e96e8bfa5  com/aayushatharva/brotli4j/service/1.24.0/service-1.24.0.jar
 1f4c593821803c7fcabb8c85213ac8b0ae12c29c8ef3fe34303302aa60d2c9cc  com/aayushatharva/brotli4j/service/1.24.0/service-1.24.0.pom
