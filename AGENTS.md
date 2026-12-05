@@ -83,6 +83,13 @@ break a gate silently.
   pushes the tag every wrapper trusts, and `tests/release_snippet_test.sh`,
   which runs it; and
   `.gitea/workflows/`.
+- A closure bump that changes nothing but its `package-lock.json`,
+  regenerated as the README's "Gating devkit itself" prescribes, takes a
+  `quick` `/agent-kit:ai-review` instead. Its one reviewer reads, from the
+  npm tarballs whose sha512 matches the lockfile, the diff of every package
+  whose version moves and the whole of any package it adds: the 24-hour
+  cutoff, npm's integrity check and `npm ci --ignore-scripts` cover the
+  rest, and what is left is whether that code belongs in the closure.
 
 ## Gates
 
