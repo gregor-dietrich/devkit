@@ -50,10 +50,10 @@ t "4 025 fails, launcher not run" rejects '025'
 t "5 an unstripped '25 ' fails, quoted in the message" rejects '25 '
 t "6 a trailing comment on the Makefile's JAVA_VERSION line reaches the script as 25" strips_comment
 
-# logger_call EXPECT MAVEN_ARGS ARG...: with MAVEN_ARGS set for the call, the launcher gets exactly
+# argv_is EXPECT MAVEN_ARGS ARG...: with MAVEN_ARGS set for the call, the launcher gets exactly
 # the logger keys (yes) or none (no), then ARG..., then the token that closes a double quote ARG...
 # left open, then the resolver keys and the JDK range in their order, which thus win over ARG...
-logger_call() {
+argv_is() {
   local expect=$1 margs=$2 loggers=() trailing
   shift 2
   [[ $expect == no ]] || loggers=(
@@ -82,16 +82,16 @@ refuses_dashdash() {
   MAVEN_ARGS=$margs run 25 "$script" "$@"
   [[ $rc == 1 && $err == *"refuses --"* && ! -s $LOG ]]
 }
-t "7 a plain call passes both logger keys, its arguments, the resolver keys and the JDK range, in that order" logger_call yes '' compile
-t "8 -X in the arguments passes neither logger key" logger_call no '' -X compile
-t "9 --debug in the arguments passes neither logger key" logger_call no '' --debug compile
-t "10 MAVEN_ARGS='-B -X' passes neither logger key" logger_call no '-B -X' compile
-t "11 -Xmx1g in MAVEN_ARGS is not -X: both logger keys passed" logger_call yes '-Xmx1g' compile
-t "12 -XX and -Xfoo arguments are not -X: both logger keys passed" logger_call yes '' -XX -Xfoo compile
-t "13 a call's own resolver keys and JDK range come before the wrapper's, which win" logger_call yes '' \
+t "7 a plain call passes both logger keys, its arguments, the resolver keys and the JDK range, in that order" argv_is yes '' compile
+t "8 -X in the arguments passes neither logger key" argv_is no '' -X compile
+t "9 --debug in the arguments passes neither logger key" argv_is no '' --debug compile
+t "10 MAVEN_ARGS='-B -X' passes neither logger key" argv_is no '-B -X' compile
+t "11 -Xmx1g in MAVEN_ARGS is not -X: both logger keys passed" argv_is yes '-Xmx1g' compile
+t "12 -XX and -Xfoo arguments are not -X: both logger keys passed" argv_is yes '' -XX -Xfoo compile
+t "13 a call's own resolver keys and JDK range come before the wrapper's, which win" argv_is yes '' \
   -Daether.artifactResolver.postProcessor.trustedChecksums=false \
   -Daether.artifactResolver.postProcessor.trustedChecksums.record=true '-Ddevkit.jdk.range=[1,2)' compile
-t "14 an argument opening a double quote is passed as is, the closing token after it" logger_call yes '' compile '"-Dx=a' 'b"'
+t "14 an argument opening a double quote is passed as is, the closing token after it" argv_is yes '' compile '"-Dx=a' 'b"'
 t "15 -- among the arguments is refused" refuses_dashdash '' compile --
 t "16 a quoted \"--\" among the arguments is refused" refuses_dashdash '' compile '"--"'
 t "17 -- in MAVEN_ARGS, quoted as the launcher unquotes it, is refused" refuses_dashdash "-B '--'" compile

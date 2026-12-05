@@ -90,7 +90,9 @@
 #          maven-checksums (the Vaadin BOM's .pom and plugin jar included),
 #          that every per-platform native it lists (brotli4j's
 #          native-<os>-<arch>) is listed, .jar and .pom, for every platform
-#          devkit supports (tests/native_gaps_test.sh tests that check),
+#          devkit supports, and that it lists at least one, and that a file
+#          without one platform's native, or without any, is rejected
+#          (tests/native_gaps_test.sh tests native_gaps itself),
 #          that a derived parent redefining any property of an earlier
 #          parent but the two hooks (devkit.spotbugs.filters and
 #          devkit.pmd.ruleset) is rejected (its ${...} resolve against the
@@ -160,8 +162,9 @@
 #          no earlier .coverage.md, the multimodule copy reporting core alone
 #          and ignoring an earlier failing test report); then alter the compiler plugin's jar in a copy's local
 #          repository (read-through to ~/.m2 otherwise) and expect lint, and
-#          mvn_checked.sh with the resolver's keys among its own arguments,
-#          to fail on a checksum mismatch (java/checksums), and
+#          mvn_checked.sh with the resolver's keys or an unclosed double
+#          quote among its own arguments, to fail on a checksum mismatch
+#          (java/checksums), and
 #          break copies of the monolith
 #          (format, a shared and a project checkstyle rule, the project
 #          rule's suppression, coverage, a failing test under make coverage,
@@ -753,8 +756,12 @@ shell_part() {
   check "parent: the checksums check rejects a file without the plugins check_frontend_deps.py runs" \
     checksums_reject '/\/maven-help-plugin\/.*\.jar$/d;/\/maven-dependency-plugin\/.*\.jar$/d' \
     "maven-help-plugin-" "maven-dependency-plugin-" "make maven-checksums"
-  check "parent: java/checksums lists every per-platform native it lists, .jar and .pom, for every platform devkit supports" \
+  check "parent: java/checksums lists a per-platform native, and every one it lists, .jar and .pom, for every platform devkit supports" \
     natives_complete "$root/java/checksums/checksums.sha256"
+  check "parent: the natives check rejects a file without one platform's native jar, naming it and make maven-checksums" \
+    natives_reject '/\/native-osx-aarch64\/.*\.jar$/d' ":native-osx-aarch64:" "make maven-checksums"
+  check "parent: the natives check rejects a file without any per-platform native" \
+    natives_reject '/\/native-[^/]*\/[^/]*\/native-/d' "lists no per-platform native"
   check "parent: the checksums check rejects a derived parent that redefines an earlier parent's property, but for the two hooks" \
     checksums_cover_reject 's|<quarkus.platform.version>|<eclipse-formatter.version>1</eclipse-formatter.version>&|' "redefines the property eclipse-formatter.version"
   check "parent: the checksums check rejects a derived parent that redefines a property a collected coordinate references" \
@@ -925,11 +932,11 @@ launcher_uses() {
   [[ -z $extra ]] || { echo "pinned_maven.sh is named by: $extra"; return 1; }
 }
 
-checksums_reject() { # checksums_reject SED TEXT...: the check fails on the checksums file run through SED (which must change it), saying each TEXT
+checksums_reject() { # checksums_reject SED TEXT...: the check (reject_check, checksums_cover by default) fails on the checksums file run through SED (which must change it), saying each TEXT
   local file=$root/java/checksums/checksums.sha256 edited err text poms
   mapfile -t poms < <(parent_poms)
   edited=$(sed "$1" "$file") && [[ $edited != "$(<"$file")" ]] &&
-    ! err=$(checksums_cover /dev/stdin "$(frontend_plugins "$root")" "$(maven_pin "$root")" "${poms[@]}" <<<"$edited" 2>&1) || return
+    ! err=$("${reject_check:-checksums_cover}" /dev/stdin "$(frontend_plugins "$root")" "$(maven_pin "$root")" "${poms[@]}" <<<"$edited" 2>&1) || return
   for text in "${@:2}"; do [[ $err == *"$text"* ]] || return; done
 }
 
@@ -939,6 +946,7 @@ natives_complete() {
   gaps=$(native_gaps "$1") || return
   [[ -z $gaps ]] || { echo "java/checksums/checksums.sha256 lacks the .jar or .pom of ${gaps//$'\n'/, }: run make maven-checksums on a platform devkit supports and commit the result"; return 1; }
 }
+natives_reject() { reject_check=natives_complete checksums_reject "$@"; } # natives_reject SED TEXT...: checksums_reject with natives_complete
 
 # quarkus_copy SED COMMAND...: runs COMMAND with the parent POMs appended (parent_poms), java/quarkus/pom.xml
 # replaced by /dev/stdin, which holds it run through SED (which must change it); prints COMMAND's output.
@@ -2139,7 +2147,7 @@ negatives() {
     make_says fail "$proj" check "checkstyle-project.xml"
   NVD_API_KEY='' check "java-monolith: make audit fails without an NVD key" \
     make_says fail "$work/java-monolith" audit "NVD_API_KEY not set"
-  check "java-monolith: a plugin jar altered in the local repository fails make lint and a caller's keys on a checksum mismatch" \
+  check "java-monolith: a plugin jar altered in the local repository fails make lint, and a call with the resolver's keys or an unclosed quote, on a checksum mismatch" \
     tampered_plugin
   launcher_checks
 }

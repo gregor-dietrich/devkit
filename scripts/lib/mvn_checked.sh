@@ -9,13 +9,13 @@
 # options: a token in double quotes right before the keys ends any argument that starts with a
 # double quote but does not end with one, which Maven 3.10.2 would otherwise join every later word
 # into, and a -- (after which Maven takes every word for a goal) among the call's arguments or the
-# words of MAVEN_ARGS, quotes aside, is refused. failIfMissing=false lets what the file does not
-# list (the project's own artifacts) through. record=false keeps a record=true of MAVEN_ARGS,
-# .mvn/maven.config or the call's arguments from writing what the build resolves instead of
-# verifying it. originAware=false keys the file by path, not by repository id, so a mirror cannot
-# bypass it. The basedir is absolute: a relative one resolves against the local repository. A
-# missing or empty file fails the build, which it would otherwise verify nothing against.
-# scripts/maven_checksums.sh records the file with the same keys plus record=true.
+# words of MAVEN_ARGS (split on whitespace alone, quotes stripped) is refused. failIfMissing=false
+# lets what the file does not list (the project's own artifacts) through. record=false keeps a
+# record=true of MAVEN_ARGS, .mvn/maven.config or the call's arguments from writing what the build
+# resolves instead of verifying it. originAware=false keys the file by path, not by repository id,
+# so a mirror cannot bypass it. The basedir is absolute: a relative one resolves against the local
+# repository. A missing or empty file fails the build, which it would otherwise verify nothing
+# against. scripts/maven_checksums.sh records the file with the same keys plus record=true.
 # -Ddevkit.jdk.range=[N,N+1) makes the parent's enforcer execution require the JDK major
 # JAVA_VERSION (the project Makefile's) names; it too sits last, which beats the POM's default,
 # MAVEN_ARGS and the call's arguments. The two logger keys raise maven-compiler-plugin's and
@@ -43,6 +43,7 @@ loggers=(
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler=warn
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd=warn
 )
+set -f # MAVEN_ARGS is split below, not globbed
 # shellcheck disable=SC2086 # MAVEN_ARGS is split on whitespace; the launcher's quote handling is not followed
 for word in ${MAVEN_ARGS:-} "$@"; do
     case $word in -X | --debug) loggers=() ;; esac

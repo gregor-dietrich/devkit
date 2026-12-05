@@ -207,10 +207,10 @@ Maven Central and a machine on a platform devkit supports (Linux or macOS,
 x86-64 or arm64), but no Maven on `PATH`.
 `tests/run.sh shell` fails on a pinned jar, every imported BOM's `.pom` or a
 build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
-pinned Maven distribution's line, that the file lacks, when it lists a
+pinned Maven distribution's line, that the file lacks, and when it lists a
 per-platform native (brotli4j's `native-<os>-<arch>`) for fewer platforms than
-devkit supports (the recording resolves the others by name) or lists none,
-but not on a
+devkit supports (the recording resolves the others by name) or lists none, but
+not on a
 changed transitive closure, which only the re-record catches. The hashes are
 trust on first use: whatever Central served over https when the target ran.
 They detect a later substitution by a mirror, a proxy or the local

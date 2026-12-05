@@ -78,7 +78,11 @@ for path in \
   io/example/native-Linux-x86_64/1.0/native-Linux-x86_64-1.0.jar \
   io/example/native-freebsd-x86_64/1.0/native-freebsd-x86_64-1.0.jar \
   io/example/lib/1.0/lib-1.0-x86_64.jar \
-  io/example/lib/1.0/lib-1.0-darwin.jar; do
+  io/example/lib/1.0/lib-1.0-darwin.jar \
+  io/example/lib/1.0/lib-1.0-macos11.jar \
+  io/example/lib/1.0/lib-1.0-win10.jar \
+  org/bytedeco/javacpp/1.5/javacpp-1.5-android-arm.jar \
+  io/example/lib/1.0/lib-1.0-x86.jar; do
   t "7 $path is refused, naming it and the way out" stray "$path"
 done
 for path in \
@@ -86,7 +90,9 @@ for path in \
   org/eclipse/linuxtools/1.0/linuxtools-1.0.jar \
   com/google/guava/guava/33.4.0-android/guava-33.4.0-android.jar \
   org/example/machine/1.0/machine-1.0.jar \
-  org/example/winstone/1.0/winstone-1.0.jar; do
+  org/example/winstone/1.0/winstone-1.0.jar \
+  org/example/swarm/1.0/swarm-1.0.jar \
+  org/example/bios2/1.0/bios2-1.0.jar; do
   t "8 $path is not taken for a platform path" gaps_are '' "${family[@]}" "$path"
 done
 
