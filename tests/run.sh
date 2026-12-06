@@ -220,10 +220,13 @@
 #          suppress a violation from another working directory and another
 #          maven.multiModuleProjectDirectory too, a NullAway suppression to
 #          fail lint in main sources, also in a checkout below a src/test
-#          directory, and pass in tests, make test with the integration tests
-#          on (MAVEN_ARGS=-DskipITs=false) to pass, each case of
-#          tests/fixtures/checkstyle-cases, in a copy below a src/test
-#          directory, to report the shared Checkstyle rules its
+#          directory, and pass in tests, each injected field to fail make
+#          test with NullAway's report where a project's
+#          nullaway.excluded.field.annotations names none of their
+#          annotations, make test with
+#          the integration tests on (MAVEN_ARGS=-DskipITs=false) to pass,
+#          each case of tests/fixtures/checkstyle-cases, in a copy below a
+#          src/test directory, to report the shared Checkstyle rules its
 #          directory is named after and nothing else, the allowed ones
 #          nothing, and the test exemptions of ConsoleOutput, LogManager,
 #          FinalLocalVariable and FinalParameters to pass their test cases,
@@ -2061,6 +2064,12 @@ negatives() {
   # line in the fixture's checkstyle-suppressions.xml.
   negative nullaway-suppression lint "Do not suppress NullAway" "$main" \
     's/^public final class/@SuppressWarnings("NullAway")\n&/'
+  # The parent's excluded field annotations are why InjectedFieldTest compiles: without them NullAway reports each field.
+  edited "$work/negative-nullaway-excluded-field-annotations" pom.xml \
+    's|^    <revision>.*|&\n    <nullaway.excluded.field.annotations>none.Such</nullaway.excluded.field.annotations>|'
+  check "java-monolith: without the parent's nullaway.excluded.field.annotations each injected field fails make test" \
+    make_says fail "$work/negative-nullaway-excluded-field-annotations" test "[NullAway] @NonNull field 'mocked' not initialized" \
+    "[NullAway] @NonNull field 'spied' not initialized" "[NullAway] @NonNull field 'url' not initialized"
   # The exemption is of the checkout's own src/test, not of an ancestor directory named so.
   check "java-monolith: a NullAway suppression in a main source fails make lint in a checkout below a src/test directory" \
     nullaway_below_src_test "$main"
@@ -2143,10 +2152,12 @@ negatives() {
   sed_into "$pkginfo/core/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-compiler-plugin</artifactId>\n        <configuration>\n          <compilerArgs combine.children="append">\n            <arg>-Xpkginfo:always</arg>\n          </compilerArgs>\n        </configuration>\n      </plugin>\n    </plugins>\n  </build>\n&|'
   check "java-multimodule: a module whose only source is package-info.java passes make test without a test, its package-info.class compiled" \
     package_info_passes "$pkginfo"
-  # A module tested only by integration tests has no execution data while skipITs is true.
-  local itonly=$work/it-only
+  # A module tested only by integration tests has no execution data while skipITs is true. The @TestHTTPResource
+  # stub goes with the test that uses it: Surefire takes a class named Test* for a test and would write the data.
+  local itonly=$work/it-only stub=src/test/java/io/quarkus/test/common/http/TestHTTPResource.java
   setup "$root/tests/fixtures/java-monolith" "$itonly"
-  rm "$itonly/src/test/java/devkit/fixture/GreeterTest.java" "$itonly/src/test/java/devkit/fixture/InjectedFieldTest.java"
+  rm "$itonly/src/test/java/devkit/fixture/GreeterTest.java" "$itonly/src/test/java/devkit/fixture/InjectedFieldTest.java" \
+    "$itonly/$stub"
   check "java-monolith: a module tested only by integration tests fails make test while skipITs is true, naming it" \
     make_says fail "$itonly" test "Module java-monolith has classes but no target/jacoco.exec"
   sed_into "$itonly/pom.xml" 's|^    <revision>.*|&\n    <skipITs>false</skipITs>|'
@@ -2155,7 +2166,8 @@ negatives() {
   # The by-id skip instead: make test passes unchecked, and make coverage, which runs the integration tests, still checks.
   local itbyid=$work/it-only-by-id
   setup "$root/tests/fixtures/java-monolith" "$itbyid"
-  rm "$itbyid/src/test/java/devkit/fixture/GreeterTest.java" "$itbyid/src/test/java/devkit/fixture/InjectedFieldTest.java"
+  rm "$itbyid/src/test/java/devkit/fixture/GreeterTest.java" "$itbyid/src/test/java/devkit/fixture/InjectedFieldTest.java" \
+    "$itbyid/$stub"
   sed_into "$itbyid/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-enforcer-plugin</artifactId>\n        <executions>\n          <execution>\n            <id>coverage-data</id>\n            <configuration>\n              <skip>true</skip>\n            </configuration>\n          </execution>\n        </executions>\n      </plugin>\n    </plugins>\n  </build>\n&|'
   check "java-monolith: with coverage-data skipped by id the integration-test-only module passes make test" \
     make_says pass "$itbyid" test "Tests completed."

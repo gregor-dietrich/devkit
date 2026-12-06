@@ -474,6 +474,79 @@ its `<relativePath>`, which made Maven look the parent up remotely) or in a
 NullAway value now fails. Delete it. Of a duplicated `<properties>` entry it
 now reads the last, as Maven does.
 
+Quarkus' `@TestHTTPResource` (`io.quarkus.test.common.http.TestHTTPResource`)
+joins the default `nullaway.excluded.field.annotations`, so NullAway treats a
+field it injects as initialized. A test may drop its workaround, a `@Nullable`
+field read through `Objects.requireNonNull` or
+`@SuppressWarnings("NullAway.Init")`; a project that overrides the property
+adds the name to its own value. Run `make clean` once after the bump: the
+compiler arguments changed.
+
+The shared Checkstyle config's annotation bans now read the syntax tree
+rather than the source text. A comment between the `@` and the name, or
+inside a qualified name, no longer gets past them, and a comment or Javadoc
+that mentions `@SuppressWarnings`, `@SuppressFBWarnings`, `@NullUnmarked` or
+an `@interface` no longer fails them. Seven of their ids are renamed. A
+suppression entry keyed on an old id silently stops matching, so the finding
+it suppressed fails the build until the entry is renamed; an entry that only
+covered such a mention can go instead:
+
+| Old id | New id |
+| ------ | ------ |
+| `RegexpMultiline.SuppressWarningsPmd` | `MatchXpath.SuppressWarningsPmd` |
+| `RegexpMultiline.SuppressWarningsAll` | `MatchXpath.SuppressWarningsAll` |
+| `RegexpMultiline.SuppressWarningsLiteral` | `MatchXpath.SuppressWarningsLiteral` |
+| `RegexpMultiline.SuppressFbWarningsPattern` | `MatchXpath.SuppressFbWarningsPattern` |
+| `RegexpMultiline.NullUnmarked` | `MatchXpath.NullUnmarked` |
+| `RegexpMultiline.ToolNamedAnnotation` | `MatchXpath.ToolNamedAnnotation` |
+| `RegexpMultiline.NullableAnnotation` | `MatchXpath.NullableAnnotation` |
+
+The annotation bans, `SuppressWarningsNullAway` included, and the new
+`MatchXpath` rules below run in Checkstyle's TreeWalker. Check a project's
+suppression files for entries that now reach them:
+
+- An entry in `checkstyle-xpath-suppressions.xml` reaches them when its
+  query selects the node the rule reports, and one without a `query`
+  silences every finding of the checks it names. That file is optional and
+  may be untracked: a git-ignored one silences a ban locally while the tree
+  reads as clean.
+- An entry keyed on a check name rather than an id, `checks="MatchXpath"`,
+  now covers every one of them, also when it was written for a rule of the
+  project's own `checkstyle-project.xml`: key it on the id it means.
+- An entry keyed `checks="RegexpMultiline"` no longer covers the annotation
+  bans, and now covers `RegexpMultiline.UnicodeEscapedAscii` below.
+
+`SuppressWarningsNullAway` keeps its id and its `src/test` exemption, and in
+main sources now also reports a NullAway sub-key such as
+`@SuppressWarnings("NullAway.Init")`. No longer reported: a comment inside
+the parentheses of `@SuppressWarnings` or `@SuppressFBWarnings`, and bug
+types that follow `justification`.
+
+New rules:
+
+- `RegexpMultiline.UnicodeEscapedAscii`: a printable ASCII character, a tab,
+  a form feed or a line break written as a Unicode escape (`\u0053`,
+  `\u000a`), anywhere in a file, comments and literals included. javac
+  reads the character and Checkstyle the text, so an escaped letter hides a
+  name or a `NOPMD` marker from every rule, and an escaped quote or comment
+  end hides code. Write the character, or its escape sequence in a literal
+  (`\n`, `\"`). Every rule of the shared config relies on this one:
+  suppressing it for a file lets those forms past them there.
+- `MatchXpath.InvisibleCharacterInName`: a name holding a character that is
+  no letter, digit, mark, connector (`_`) or currency sign (`$`), such as a
+  zero-width space. javac ignores such a character, so the name compiles as
+  one that no rule reads; suppressing this rule for a file lets such a name
+  past every other rule there.
+- `MatchXpath.SpotBugsSuppressWarnings`: SpotBugs' deprecated
+  `edu.umd.cs.findbugs.annotations.SuppressWarnings` used by its qualified
+  name, however that is written, and a source placed in that package. Its
+  import was banned already.
+
+`RegexpSinglelineJava.SystemLogger` now also reports `System::getLogger` and
+whitespace around the dot. A file whose name only ends in `module-info.java`
+(`Xmodule-info.java`) is now checked like any other; only `module-info.java`
+itself is skipped.
+
 ### Upgrading from v0.11.x
 
 The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its

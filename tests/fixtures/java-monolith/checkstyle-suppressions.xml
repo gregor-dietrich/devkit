@@ -5,4 +5,8 @@
     <!-- GreeterTest imports java.util.Objects, which checkstyle-project.xml bans. That lint
          passes proves the execution "project" inherits the parent's propertyExpansion. -->
     <suppress id="IllegalImport.FixtureObjects" files="GreeterTest\.java$" />
+    <!-- The stub of Quarkus' TestHTTPResource keeps Quarkus' name, which the shared
+         AbbreviationAsWordInName rejects. -->
+    <suppress checks="AbbreviationAsWordInName"
+              files="[\\/]io[\\/]quarkus[\\/]test[\\/]common[\\/]http[\\/]TestHTTPResource\.java$" />
 </suppressions>

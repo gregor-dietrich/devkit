@@ -26,10 +26,10 @@
     <property name="severity" value="error" />
 
     <property name="fileExtensions" value="java, properties, xml" />
-    <!-- Excludes all 'module-info.java' files              -->
+    <!-- Excludes all 'module-info.java' files; a file whose name only ends in it is checked -->
     <!-- See https://checkstyle.org/config_filefilters.html -->
     <module name="BeforeExecutionExclusionFileFilter">
-        <property name="fileNamePattern" value="module\-info\.java$" />
+        <property name="fileNamePattern" value="[\\/]module-info\.java$" />
     </module>
     <!-- https://checkstyle.org/config_filters.html#SuppressionFilter -->
     <!-- optional=false: the file exists and is load-bearing (it carries the project's own exemptions), so
@@ -96,20 +96,9 @@
             value="Do not concatenate or pre-format a log message — use the *f methods (infof, debugf, …) with printf-style %s placeholders so the message template is preserved." />
     </module>
 
-    <!-- Blanket escape hatches are banned rather than reviewed case by case: each switches a whole
-         gate off for a class or a stretch of code, and the gate then reports a conformance it never
-         checked. A narrow, justified exemption belongs in the suppression files, where it is
-         reviewable. Multiline so that a wrapped @SuppressWarnings({…}) array is caught as well. -->
-    <!-- PMD.UnusedImports is the name UnnecessaryImport had before PMD 7, and PMD.DuplicatedCode
-         names CPD's duplication finding -->
-    <module name="RegexpMultiline">
-        <property name="id" value="RegexpMultiline.SuppressWarningsPmd" />
-        <property name="fileExtensions" value="java" />
-        <property name="format"
-            value="@\s*(?:[\w$]+\s*\.\s*)*+SuppressWarnings\s*\([^)]*&quot;PMD(\.(UnnecessaryImport|UnusedImports|DuplicatedCode))?&quot;" />
-        <property name="message"
-            value="Do not suppress PMD as a whole, PMD.UnnecessaryImport, PMD.UnusedImports or PMD.DuplicatedCode — fix the finding, or suppress the single rule that misfires as PMD.RuleName." />
-    </module>
+    <!-- NOPMD, CPD-OFF and CPD-ON are comments, and CPD-START, CPD-END and SuppressMatchType are
+         banned as words, so these rules read source text, comments included. The annotation bans
+         read the syntax tree and are at the top of the TreeWalker. -->
     <!-- The NOPMD marker silences every PMD rule on its line, like @SuppressWarnings("PMD") at line
          scope -->
     <module name="RegexpMultiline">
@@ -128,55 +117,6 @@
         <property name="message"
             value="Do not switch CPD off — remove the duplication instead." />
     </module>
-    <!-- CheckNullabilityTypes is NullAway's alternative name and switches it off just the same -->
-    <module name="RegexpMultiline">
-        <property name="id" value="SuppressWarningsNullAway" />
-        <property name="fileExtensions" value="java" />
-        <property name="format"
-            value="@\s*(?:[\w$]+\s*\.\s*)*+SuppressWarnings\s*\([^)]*&quot;(NullAway|CheckNullabilityTypes)&quot;" />
-        <property name="message"
-            value="Do not suppress NullAway — state the nullness with @Nullable and guard with Objects.requireNonNull instead." />
-    </module>
-    <!-- "all" switches off PMD, Error Prone and NullAway at once -->
-    <module name="RegexpMultiline">
-        <property name="id" value="RegexpMultiline.SuppressWarningsAll" />
-        <property name="fileExtensions" value="java" />
-        <property name="format" value="@\s*(?:[\w$]+\s*\.\s*)*+SuppressWarnings\s*\([^)]*&quot;all&quot;" />
-        <property name="message"
-            value="Do not suppress all warnings — fix the finding, or suppress the single check that misfires." />
-    </module>
-    <!-- The bans above match a literal anywhere before the first closing parenthesis, so the
-         argument has to be one: a string, or an array of strings, without escapes or a closing
-         parenthesis and without a comment before or inside the parentheses. A constant or a
-         concatenation such as "Null" + "Away" would get past them.
-
-         Known limits of the suppression bans, which read source text: a comment between the @ and
-         the name, or a Unicode escape in the name, gets past them, and so does an annotation
-         another tool honours under a name they do not list (a project-declared
-         android.annotation.SuppressLint). -->
-    <module name="RegexpMultiline">
-        <property name="id" value="RegexpMultiline.SuppressWarningsLiteral" />
-        <property name="fileExtensions" value="java" />
-        <property name="format"
-            value="@\s*(?:[\w$]+\s*\.\s*)*+SuppressWarnings\b(?!\s*+\(\s*+(value\s*+=\s*+)?(\{\s*+)?&quot;[^&quot;\\)]*&quot;(\s*+,\s*+&quot;[^&quot;\\)]*&quot;)*\s*+,?+\s*+\}?+\s*+\))" />
-        <property name="message"
-            value="Name the suppressed checks as plain string literals without comments next to or inside the parentheses, e.g. @SuppressWarnings(&quot;PMD.RuleName&quot;); put the reason above the annotation." />
-    </module>
-    <!-- Without a bug pattern, @SuppressFBWarnings silences every SpotBugs detector on the
-         annotated element, and SpotBugs matches a pattern as a prefix of the bug type or as a
-         whole category or abbreviation, so "E" or "CORRECTNESS" silences a family. Hence bug-type
-         names only: an underscore in the name, and the categories and the abbreviation that have
-         one excluded in any case, as SpotBugs compares those ignoring case. They come first in the
-         annotation so that the check can see them. SpotBugs still matches them as prefixes, so the
-         name has to be the full type to suppress just that one. -->
-    <module name="RegexpMultiline">
-        <property name="id" value="RegexpMultiline.SuppressFbWarningsPattern" />
-        <property name="fileExtensions" value="java" />
-        <property name="format"
-            value="@\s*(?:[\w$]+\s*\.\s*)*+SuppressFBWarnings\b(?!\s*+\(\s*+(value\s*+=\s*+)?(\{\s*+&quot;(?!(?i:BAD_PRACTICE|MALICIOUS_CODE|MT_CORRECTNESS|USELESS_STRING)&quot;)[A-Z][A-Za-z0-9]*(_[A-Z0-9]+)+&quot;(\s*+,\s*+&quot;(?!(?i:BAD_PRACTICE|MALICIOUS_CODE|MT_CORRECTNESS|USELESS_STRING)&quot;)[A-Z][A-Za-z0-9]*(_[A-Z0-9]+)+&quot;)*\s*+,?+\s*+\}|&quot;(?!(?i:BAD_PRACTICE|MALICIOUS_CODE|MT_CORRECTNESS|USELESS_STRING)&quot;)[A-Z][A-Za-z0-9]*(_[A-Z0-9]+)+&quot;)\s*+[,)])" />
-        <property name="message"
-            value="Name bug types first, in full and without comments inside the parentheses, e.g. @SuppressFBWarnings(value = &quot;EI_EXPOSE_REP2&quot;, justification = &quot;…&quot;)." />
-    </module>
     <!-- matchType = REGEX turns the pattern into a regular expression, so ".*" silences every
          detector -->
     <module name="RegexpMultiline">
@@ -186,38 +126,145 @@
         <property name="message"
             value="Do not change how @SuppressFBWarnings matches — name bug types in full instead." />
     </module>
-    <!-- NullAway recognises @NullUnmarked by its simple name and treats the annotated code as
-         unannotated, which switches it off there; JSpecify's or a project-declared one alike -->
+    <!-- javac turns a Unicode escape into its character before it reads anything else; Checkstyle
+         reads the escape as text. An escaped letter therefore hides a name or a marker from every
+         rule here (@\u0053uppressWarnings, an import, // \u004eOPMD), an escaped tab before a name
+         does the same, and an escaped line break, quote or comment end (// \u000a, \u002a\u002f,
+         \u0022) ends a comment or a literal that Checkstyle reads on. Hence no escape of a
+         printable ASCII character, a tab, a form feed or a line break anywhere in a file, comments
+         and literals included. Every rule here relies on this one: where it is suppressed, those
+         forms get past them. Other escapes cannot spell a banned name: an escaped invisible
+         character inside one splits the name for Checkstyle, whose parse then fails. A backslash
+         that another backslash escapes starts no escape and is not reported. -->
     <module name="RegexpMultiline">
-        <property name="id" value="RegexpMultiline.NullUnmarked" />
+        <property name="id" value="RegexpMultiline.UnicodeEscapedAscii" />
         <property name="fileExtensions" value="java" />
-        <property name="format" value="@\s*(?:[\w$]+\s*\.\s*)*+NullUnmarked\b" />
+        <property name="format"
+            value="(?&lt;!\\)(?:\\\\)*\\u+00(0[9aAcCdD]|[2-6][0-9A-Fa-f]|7[0-9A-Ea-e])" />
         <property name="message"
-            value="Do not switch NullAway off — state the nullness with @Nullable instead." />
-    </module>
-    <!-- Tools that go by the simple name of an annotation retained in the class file: JaCoCo
-         leaves out of the coverage check every class and method carrying one whose name contains
-         Generated, and SpotBugs treats any name ending in SuppressWarnings or SuppressFBWarnings
-         as its own suppression, without a bug pattern as one for every detector. A
-         project-declared annotation of such a name would get past the rules above. -->
-    <module name="RegexpMultiline">
-        <property name="id" value="RegexpMultiline.ToolNamedAnnotation" />
-        <property name="fileExtensions" value="java" />
-        <property name="format" value="@\s*interface\s+\w*(Generated|Suppress(FB)?Warnings\b)" />
-        <property name="message"
-            value="Do not declare an annotation named *Generated*, *SuppressWarnings or *SuppressFBWarnings — JaCoCo or SpotBugs would exempt the code it marks." />
-    </module>
-    <!-- NullAway honours any annotation named Nullable or CheckForNull, and one declared in the
-         same package needs no import, so IllegalImport.Nullable does not see it -->
-    <module name="RegexpMultiline">
-        <property name="id" value="RegexpMultiline.NullableAnnotation" />
-        <property name="fileExtensions" value="java" />
-        <property name="format" value="@\s*interface\s+(Nullable|CheckForNull)\b" />
-        <property name="message"
-            value="Do not declare an annotation named Nullable or CheckForNull — use jakarta.annotation.Nullable." />
+            value="Do not write an ASCII character as a Unicode escape — javac reads the character, Checkstyle the text, so they would read different code. Write the character itself, or its escape sequence in a literal." />
     </module>
 
     <module name="TreeWalker">
+        <!-- Blanket escape hatches are banned rather than reviewed case by case: each switches a
+             whole gate off for a class or a stretch of code, and the gate then reports a
+             conformance it never checked. A narrow, justified exemption belongs in the
+             suppression files, where it is reviewable. These rules read the syntax tree, so a
+             comment, a line break or a qualified name inside the annotation does not get past
+             them, and a comment that mentions one is not reported. Each matches an annotation by
+             the last part of its name, or a declaration by its name. -->
+        <!-- PMD.UnusedImports is the name UnnecessaryImport had before PMD 7, and
+             PMD.DuplicatedCode names CPD's duplication finding -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.SuppressWarningsPmd" />
+            <property name="query"
+                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//STRING_LITERAL[matches(@text, '^PMD(\.(UnnecessaryImport|UnusedImports|DuplicatedCode))?$')]" />
+            <message key="matchxpath.match"
+                value="Do not suppress PMD as a whole, PMD.UnnecessaryImport, PMD.UnusedImports or PMD.DuplicatedCode — fix the finding, or suppress the single rule that misfires as PMD.RuleName." />
+        </module>
+        <!-- CheckNullabilityTypes is NullAway's alternative name and switches it off just the same,
+             and a sub-key such as NullAway.Init switches off one of its checks -->
+        <module name="MatchXpath">
+            <property name="id" value="SuppressWarningsNullAway" />
+            <property name="query"
+                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//STRING_LITERAL[matches(@text, '^(NullAway(\..*)?|CheckNullabilityTypes)$')]" />
+            <message key="matchxpath.match"
+                value="Do not suppress NullAway — state the nullness with @Nullable and guard with Objects.requireNonNull instead." />
+        </module>
+        <!-- "all" switches off PMD, Error Prone and NullAway at once -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.SuppressWarningsAll" />
+            <property name="query"
+                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//STRING_LITERAL[@text='all']" />
+            <message key="matchxpath.match"
+                value="Do not suppress all warnings — fix the finding, or suppress the single check that misfires." />
+        </module>
+        <!-- The bans above read string literals as written, so the argument has to be one: a
+             constant, a concatenation or any other expression is reported here, and so is a
+             literal holding an escape, which they would not read as the name it spells. An
+             annotation of this name without a value is reported too: SpotBugs honours any
+             annotation whose name ends so, and a bare one silences every detector. A comment
+             inside the parentheses is fine. Known limit: an annotation another tool honours under
+             a name they do not list (a project-declared android.annotation.SuppressLint) gets past
+             them. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.SuppressWarningsLiteral" />
+            <property name="query"
+                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//EXPR[not(count(*[not(self::BLOCK_COMMENT_BEGIN or self::SINGLE_LINE_COMMENT)])=1 and STRING_LITERAL[not(contains(@text,'\'))])] | //ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings'] and not(.//EXPR)]" />
+            <message key="matchxpath.match"
+                value="Name the suppressed checks as plain string literals without escapes, e.g. @SuppressWarnings(&quot;PMD.RuleName&quot;)." />
+        </module>
+        <!-- Without a bug pattern, @SuppressFBWarnings silences every SpotBugs detector on the
+             annotated element, and SpotBugs matches a pattern as a prefix of the bug type or as a
+             whole category or abbreviation, so "E" or "CORRECTNESS" silences a family. Hence
+             bug-type names only, as string literals: an underscore in the name, and the
+             categories and the abbreviation that have one excluded in any case, as SpotBugs
+             compares those ignoring case. SpotBugs still matches them as prefixes, so the name
+             has to be the full type to suppress just that one. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.SuppressFbWarningsPattern" />
+            <property name="query"
+                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressFBWarnings'] and (not(EXPR or ANNOTATION_ARRAY_INIT/EXPR or ANNOTATION_MEMBER_VALUE_PAIR[IDENT[@text='value'] and (EXPR or ANNOTATION_ARRAY_INIT/EXPR)]) or (EXPR | ANNOTATION_ARRAY_INIT/EXPR | ANNOTATION_MEMBER_VALUE_PAIR[IDENT[@text='value']]/(EXPR | ANNOTATION_ARRAY_INIT/EXPR))[not(count(*[not(self::BLOCK_COMMENT_BEGIN or self::SINGLE_LINE_COMMENT)])=1 and STRING_LITERAL[matches(@text, '^[A-Z][A-Za-z0-9]*(_[A-Z0-9]+)+$') and not(matches(@text, '^(BAD_PRACTICE|MALICIOUS_CODE|MT_CORRECTNESS|USELESS_STRING)$', 'i'))])])]" />
+            <message key="matchxpath.match"
+                value="Name bug types in full as plain string literals, e.g. @SuppressFBWarnings(value = &quot;EI_EXPOSE_REP2&quot;, justification = &quot;…&quot;)." />
+        </module>
+        <!-- SpotBugs' deprecated SuppressWarnings defaults to no bug pattern, so a bare one
+             silences every detector. IllegalImport.SpotBugsSuppressWarnings bans its import and
+             FullyQualifiedName its qualified use as written; this rule reports the qualified use
+             however it is written, a comment inside the name included, and a source placed in its
+             package, where the simple name means it without an import. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.SpotBugsSuppressWarnings" />
+            <property name="query"
+                value="//ANNOTATION/DOT[IDENT[last()][@text='SuppressWarnings'] and .//IDENT[@text='findbugs']] | //PACKAGE_DEF/DOT[IDENT[last()][@text='annotations'] and DOT[IDENT[last()][@text='findbugs'] and DOT[IDENT[last()][@text='cs'] and DOT[IDENT[1][@text='edu'] and IDENT[2][@text='umd']]]]]" />
+            <message key="matchxpath.match"
+                value="Use @SuppressFBWarnings with a bug type instead, and keep sources out of the package edu.umd.cs.findbugs.annotations." />
+        </module>
+        <!-- NullAway recognises @NullUnmarked by its simple name and treats the annotated code as
+             unannotated, which switches it off there; JSpecify's or a project-declared one
+             alike -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.NullUnmarked" />
+            <property name="query"
+                value="//ANNOTATION/(IDENT | DOT/IDENT[last()])[@text='NullUnmarked']" />
+            <message key="matchxpath.match"
+                value="Do not switch NullAway off — state the nullness with @Nullable instead." />
+        </module>
+        <!-- Tools that go by the simple name of an annotation retained in the class file: JaCoCo
+             leaves out of the coverage check every class and method carrying one whose name
+             contains Generated, and SpotBugs treats any name ending in SuppressWarnings or
+             SuppressFBWarnings as its own suppression, without a bug pattern as one for every
+             detector. A project-declared annotation of such a name would get past the rules
+             above. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.ToolNamedAnnotation" />
+            <property name="query"
+                value="//ANNOTATION_DEF/IDENT[matches(@text, 'Generated|Suppress(FB)?Warnings$')]" />
+            <message key="matchxpath.match"
+                value="Do not declare an annotation named *Generated*, *SuppressWarnings or *SuppressFBWarnings — JaCoCo or SpotBugs would exempt the code it marks." />
+        </module>
+        <!-- NullAway honours any annotation named Nullable or CheckForNull, and one declared in the
+             same package needs no import, so IllegalImport.Nullable does not see it -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.NullableAnnotation" />
+            <property name="query"
+                value="//ANNOTATION_DEF/IDENT[@text=('Nullable', 'CheckForNull')]" />
+            <message key="matchxpath.match"
+                value="Do not declare an annotation named Nullable or CheckForNull — use jakarta.annotation.Nullable." />
+        </module>
+        <!-- javac ignores some characters inside a name, zero-width and control characters
+             among them, so @SuppressWarnings written with one compiles as itself while every
+             rule here reads another name. A name is made of letters, digits, marks, connectors
+             such as _ and currency signs such as $; a name holding anything else is reported,
+             wherever it stands, or fails Checkstyle's parse. Every rule here relies on this one as
+             well: where it is suppressed, such a name gets past them. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.InvisibleCharacterInName" />
+            <property name="query"
+                value="//IDENT[matches(@text, '[^\p{L}\p{Nd}\p{Nl}\p{Mn}\p{Mc}\p{Pc}\p{Sc}]')]" />
+            <message key="matchxpath.match"
+                value="Remove the invisible character from this name — javac ignores it, so the name compiles as one Checkstyle does not read." />
+        </module>
         <module name="OuterTypeFilename" />
         <!-- Imports instead of fully qualified class names. A name counts once the dotted run from
              a root reaches a capitalised segment, the type: a package name, a system property such
@@ -306,10 +353,13 @@
             <message key="import.illegal"
                 value="Use org.jboss.logging.Logger instead; a test that captures log output may exempt its test sources from IllegalImport.LogManager." />
         </module>
-        <!-- System.Logger needs no import -->
+        <!-- System.Logger needs no import. A text rule like ConsoleOutput below: one pattern covers
+             member selects and method references, and a tree query would report a local variable
+             named System as well. Known limits, accepted: a comment or a line break between System
+             and the member gets past it. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.SystemLogger" />
-            <property name="format" value="\bSystem\.(getLogger|Logger(?:Finder)?)\b" />
+            <property name="format" value="\bSystem\s*(?:\.|::)\s*(getLogger|Logger(?:Finder)?)\b" />
             <property name="ignoreComments" value="true" />
             <property name="message" value="Use org.jboss.logging.Logger instead." />
         </module>
@@ -320,8 +370,11 @@
              no-argument printStackTrace (one given a stream is caught as the stream, and one given a
              PrintWriter renders the trace without printing it) and dumpStack, method references and
              static imports included. A project whose tests may print exempts its test sources in its
-             checkstyle-suppressions.xml. Known limit: a comment between System and .out gets past
-             it. -->
+             checkstyle-suppressions.xml. It stays a text rule: one pattern covers member selects,
+             method references and static imports, a tree query would report a local variable named
+             System as well, and consumers' test exemptions name this id. Known limits, accepted: a
+             comment or a line break between the two parts of a name it lists (System and .out, IO
+             and .println) gets past it. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.ConsoleOutput" />
             <property name="format"

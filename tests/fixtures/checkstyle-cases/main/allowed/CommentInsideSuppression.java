@@ -1,6 +1,6 @@
 package cases;
 
 @SuppressWarnings(/* why */ "unchecked")
-class CommentInside {
+class CommentInsideSuppression {
 
 }

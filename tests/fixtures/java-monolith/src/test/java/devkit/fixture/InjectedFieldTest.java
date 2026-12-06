@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.quarkus.test.InjectMock;
+import io.quarkus.test.common.http.TestHTTPResource;
 import io.quarkus.test.junit.mockito.InjectSpy;
 
 // No NullAway suppression: the parent treats the injected fields as initialized and an assertion
@@ -27,6 +29,9 @@ class InjectedFieldTest {
 
     @InjectSpy
     Greeter spied;
+
+    @TestHTTPResource
+    URL url;
 
     @Test
     void injectedFieldsAreInitialized() {
