@@ -18,11 +18,11 @@ devkit is written against this page; change it here first.
 | `spotbugs-exclude.xml` | Maven: the project's SpotBugs exclusions, in every module with classes; required (an empty `<FindBugsFilter/>` when none) |
 | `pmd-ruleset.xml` | Maven, optional: a module's own PMD ruleset that drops a rule of devkit's, beside the module's pom (see Parent POM) |
 | `checkstyle-xpath-suppressions.xml` | Maven, optional: the project's Checkstyle XPath exemptions, in any module, read from that module's directory (see Parent POM) |
-| `dependency-check-suppression.xml` | Maven: the project's dependency-check suppressions, at the root, read by `make audit` |
+| `dependency-check-suppression.xml` | Maven, optional: the project's dependency-check suppressions, at the root; `make audit` passes it to the plugin when it exists (see Scripts) |
 | `pyproject.toml` | uv: the package, or a virtual workspace root (no `[project]` table) whose members are the packages; its `dev` dependency group lists ruff, pytest, pytest-cov, vulture, pip-audit and uv, and `[tool.vulture]` sets `paths` (see uv projects) |
 | `.python-version` | uv: the CPython version, `major.minor` or `major.minor.patch`, 3.11 or later |
 | `uv.lock` | uv: committed; `make install` syncs `.venv` from it and never rewrites it |
-| `.gitignore` entry `/.devkit` | The link `devkitw` creates; a uv project also ignores `/.venv` |
+| `.gitignore` entry `/.devkit` | The link `devkitw` creates; a uv project also ignores `/.venv`, and a Maven project that keeps its NVD key in `.env.build` ignores that file (see Scripts) |
 | `docs/decisions.md` | Optional: the project's decisions log, whose entry format `lint-decisions` checks (see Repository gates) |
 | `.gitleaks.toml` | Optional: the project's gitleaks configuration, read by `lint-secrets` (see Repository gates) |
 | `.gitleaksignore` | Optional: the fingerprints of gitleaks findings the project has triaged, read by `lint-secrets` |
@@ -395,6 +395,36 @@ include .devkit/make/python-uv.mk
   earlier run's is ignored, with a warning per module without one, and the
   target fails when none wrote one. When Maven failed, it still reports the
   modules Maven reached, says so, and exits with Maven's status.
+- A Maven project's `make audit` runs OWASP dependency-check's `aggregate`
+  goal once over the whole project, writing one report,
+  `target/dependency-check-report.html` at the root. The goal runs at the
+  root, with the root pom's dependency-check configuration: a module's own
+  `dependency-check.failBuildOnCVSS` or `dependency-check.skip` is not read.
+  - The key: `NVD_API_KEY` in the environment, else `.env.build` at the root;
+    without one the target fails before Maven runs. With the key in the
+    environment the file is neither read nor checked.
+  - In a git work tree it reads `.env.build` only when git ignores it
+    (`git check-ignore`: `.gitignore` or `.git/info/exclude`, which hold for
+    every git on the checkout, or the user's own excludes file, which holds
+    for that user's git alone) and fails otherwise, with a message of its own
+    for a file git tracks, which is never ignored. Where git reports no
+    repository it reads the file unchecked. Where git cannot answer (it
+    refuses the repository for its ownership, or is not installed, in a
+    directory that is no checkout too) it fails without reading the file.
+  - It drops every CR from the file and runs the rest as shell code, so
+    `export`, quotes and comments behave as in a shell script, and it ends
+    the target where a script under `set -euo pipefail` would.
+  - When `dependency-check-suppression.xml` exists at the root, `make audit`
+    passes it as `-DsuppressionFile`. The plugin adds it to the
+    `<suppressionFiles>` the project configures and to a `-DsuppressionFiles`
+    on the command line. It replaces a `-DsuppressionFile` in `MAVEN_ARGS`,
+    and a project's own top-level `<suppressionFile>` replaces it: such a
+    project lists its files in `<suppressionFiles>` instead.
+  - It passes `-DfailBuildOnCVSS=0`, the plugin's fallback for an emptied
+    `dependency-check.failBuildOnCVSS`, which would otherwise fail on no
+    finding; a value the project sets still counts.
+  - A run of the plugin outside `make audit` reads neither `.env.build` nor
+    the root file unless told to.
 
 ## Repository gates
 
@@ -1350,7 +1380,12 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     switches the execution off the same way.
 
   dependency-check is configured but not activated; `make audit` runs it by its
-  coordinates.
+  coordinates (see [Scripts](#scripts)). It reads the NVD key from the
+  environment variable `NVD_API_KEY` (`nvdApiKeyEnvironmentVariable`), so the
+  parent puts no key into the Maven model that `help:effective-pom` and debug
+  output print; a project's own `<nvdApiKey>` takes precedence over the
+  variable and puts it back. It fails on a finding scored at or above the root
+  pom's `dependency-check.failBuildOnCVSS`.
   License skips every artifact whose groupId is exactly the module's own: a
   sibling under it is not third party, and neither is any other artifact
   published under that groupId; a sibling under another groupId is. License
@@ -1427,6 +1462,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `jacoco.check.branchMinimum` | `0.80` |
   | `jacoco.check.skip` | `false`; also switches off the enforcer execution `coverage-data` |
   | `pmd-cpd.minTokens` | `65` |
+  | `dependency-check.failBuildOnCVSS` | `0`; read from the root pom only, where `make audit` runs dependency-check; `make audit` fails on a finding whose CVSS score is at or above it; `0` fails on every finding, scored or not, and above `0` one with neither score nor severity passes; `11` fails on none; like any property, a `-D` in `MAVEN_ARGS` or `.mvn/maven.config` sets it too |
   | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs` |
   | `skipITs` | `true` |
   | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build and dev mode require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
@@ -1533,8 +1569,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `combine.children="append"`: a redeclared `<compilerArgs>` silently drops the
   inherited `-Werror`, Error Prone or NullAway, and the same holds for
   `<annotationProcessorPaths>`, JaCoCo's `<excludes>` and `<rules>`, PMD's
-  `<rulesets>`, dependency-check's `<suppressionFiles>` and SpotBugs'
-  `<plugins>`, where a project's own detector would take find-sec-bugs' place;
+  `<rulesets>` and SpotBugs' `<plugins>`, where a project's own detector would
+  take find-sec-bugs' place;
   license's `<includedLicenses>` is replaced whole by the project's names, not
   merged by position. The parent check enforces it for the compiler's two lists
   and SpotBugs' `<plugins>` only.

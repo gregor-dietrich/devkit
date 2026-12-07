@@ -4,11 +4,39 @@ set -euo pipefail
 
 cd "$PROJECT_ROOT"
 
-# NVD API key: environment first, else the gitignored .env.build (kept out of .env, which docker-compose
-# hands to the app container). Sourced, so `export`, quotes and comments behave as in any shell file.
+# NVD API key: environment first, else .env.build (kept out of .env, which docker-compose hands to
+# the app container). The file holds the key and one `git add -A` would commit it, so where git
+# answers for this directory the file is read only when git ignores it, and a tracked file never is;
+# where git reports no repository it is read unchecked; where git cannot answer (dubious ownership,
+# no git) it is not read. Every CR goes first (a CRLF file's blank line would run a carriage return
+# as a command); the rest runs as shell code, so `export`, quotes and comments behave as in any
+# shell file, and it ends the script where this one's `set -euo pipefail` would.
+# check_env_build: exit 1, saying why, unless .env.build may be read. git's answer is its stdout
+# alone (GIT_TRACE writes to stderr on success too); its message is asked for only once it failed,
+# in English, as the text is matched, and its first line names the reason.
+check_env_build() {
+    local inside why
+    inside=$(git rev-parse --is-inside-work-tree 2>/dev/null) || {
+        why=$(LC_ALL=C git rev-parse --is-inside-work-tree 2>&1 >/dev/null) || :
+        [[ $why == *"not a git repository"* ]] && return 0
+        echo "ERROR: git cannot say whether it ignores .env.build, which holds the NVD API key (${why%%$'\n'*}); set NVD_API_KEY in the environment instead." >&2
+        exit 1
+    }
+    # false: inside a .git directory or a bare repository, with no work tree to commit the file from.
+    [[ $inside != false ]] || return 0
+    if git ls-files --error-unmatch -- .env.build >/dev/null 2>&1; then
+        echo "ERROR: git tracks .env.build, which holds the NVD API key; run git rm --cached .env.build, add .env.build to .gitignore, and treat the key as exposed: request a new one." >&2
+        exit 1
+    fi
+    git check-ignore -q .env.build || {
+        echo "ERROR: .env.build holds the NVD API key, but git does not ignore it; add .env.build to .gitignore." >&2
+        exit 1
+    }
+}
 if [[ -z "${NVD_API_KEY:-}" && -f .env.build ]]; then
-    # shellcheck source=/dev/null
-    . ./.env.build
+    check_env_build
+    env_build=$(LC_ALL=C tr -d '\r' <.env.build)
+    eval "$env_build"
 fi
 NVD_API_KEY=${NVD_API_KEY:-}
 NVD_API_KEY=${NVD_API_KEY%$'\r'}
@@ -19,11 +47,20 @@ export NVD_API_KEY
     exit 1
 }
 
+# The project's suppressions, when it keeps any: the parent names no file, since the plugin fails on a
+# named file that does not exist.
+suppression=()
+[[ ! -f dependency-check-suppression.xml ]] || suppression=("-DsuppressionFile=$PWD/dependency-check-suppression.xml")
+
 # shellcheck source=SCRIPTDIR/../lib/get_maven.sh
 . "$DEVKIT/scripts/lib/get_maven.sh"
 
 echo "Running OWASP dependency-check..."
 
-"${MVN_CMD}" org.owasp:dependency-check-maven:check
+# aggregate, not check: one run and one report over every module, none skipped behind a module that
+# fails, and no sibling module to install first. -DfailBuildOnCVSS=0 is the plugin's own fallback
+# for an empty value: an emptied dependency-check.failBuildOnCVSS would otherwise fall back to the
+# plugin's default of 11, which fails on nothing. A value the project sets still wins.
+"${MVN_CMD}" org.owasp:dependency-check-maven:aggregate -DfailBuildOnCVSS=0 ${suppression[@]+"${suppression[@]}"}
 
 echo "Dependency-check completed. Report: target/dependency-check-report.html"

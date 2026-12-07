@@ -95,7 +95,8 @@ written against it. In short, a project:
    in `[[python.anchored-match.excluded]]` entries; and, optionally, the image
    namespaces it publishes itself in `[pins] first-party` and further YAML
    files `lint-pins` reads as workflows in `[pins] extra`;
-3. adds `/.devkit` to `.gitignore` (a uv project also `/.venv`);
+3. adds `/.devkit` to `.gitignore` (a uv project also `/.venv`; a Maven
+   project that keeps its NVD key in `.env.build` also `/.env.build`);
 4. shapes its `Makefile` as the contract shows: profile variables,
    `DEVKIT := $(shell ./devkitw path)` and its empty-result guard,
    `include .devkit/make/common.mk` and one language file,
@@ -546,6 +547,49 @@ New rules:
 whitespace around the dot. A file whose name only ends in `module-info.java`
 (`Xmodule-info.java`) is now checked like any other; only `module-info.java`
 itself is skipped.
+
+`make audit` (Maven) hands dependency-check the name of the variable that
+holds the NVD key, `NVD_API_KEY`, instead of the key, so the Maven model, and
+with it `help:effective-pom` and debug output, no longer carries it. In a git
+work tree it now reads `.env.build` only when git ignores the file, and fails
+before Maven otherwise: add `.env.build` to `.gitignore`; if the file is
+tracked, also run `git rm --cached .env.build`, treat the committed key as
+exposed and request a new one. Where git cannot answer (it refuses the
+repository for its ownership, as in a container that runs as another user, or
+it is not installed, whether or not the directory is a checkout), `make audit`
+fails rather than read the file: pass the key as `NVD_API_KEY` there. A
+`.env.build` with CRLF line endings now works whole, blank lines included. A
+project that sets `<nvdApiKey>` in its own dependency-check configuration
+deletes it: it takes precedence over the variable and puts the key back into
+the model.
+
+`dependency-check-suppression.xml` is optional: a project without
+suppressions may delete an empty one. `make audit` passes the file as
+`-DsuppressionFile` whenever it exists, in addition to the project's own
+`<suppressionFiles>`; a run of the plugin outside `make audit` no longer
+reads it unless given that argument. A project whose `<suppressionFiles>`
+lists the root file drops that entry. One that sets the top-level
+`<suppressionFile>` moves its file into `<suppressionFiles>`, since its
+setting replaces the one `make audit` passes. A `-DsuppressionFile` in
+`MAVEN_ARGS` no longer counts where the root file exists.
+
+`make audit` now fails on every finding, scored or not, where it failed only
+at a CVSS score of 7 or above (`dependency-check.failBuildOnCVSS`, default
+`0`); so does a run of the plugin outside `make audit`. A project with a
+backlog suppresses each finding with a reason in
+`dependency-check-suppression.xml`, or sets
+`dependency-check.failBuildOnCVSS` to `7` in the root pom's `<properties>`
+while it works through them.
+
+`make audit` runs dependency-check's `aggregate` goal: one report at the
+root's `target/dependency-check-report.html` instead of one per module, every
+module's findings in one run where a finding in one module used to skip the
+modules after it, and no `make install` first for a module that depends on a
+sibling. Repoint whatever collects the per-module reports, such as a CI
+artifact path. The goal runs at the root with the root pom's
+dependency-check configuration: a module's own
+`dependency-check.failBuildOnCVSS` or `dependency-check.skip` is no longer
+read, so move what a module sets for the plugin to the root.
 
 ### Upgrading from v0.11.x
 

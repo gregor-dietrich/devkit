@@ -69,6 +69,9 @@
     <jacoco.check.branchMinimum>0.80</jacoco.check.branchMinimum>
     <jacoco.check.skip>false</jacoco.check.skip>
     <pmd-cpd.minTokens>65</pmd-cpd.minTokens>
+    <!-- make audit fails on a dependency-check finding scored at or above this; 0 fails on
+         every finding, scored or not. Read from the root pom only, where make audit runs it. -->
+    <dependency-check.failBuildOnCVSS>0</dependency-check.failBuildOnCVSS>
     <!-- Comma-separated names of the project's own assertion helpers, which PMD's
          UnitTestShouldIncludeAssert accepts besides assert*/verify*. -->
     <pmd.extraAssertMethodNames></pmd.extraAssertMethodNames>
@@ -470,11 +473,11 @@
           <artifactId>dependency-check-maven</artifactId>
           <version>${dependency-check-plugin.version}</version>
           <configuration>
-            <failBuildOnCVSS>7</failBuildOnCVSS>
-            <nvdApiKey>${env.NVD_API_KEY}</nvdApiKey>
-            <suppressionFiles>
-              <suppressionFile>${maven.multiModuleProjectDirectory}/dependency-check-suppression.xml</suppressionFile>
-            </suppressionFiles>
+            <failBuildOnCVSS>${dependency-check.failBuildOnCVSS}</failBuildOnCVSS>
+            <!-- The plugin reads the key from this variable when it runs, so this configuration puts
+                 no key into the Maven model, which help:effective-pom and debug output print
+                 (GHSA-qqhq-8r2c-c3f5). -->
+            <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
           </configuration>
         </plugin>
         <plugin>

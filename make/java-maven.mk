@@ -20,8 +20,9 @@
 # Example: make test ONLY=<module-dir>
 #
 # Environment: REVISION (default 1.0.0-SNAPSHOT) is passed as -Drevision;
-# `audit` reads NVD_API_KEY from the environment, else from .env.build, and
-# fails without one.
+# `audit` reads NVD_API_KEY from the environment, else from .env.build, which
+# git must ignore where it answers for the directory (docs/contract.md,
+# "Scripts"), and fails without one.
 
 # An inherited FRONTEND_DIR or JAVA_VERSION never counts (see common.mk's
 # PROJECT_ROOT); a command-line value, and `make -e`, still do. Only these

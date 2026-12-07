@@ -36,7 +36,7 @@
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
 #          tests/python_audit_judge_test.sh,
-#          tests/java_clean_test.sh,
+#          tests/java_clean_test.sh, tests/java_audit_test.sh,
 #          tests/duplication_test.sh, tests/anchored_match_test.sh,
 #          tests/markdown_isolation_test.sh, tests/closure_audit_test.sh,
 #          tests/tag_test.sh, tests/release_snippet_test.sh and
@@ -319,8 +319,10 @@
 #          checksums listing it (its SHA-256 verified;
 #          tests/vaadin_dev_keys.py), and that check to fail on a mistyped one.
 #          audit runs only without an NVD key, where it must refuse to
-#          start; kill runs here only to stop dev mode (the shell part tests
-#          it). Needs procps (pgrep, pkill, ps), JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
+#          start, and help:effective-pom with a key set must name the key's
+#          variable and the threshold 0, and hold no key, key element or
+#          suppression file; kill runs here only to stop dev
+#          mode (the shell part tests it). Needs procps (pgrep, pkill, ps), JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
 #          and ssh-keygen (OpenSSH 8.1 or later), to sign and verify the tag,
 #          curl, tar, sha256sum or shasum, node with npm and the network (the
 #          default DEVKIT_MAVEN_MIRROR list, of which Maven Central alone
@@ -588,6 +590,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "python audit tests" "$root/tests/python_audit_test.sh"
   check "python audit judge tests" "$root/tests/python_audit_judge_test.sh"
   check "java clean tests" "$root/tests/java_clean_test.sh"
+  check "java audit tests" "$root/tests/java_audit_test.sh"
   check "duplication tests" "$root/tests/duplication_test.sh"
   check "anchored_match tests" "$root/tests/anchored_match_test.sh"
   check "markdown isolation tests" "$root/tests/markdown_isolation_test.sh"
@@ -2180,6 +2183,7 @@ negatives() {
     make_says fail "$proj" check "checkstyle-project.xml"
   NVD_API_KEY='' check "java-monolith: make audit fails without an NVD key" \
     make_says fail "$work/java-monolith" audit "NVD_API_KEY not set"
+  check "java-monolith: help:effective-pom names the NVD key's variable and the threshold 0, and holds no key, key element or suppression file" nvd_key_by_name "$work/java-monolith"
   check "java-monolith: a plugin jar altered in the local repository fails make lint, and a call with the resolver's keys or an unclosed quote, on a checksum mismatch" \
     tampered_plugin
   launcher_checks
@@ -2455,6 +2459,17 @@ help_goal() {
   local mvn help
   mvn=$("$root/scripts/lib/pinned_maven.sh") && help=$(frontend_plugins "$root" | grep ':maven-help-plugin:') &&
     (cd "$1" && "$mvn" -B -q "$help:$3" "${@:4}" -Doutput="$2")
+}
+
+# nvd_key_by_name DIR: help:effective-pom of DIR, run with a sentinel NVD_API_KEY, names the key's variable and prints
+# the key neither into the file nor into Maven's quiet output (GHSA-qqhq-8r2c-c3f5); the model holds the threshold 0,
+# no key element and no suppression file.
+nvd_key_by_name() {
+  local out
+  out=$(NVD_API_KEY=sentinel-4711 help_goal "$1" "$1.effective.xml" effective-pom 2>&1) || { printf '%s\n' "$out"; return 1; }
+  grep -qF '<nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>' "$1.effective.xml" &&
+    grep -qF '<failBuildOnCVSS>0</failBuildOnCVSS>' "$1.effective.xml" &&
+    ! grep -qE 'sentinel-4711|<nvdApiKey>|<suppressionFiles?>' "$1.effective.xml" && [[ $out != *sentinel-4711* ]]
 }
 
 # source_encoding DIR: the parent's UTF-8 source and report encoding reach DIR, whose pom sets neither

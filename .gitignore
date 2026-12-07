@@ -3,3 +3,4 @@ __pycache__/
 /.devkit
 /.claude/settings.local.json
 /.plans/
+/.env.build

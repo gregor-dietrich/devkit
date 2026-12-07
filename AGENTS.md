@@ -55,7 +55,10 @@ break a gate silently.
   (`scripts/closure_audit.sh`, `scripts/closure_audit.py` and each
   closure's `audit-ignore`), and against a uv consumer's dependencies
   (`scripts/python/audit.sh`, `scripts/python/audit.py` and
-  `scripts/python/project_files.py`, which reads its accepted entries);
+  `scripts/python/project_files.py`, which reads its accepted entries),
+  and against a Maven consumer's (`scripts/java/audit.sh`, which passes
+  dependency-check the project's suppression file and decides whether
+  `.env.build`, which holds the NVD key, is read);
   what pins the Maven plugin closure (`java/checksums/`,
   `scripts/maven_checksums.sh`,
   `scripts/lib/get_maven.sh`, `scripts/lib/mvn_checked.sh`,
