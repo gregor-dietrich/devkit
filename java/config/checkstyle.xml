@@ -132,10 +132,11 @@
          does the same, and an escaped line break, quote or comment end (// \u000a, \u002a\u002f,
          \u0022) ends a comment or a literal that Checkstyle reads on. Hence no escape of a
          printable ASCII character, a tab, a form feed or a line break anywhere in a file, comments
-         and literals included. Every rule here relies on this one: where it is suppressed, those
-         forms get past them. Other escapes cannot spell a banned name: an escaped invisible
-         character inside one splits the name for Checkstyle, whose parse then fails. A backslash
-         that another backslash escapes starts no escape and is not reported. -->
+         and literals included. Every rule here that reads code relies on this one: where it is
+         suppressed, those forms get past them. An escape of a character javac ignores inside a
+         name (\u0001, \u200b) is not reported, as literals hold such escapes;
+         MatchXpath.InvisibleCharacterInName below records what that leaves open. A backslash that
+         another backslash escapes starts no escape and is not reported. -->
     <module name="RegexpMultiline">
         <property name="id" value="RegexpMultiline.UnicodeEscapedAscii" />
         <property name="fileExtensions" value="java" />
@@ -182,15 +183,19 @@
         <!-- The bans above read string literals as written, so the argument has to be one: a
              constant, a concatenation or any other expression is reported here, and so is a
              literal holding an escape, which they would not read as the name it spells. An
-             annotation of this name without a value is reported too: SpotBugs honours any
-             annotation whose name ends so, and a bare one silences every detector. A comment
-             inside the parentheses is fine. Known limit: an annotation another tool honours under
-             a name they do not list (a project-declared android.annotation.SuppressLint) gets past
-             them. -->
+             annotation of this name without a value is reported too, whatever else it sets:
+             SpotBugs honours one from any package, and without a value it silences every detector.
+             java.lang's, which SpotBugs never sees, is reported alike, as the name does not tell
+             them apart. A comment inside the parentheses is fine. Known limits: an annotation
+             another tool honours under a name they do not list gets past them, such as a
+             project-declared android.annotation.SuppressLint, or a dependency's annotation whose
+             name only ends in SuppressWarnings or SuppressFBWarnings. And a value is checked for
+             its form only: on a dependency's annotation of this name, one that SpotBugs reads as a
+             prefix of bug types gets past them as well. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.SuppressWarningsLiteral" />
             <property name="query"
-                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//EXPR[not(count(*[not(self::BLOCK_COMMENT_BEGIN or self::SINGLE_LINE_COMMENT)])=1 and STRING_LITERAL[not(contains(@text,'\'))])] | //ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings'] and not(.//EXPR)]" />
+                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//EXPR[not(count(*[not(self::BLOCK_COMMENT_BEGIN or self::SINGLE_LINE_COMMENT)])=1 and STRING_LITERAL[not(contains(@text,'\'))])] | //ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings'] and not(EXPR or ANNOTATION_ARRAY_INIT/EXPR or ANNOTATION_MEMBER_VALUE_PAIR[IDENT[@text='value'] and (EXPR or ANNOTATION_ARRAY_INIT/EXPR)])]" />
             <message key="matchxpath.match"
                 value="Name the suppressed checks as plain string literals without escapes, e.g. @SuppressWarnings(&quot;PMD.RuleName&quot;)." />
         </module>
@@ -211,14 +216,14 @@
         <!-- SpotBugs' deprecated SuppressWarnings defaults to no bug pattern, so a bare one
              silences every detector. IllegalImport.SpotBugsSuppressWarnings bans its import and
              FullyQualifiedName its qualified use as written; this rule reports the qualified use
-             however it is written, a comment inside the name included, and a source placed in its
+             with a comment or a line break inside the name as well, and a source placed in its
              package, where the simple name means it without an import. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.SpotBugsSuppressWarnings" />
             <property name="query"
                 value="//ANNOTATION/DOT[IDENT[last()][@text='SuppressWarnings'] and .//IDENT[@text='findbugs']] | //PACKAGE_DEF/DOT[IDENT[last()][@text='annotations'] and DOT[IDENT[last()][@text='findbugs'] and DOT[IDENT[last()][@text='cs'] and DOT[IDENT[1][@text='edu'] and IDENT[2][@text='umd']]]]]" />
             <message key="matchxpath.match"
-                value="Use @SuppressFBWarnings with a bug type instead, and keep sources out of the package edu.umd.cs.findbugs.annotations." />
+                value="Do not use the deprecated SpotBugs SuppressWarnings or place sources in its package edu.umd.cs.findbugs.annotations — use @SuppressFBWarnings with a bug type." />
         </module>
         <!-- NullAway recognises @NullUnmarked by its simple name and treats the annotated code as
              unannotated, which switches it off there; JSpecify's or a project-declared one
@@ -252,12 +257,16 @@
             <message key="matchxpath.match"
                 value="Do not declare an annotation named Nullable or CheckForNull — use jakarta.annotation.Nullable." />
         </module>
-        <!-- javac ignores some characters inside a name, zero-width and control characters
-             among them, so @SuppressWarnings written with one compiles as itself while every
-             rule here reads another name. A name is made of letters, digits, marks, connectors
-             such as _ and currency signs such as $; a name holding anything else is reported,
-             wherever it stands, or fails Checkstyle's parse. Every rule here relies on this one as
-             well: where it is suppressed, such a name gets past them. -->
+        <!-- javac ignores some characters inside a name, zero-width and control characters among
+             them, so @SuppressWarnings written with one compiles as itself while the rules of this
+             file read another name. A name is made of letters, digits, marks, connectors such as _
+             and currency signs such as $; a name holding anything else is reported, wherever it
+             stands. The rules that match a name, the text rules among them, rely on this one:
+             where it is suppressed, such a name gets past them. Known limit: Checkstyle ends a
+             name at a raw ASCII control character and at the backslash of an escape, so one of
+             those inside a name (U+0001, \u0001, \u200b) splits the name in two and is not
+             reported. In most positions that fails Checkstyle's parse; where it does not, javac
+             reads the whole name, and the only report is MethodName's. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.InvisibleCharacterInName" />
             <property name="query"
@@ -273,7 +282,8 @@
              links the same. tools.jackson is Jackson 3. The lookahead requires whitespace after
              the keyword, so only a real import/package declaration is exempted — an identifier
              that merely starts with those letters (importedCount, packageName) stays subject to
-             the check. -->
+             the check. Known limits, accepted: a comment or a line break inside the qualified name
+             gets past it. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.FullyQualifiedName" />
             <property name="format"
@@ -354,9 +364,9 @@
                 value="Use org.jboss.logging.Logger instead; a test that captures log output may exempt its test sources from IllegalImport.LogManager." />
         </module>
         <!-- System.Logger needs no import. A text rule like ConsoleOutput below: one pattern covers
-             member selects and method references, and a tree query would report a local variable
-             named System as well. Known limits, accepted: a comment or a line break between System
-             and the member gets past it. -->
+             member selects, method references and static imports, and a tree query would report a
+             local variable named System as well. Known limits, accepted: a comment or a line break
+             between System and the member gets past it. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.SystemLogger" />
             <property name="format" value="\bSystem\s*(?:\.|::)\s*(getLogger|Logger(?:Finder)?)\b" />
@@ -403,7 +413,9 @@
              gate would report conformance it never checked. This rule is what actually holds the
              name. It is scoped to the static field the convention prescribes: an injected Logger
              cannot be named LOG anyway, because MemberName requires camelCase on a non-static
-             field. -->
+             field. Known limits, accepted: a line break between static, final, Logger and the name
+             gets past it, and so does a comment between static, final and Logger or directly after
+             Logger. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LoggerFieldName" />
             <property name="format" value="static\s+final\s+Logger\s+(?!LOG\b)" />
@@ -412,7 +424,9 @@
                 value="Name the logger field LOG (private static final Logger LOG = Logger.getLogger(...)) — the log-template checks key on that name." />
         </module>
         <!-- The *v variants take MessageFormat patterns ({0}); the contract's convention is printf
-             style, and mixing the two silently prints the pattern instead of the value. -->
+             style, and mixing the two silently prints the pattern instead of the value. Known
+             limits, accepted: a comment or a line break between LOG and the method name, or a
+             comment before the parenthesis, gets past it. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LogMessageFormat" />
             <property name="format" value="\b(?:LOG|Log)\.(infov|debugv|warnv|errorv|tracev|fatalv|logv)\(" />
@@ -420,6 +434,8 @@
             <property name="message"
                 value="Use the *f methods (infof, debugf, …) with printf-style %s placeholders instead of the *v MessageFormat-style methods." />
         </module>
+        <!-- Known limits of this rule and the next, accepted: a comment or a line break between
+             the type and now, or between the parentheses, gets past them. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LocalDateNow" />
             <property name="format" value="LocalDate\.now\(\s*\)" />

@@ -220,10 +220,10 @@
 #          suppress a violation from another working directory and another
 #          maven.multiModuleProjectDirectory too, a NullAway suppression to
 #          fail lint in main sources, also in a checkout below a src/test
-#          directory, and pass in tests, each injected field to fail make
-#          test with NullAway's report where a project's
-#          nullaway.excluded.field.annotations names none of their
-#          annotations, make test with
+#          directory, and pass in tests, each field the Quarkus test
+#          extension injects to fail make test with NullAway's report where
+#          a project's nullaway.excluded.field.annotations names none of the
+#          parent's three annotations, make test with
 #          the integration tests on (MAVEN_ARGS=-DskipITs=false) to pass,
 #          each case of tests/fixtures/checkstyle-cases, in a copy below a
 #          src/test directory, to report the shared Checkstyle rules its
@@ -2067,10 +2067,11 @@ negatives() {
   # line in the fixture's checkstyle-suppressions.xml.
   negative nullaway-suppression lint "Do not suppress NullAway" "$main" \
     's/^public final class/@SuppressWarnings("NullAway")\n&/'
-  # The parent's excluded field annotations are why InjectedFieldTest compiles: without them NullAway reports each field.
+  # The parent's excluded field annotations are why InjectedFieldTest compiles: without them NullAway reports each
+  # field the Quarkus test extension injects (@TempDir stays excluded by NullAway's own defaults).
   edited "$work/negative-nullaway-excluded-field-annotations" pom.xml \
     's|^    <revision>.*|&\n    <nullaway.excluded.field.annotations>none.Such</nullaway.excluded.field.annotations>|'
-  check "java-monolith: without the parent's nullaway.excluded.field.annotations each injected field fails make test" \
+  check "java-monolith: without the parent's nullaway.excluded.field.annotations each field the Quarkus test extension injects fails make test" \
     make_says fail "$work/negative-nullaway-excluded-field-annotations" test "[NullAway] @NonNull field 'mocked' not initialized" \
     "[NullAway] @NonNull field 'spied' not initialized" "[NullAway] @NonNull field 'url' not initialized"
   # The exemption is of the checkout's own src/test, not of an ancestor directory named so.

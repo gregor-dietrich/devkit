@@ -483,14 +483,14 @@ field read through `Objects.requireNonNull` or
 adds the name to its own value. Run `make clean` once after the bump: the
 compiler arguments changed.
 
-The shared Checkstyle config's annotation bans now read the syntax tree
-rather than the source text. A comment between the `@` and the name, or
-inside a qualified name, no longer gets past them, and a comment or Javadoc
-that mentions `@SuppressWarnings`, `@SuppressFBWarnings`, `@NullUnmarked` or
-an `@interface` no longer fails them. Seven of their ids are renamed. A
-suppression entry keyed on an old id silently stops matching, so the finding
-it suppressed fails the build until the entry is renamed; an entry that only
-covered such a mention can go instead:
+The shared Checkstyle config's annotation bans now read the syntax tree rather
+than the source text. A comment between the `@` and the name, or inside a
+qualified name, no longer gets past them, and a comment, Javadoc or string
+literal that mentions `@SuppressWarnings`, `@SuppressFBWarnings`,
+`@NullUnmarked` or an `@interface` no longer fails them. Seven of their ids are
+renamed. A suppression entry keyed on an old id silently stops matching, so the
+finding it suppressed fails the build until the entry is renamed; an entry that
+only covered such a mention can go instead:
 
 | Old id | New id |
 | ------ | ------ |
@@ -515,12 +515,17 @@ suppression files for entries that now reach them:
   now covers every one of them, also when it was written for a rule of the
   project's own `checkstyle-project.xml`: key it on the id it means.
 - An entry keyed `checks="RegexpMultiline"` no longer covers the annotation
-  bans, and now covers `RegexpMultiline.UnicodeEscapedAscii` below.
+  bans. It still covers the other `RegexpMultiline` rules,
+  `RegexpMultiline.NoPmd`, `RegexpMultiline.CpdSuppression` and
+  `RegexpMultiline.SuppressMatchType` among them, and now covers
+  `RegexpMultiline.UnicodeEscapedAscii` below, which every rule that reads code
+  relies on: key it on the id it means.
 
 `SuppressWarningsNullAway` keeps its id and its `src/test` exemption, and in
 main sources now also reports a NullAway sub-key such as
-`@SuppressWarnings("NullAway.Init")`. No longer reported: a comment inside
-the parentheses of `@SuppressWarnings` or `@SuppressFBWarnings`, and bug
+`@SuppressWarnings("NullAway.Init")`. No longer reported: a comment between the
+name and the parentheses of `@SuppressWarnings` or `@SuppressFBWarnings` or
+inside them, a closing parenthesis inside a `@SuppressWarnings` literal, and bug
 types that follow `justification`.
 
 New rules:
@@ -531,17 +536,21 @@ New rules:
   reads the character and Checkstyle the text, so an escaped letter hides a
   name or a `NOPMD` marker from every rule, and an escaped quote or comment
   end hides code. Write the character, or its escape sequence in a literal
-  (`\n`, `\"`). Every rule of the shared config relies on this one:
-  suppressing it for a file lets those forms past them there.
-- `MatchXpath.InvisibleCharacterInName`: a name holding a character that is
-  no letter, digit, mark, connector (`_`) or currency sign (`$`), such as a
-  zero-width space. javac ignores such a character, so the name compiles as
-  one that no rule reads; suppressing this rule for a file lets such a name
-  past every other rule there.
+  (`\n`, `\"`). Every rule that reads code relies on this one: suppressing
+  it for a file lets those forms past them there.
+- `MatchXpath.InvisibleCharacterInName`: a name holding a character that is no
+  letter, digit, mark, connector (`_`) or currency sign (`$`), such as a
+  zero-width space. javac ignores such a character, so the name compiles as one
+  that no rule reads; suppressing this rule for a file lets such a name past the
+  rules that match names there. A raw ASCII control character, or an escape of a
+  character javac ignores (`\u0001`, `\u200b`), is not reported: it splits the
+  name for Checkstyle, whose parse then fails in most positions. A known limit
+  remains, as before this release: where the parse does not fail, the name
+  compiles as itself and the only report is `MethodName`'s.
 - `MatchXpath.SpotBugsSuppressWarnings`: SpotBugs' deprecated
-  `edu.umd.cs.findbugs.annotations.SuppressWarnings` used by its qualified
-  name, however that is written, and a source placed in that package. Its
-  import was banned already.
+  `edu.umd.cs.findbugs.annotations.SuppressWarnings` used by its qualified name,
+  also with a comment or a line break inside it, and a source placed in that
+  package. Its import was banned already.
 
 `RegexpSinglelineJava.SystemLogger` now also reports `System::getLogger` and
 whitespace around the dot. A file whose name only ends in `module-info.java`
