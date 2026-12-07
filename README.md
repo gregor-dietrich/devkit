@@ -557,6 +557,20 @@ whitespace around the dot. A file whose name only ends in `module-info.java`
 (`Xmodule-info.java`) is now checked like any other; only `module-info.java`
 itself is skipped.
 
+`RegexpSinglelineJava.LogMessageFormat`, `RegexpSinglelineJava.LocalDateNow` and
+`RegexpSinglelineJava.LocalDateTimeNow` now also report a method reference
+(`LOG::infov`, `LocalDate::now`) and whitespace around the dot.
+`RegexpSinglelineJava.LogMessageFormat` also reports a static import of one of
+Quarkus' `Log` methods (`import static io.quarkus.logging.Log.infov;`) and a
+call with a comment before its parenthesis. `LocalDate::now` and
+`LocalDateTime::now` are reported wherever they stand, also where the reference
+would take a zone or a clock: pass the argument in a lambda there. A type whose
+name only ends in `LocalDate` or `LocalDateTime` (`OwnLocalDate.now()`) is no
+longer reported by the two date rules.
+`NoWhitespaceAfter` is new and reports whitespace after the dot of a qualified
+name or a member select, which the formatter removes except after
+`@formatter:off`.
+
 `make audit` (Maven) hands dependency-check the name of the variable that
 holds the NVD key, `NVD_API_KEY`, instead of the key, so the Maven model, and
 with it `help:effective-pom` and debug output, no longer carries it. In a git

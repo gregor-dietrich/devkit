@@ -424,31 +424,36 @@
                 value="Name the logger field LOG (private static final Logger LOG = Logger.getLogger(...)) — the log-template checks key on that name." />
         </module>
         <!-- The *v variants take MessageFormat patterns ({0}); the contract's convention is printf
-             style, and mixing the two silently prints the pattern instead of the value. Known
-             limits, accepted: a comment or a line break between LOG and the method name, or a
-             comment before the parenthesis, gets past it. -->
+             style, and mixing the two silently prints the pattern instead of the value. A method
+             reference and a static import of one of Quarkus' Log methods are reported as well.
+             Known limits, accepted: a comment or a line break between LOG and the method name gets
+             past it. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LogMessageFormat" />
-            <property name="format" value="\b(?:LOG|Log)\.(infov|debugv|warnv|errorv|tracev|fatalv|logv)\(" />
+            <property name="format" value="\b(?:LOG|Log)\s*(?:\.|::)\s*(infov|debugv|warnv|errorv|tracev|fatalv|logv)\b" />
             <property name="ignoreComments" value="true" />
             <property name="message"
                 value="Use the *f methods (infof, debugf, …) with printf-style %s placeholders instead of the *v MessageFormat-style methods." />
         </module>
-        <!-- Known limits of this rule and the next, accepted: a comment or a line break between
-             the type and now, or between the parentheses, gets past them. -->
+        <!-- LocalDate.now() and LocalDateTime.now() read the system's time zone; the two rules
+             below report the call without arguments and the method reference, the latter wherever
+             it stands, as the text does not say which overload it means. Error Prone's
+             JavaTimeDefaultTimeZone fails the call at compile as well, also across a line break,
+             and does not report the method reference. Known limits, accepted: a comment or a line
+             break between the type and now, or between the parentheses, gets past them. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LocalDateNow" />
-            <property name="format" value="LocalDate\.now\(\s*\)" />
+            <property name="format" value="\bLocalDate\s*(?:\.\s*now\(\s*\)|::\s*now\b)" />
             <property name="ignoreComments" value="true" />
             <property name="message"
-                value="Use LocalDate.now(ZoneId.systemDefault()) instead for explicit timezone handling." />
+                value="Use LocalDate.now(ZoneId.systemDefault()) instead for explicit timezone handling; in place of a method reference, a lambda that passes the zone or the clock." />
         </module>
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LocalDateTimeNow" />
-            <property name="format" value="LocalDateTime\.now\(\s*\)" />
+            <property name="format" value="\bLocalDateTime\s*(?:\.\s*now\(\s*\)|::\s*now\b)" />
             <property name="ignoreComments" value="true" />
             <property name="message"
-                value="Use LocalDateTime.now(ZoneId.systemDefault()) instead for explicit timezone handling." />
+                value="Use LocalDateTime.now(ZoneId.systemDefault()) instead for explicit timezone handling; in place of a method reference, a lambda that passes the zone or the clock." />
         </module>
         <module name="IllegalTokenText">
             <property name="tokens" value="STRING_LITERAL, CHAR_LITERAL" />
@@ -676,6 +681,12 @@
                 value="COMMA, SEMI, POST_INC, POST_DEC, DOT,
                     LABELED_STAT, METHOD_REF" />
             <property name="allowLineBreaks" value="true" />
+        </module>
+        <!-- A space after the dot of a qualified name gets past FullyQualifiedName, whose pattern
+             cannot allow one: it reads comments, where a sentence ends on a package name. The
+             formatter removes such a space, except after @formatter:off -->
+        <module name="NoWhitespaceAfter">
+            <property name="tokens" value="DOT" />
         </module>
         <module name="ParenPad">
             <property name="tokens"
