@@ -411,6 +411,13 @@ include .devkit/make/python-uv.mk
     repository it reads the file unchecked. Where git cannot answer (it
     refuses the repository for its ownership, or is not installed, in a
     directory that is no checkout too) it fails without reading the file.
+    An accepted limit: under an inherited `GIT_DIR` git answers for the
+    repository that variable names, not for the directory. One naming a
+    missing path reads as no repository, so the file is read unchecked; one
+    naming another repository has that repository's index and excludes
+    decide, so a file git tracks here can be read. The check leaves the
+    variable alone, because a checkout found only through it would otherwise
+    read as no repository.
   - It drops every CR from the file and runs the rest as shell code, so
     `export`, quotes and comments behave as in a shell script, and it ends
     the target where a script under `set -euo pipefail` would.
