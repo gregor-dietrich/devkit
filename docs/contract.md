@@ -723,7 +723,12 @@ one is missing or stale. A hook it did not write is never overwritten.
   the work tree's make targets, as a `make` there would. `pre-push` gates
   the work tree at HEAD, not the pushed commits, and says so when they
   differ, when the tree is dirty and when `git status` fails
-  (unless `make gate` verified HEAD, below).
+  (unless `make gate` verified HEAD, below). Whatever the locale, the
+  notices drop, and `pre-push` and `make gate` replace with `?`, each
+  ASCII control character in the work-tree text they print (such as the
+  pinned version, the link, file names, POM text), and each byte 0x80-0x9F
+  along with the UTF-8 character it is part of: the bytes `devkitw`
+  filters from git's message (above).
 - `pre-commit` runs `make lint-repo` with `MAKEFLAGS`, `MFLAGS`,
   `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so a commit from inside
   a make recipe cannot let a failing stage pass.
@@ -790,7 +795,9 @@ one is missing or stale. A hook it did not write is never overwritten.
   The POMs in scope are the root `pom.xml`, every POM a `<module>` names
   (in a profile, too) and every parent a `<parent>` reaches through its
   `<relativePath>` (default `../pom.xml`) inside the project, each followed
-  transitively; a parent outside the project is not read. They depend on
+  transitively, read as Maven reads it: a `\` is a `/`, a trailing one is
+  dropped, and only the whitespace XML allows is trimmed, whatever the
+  locale. A parent outside the project is not read. They depend on
   ambient state when:
   - a POM in scope is not tracked by git (untracked or ignored);
   - a `<module>` uses a property (`${...}`), or names an existing directory
@@ -818,8 +825,8 @@ one is missing or stale. A hook it did not write is never overwritten.
   deliberate setup reaches are accepted misses (#150): a symlink, XML
   entities and CDATA, an attribute value holding `>`, a POM reached only
   through a parent outside the project, a variable whose value is only
-  newlines, a crafted `CDPATH`, a non-UTF-8 POM naming a non-ASCII path and
-  a path with an internal newline. A scan that cannot read a POM or ask git
+  newlines, a non-UTF-8 POM naming a non-ASCII path and a path with an
+  internal newline. A scan that cannot read a POM or ask git
   fails closed: `make gate` records nothing and `pre-push` warns.
 
   The message names the POM and the variable, module or path as written,

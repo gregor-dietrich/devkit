@@ -164,7 +164,7 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
 
     scripts/gate.sh's reactor_poms walks these edges and the <modules> of every pom it reaches, for the push gate's POM
     scope, without the coordinate filter, from physical paths (so a lexical path through a link may reach a pom it does
-    not) and reading `\\` as written.
+    not).
     """
     poms: list[tuple[Path, ET.Element]] = []
     listed: set[Path] = set()

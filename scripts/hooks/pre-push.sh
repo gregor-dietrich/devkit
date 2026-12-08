@@ -254,12 +254,27 @@ ignored_pytest() {
     [[ -z "$failed" ]]
 }
 
+# inert TEXT: TEXT with each ASCII control character (a line end too) replaced
+# by ?, and each byte 0x80-0x9F with the UTF-8 character it is part of (outside
+# valid UTF-8, non-ASCII bytes next to it may go too). devkitw filters the same
+# bytes in git's message (it puts a space instead): an 8-bit terminal takes
+# such a byte for a C1 control, and [:cntrl:] passes it in C and UTF-8 locales
+# alike. tr and sed rather than a pattern, because bash 3.2's extglob misses
+# matches past offset 0. Runs under LC_ALL=C, so the caller's locale changes
+# nothing. Duplicated in scripts/gate.sh; scripts/hooks/pin-notice.sh
+# holds a variant that drops.
+inert() {
+    local cb=$'[\200-\277]' lb=$'[\300-\377]' c1=$'[\200-\237]'
+    printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' '?' |
+        LC_ALL=C sed -e "s/$lb*$cb*$c1$cb*/?/g"
+}
+
 # printable NAMES: NAMES (a line each) on one line, comma-separated, with control
-# characters replaced as note_ambient does: file names reach the terminal.
+# characters replaced as inert does: file names reach the terminal.
 # Duplicated in scripts/gate.sh.
 printable() {
     local s=${1//$'\n'/, }
-    printf '%s' "${s//[[:cntrl:]]/?}"
+    inert "$s"
 }
 
 # strip_comments TEXT: TEXT without its XML comments (<!-- ... -->, which may
@@ -285,12 +300,14 @@ sets_properties() {
     [[ "$content" == *'<properties'* ]]
 }
 
-# trim TEXT: TEXT without leading and trailing whitespace. Duplicated in
-# scripts/gate.sh.
+# trim TEXT: TEXT without leading and trailing whitespace: an explicit list,
+# so the locale cannot widen it (the whitespace XML allows, which Java's trim
+# removes).
+# Duplicated in scripts/gate.sh.
 trim() {
-    local s=$1
-    s=${s#"${s%%[![:space:]]*}"}
-    printf '%s' "${s%"${s##*[![:space:]]}"}"
+    local s=$1 ws=$' \t\n\v\f\r'
+    s=${s#"${s%%[!"$ws"]*}"}
+    printf '%s' "${s%"${s##*[!"$ws"]}"}"
 }
 
 # activates_project_profile FILE: FILE is a readable file that, comments aside,
@@ -374,10 +391,14 @@ normalize_tags() {
 }
 
 # note_ambient LINE: adds LINE to pom_ambient unless it is there; text from a
-# POM reaches the terminal with its control characters replaced.
+# POM reaches the terminal through inert. An empty result can only mean inert
+# failed (every note starts with text): the note is kept as ?, so the record is
+# still refused rather than dropped by the dedupe.
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
 note_ambient() {
-    local line=${1//[[:cntrl:]]/?}
+    local line
+    line=$(inert "$1")
+    line=${line:-?}
     [[ $'\n'"$pom_ambient"$'\n' == *$'\n'"$line"$'\n'* ]] || pom_ambient="${pom_ambient:+$pom_ambient$'\n'}$line"
 }
 
@@ -408,16 +429,15 @@ read_pom() {
 # resolve counts.
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
 ambient_file() {
-    local full dir
-    [[ -e "$2" ]] || return 1
-    if [[ -d "$2" ]]; then
-        full=$(cd "$2" 2> /dev/null && pwd -P) || return 0
+    local full dir p=$2
+    [[ -e "$p" ]] || return 1
+    [[ "$p" == /* ]] || p=./$p
+    if [[ -d "$p" ]]; then
+        full=$(cd "$p" 2> /dev/null && pwd -P) || return 0
     else
-        dir=${2%/*}
-        [[ "$2" == */* ]] || dir=.
-        [[ -n "$dir" ]] || dir=/
-        full=$(cd "$dir" 2> /dev/null && pwd -P) || return 0
-        full=${full%/}/${2##*/}
+        dir=${p%/*}
+        full=$(cd "${dir:-/}" 2> /dev/null && pwd -P) || return 0
+        full=${full%/}/${p##*/}
     fi
     if [[ "$full" != "$1"/* && "$full" != "$1" ]]; then return 0; fi
     full=${full#"$1"}
@@ -445,12 +465,14 @@ candidate_ambient() {
 }
 
 # resolve_pom TOP DIR TARGET: sets pom_resolved to the POM that TARGET (a file,
-# or a directory holding a pom.xml) names from DIR, as a path relative to the
-# top level TOP. 0 when it exists inside TOP; 1 when it does not exist; 2 when
-# it lies outside TOP; 3 when its directory cannot be entered.
+# or a directory holding a pom.xml; a \ in it is a /, as Maven reads it, and a
+# trailing one is dropped) names from DIR, as a path relative to the top level
+# TOP. 0 when it exists inside TOP; 1 when it does not exist; 2 when it lies
+# outside TOP; 3 when its directory cannot be entered.
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
 resolve_pom() {
-    local file=$2/$3 resolved
+    local file=./$2/${3//\\//} resolved
+    while [[ "$file" == */ ]]; do file=${file%/}; done
     [[ -f "$file" ]] || file=$file/pom.xml
     [[ -f "$file" ]] || return 1
     resolved=$(cd "${file%/*}" 2> /dev/null && pwd -P) || return 3
@@ -667,9 +689,9 @@ check_activation() {
 # tracked link to an ignored file, an ignored link to a tracked directory or a
 # path through one), XML entities and CDATA, an attribute value holding >, a
 # POM reached only through a parent outside the top level, a variable whose
-# value is only newlines, a crafted CDPATH, a non-UTF-8 POM naming a non-ASCII
-# path, and a path with an internal newline. Exported make variables
-# (PROJECT_ROOT, DEVKIT, HOME ...) over-count a profile named after them.
+# value is only newlines, a non-UTF-8 POM naming a non-ASCII path, and a path
+# with an internal newline. Exported make variables (PROJECT_ROOT, DEVKIT,
+# HOME ...) over-count a profile named after them.
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
 ambient_profiles() {
     local top dirs pom dir activation
@@ -834,7 +856,7 @@ fi
 # .mvn/ files Maven reads that git ignores, as in gate.sh; a failing listing
 # says nothing, the gate runs anyway.
 ignored_mvn || mvn_ignored=""
-[[ -z "$mvn_ignored" ]] || echo "WARNING: git ignores .mvn/ files Maven reads: ${mvn_ignored//$'\n'/, } (they can skip tests)."
+[[ -z "$mvn_ignored" ]] || echo "WARNING: git ignores .mvn/ files Maven reads: $(printable "$mvn_ignored") (they can skip tests)."
 # Files pytest reads that git ignores, as in gate.sh; a failing listing says
 # nothing, the gate runs anyway.
 ignored_pytest || pytest_ignored=""

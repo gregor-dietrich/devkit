@@ -623,6 +623,27 @@ case_pin_mismatch() {
   say git commit -q --no-verify --amend --allow-empty -m amended # post-rewrite
   [[ $rc == 0 && $out == *"NOTE: devkit.toml now pins"* ]]
 }
+case_pin_inert() { # the notice drops control characters and C1 bytes, in any locale
+  local loc cut kept
+  # Dropped: a bare 0x9B (invalid UTF-8, which key reads under LC_ALL=C in any
+  # locale), U+009B, ESC, U+20AC, U+4E01 (its 0x80-0x9F byte follows another
+  # continuation byte), DEL, U+0080 and U+009F. Kept: U+00E9 and U+00A0.
+  kept=$(printf '\303\251\302\240')
+  for loc in C C.UTF-8; do
+    # In UTF-8 ${linked:0:12} counts characters, so the cut keeps one more.
+    cut=abcdefghi
+    [[ $loc == C ]] || cut=abcdefghij
+    fresh
+    install
+    printf '[devkit]\nurl = "file:///nowhere"\nversion = "v%s9%s.%s9%s.9%s"\ncommit = "%s"\n' \
+      "$(printf '\233')" "$(printf '\302\233')" "$(printf '\033')" \
+      "$kept$(printf '\342\202\254\344\270\201\177\302\200\302\237')" "$(printf '\033')" "$pin" >"$clone/devkit.toml"
+    rm "$clone/.devkit"
+    ln -s "$work/cache/ab$(printf '\302\233')cd$(printf '\033')efghijklmnop" "$clone/.devkit"
+    say env LC_ALL=$loc git switch -c b1
+    [[ $rc == 0 && $out == *"NOTE: devkit.toml now pins devkit v9.9$kept.9 (0123456789ab), but .devkit points at $cut;"* ]] || return 1
+  done
+}
 case_pin_silent() { # matched; and on a file checkout
   fresh
   install
@@ -1150,6 +1171,8 @@ case_pre_push_poms() { # the hook warns on the same profiles, and still gates
     "file|F=1|pom.xml: flag exists and git does not track it" \
     "module|X=a|mod/pom.xml: the environment variable X is set" \
     "parent|X=a|parent/pom.xml: the environment variable X is set" \
+    "bsmodule|X=a|mod/sub/pom.xml: the environment variable X is set" \
+    "slashfile|X=a|parent/pom.xml: the environment variable X is set" \
     "ignoredparent|F=1|build/pom.xml: git does not track this POM" \
     "unset|F=1|" "tracked|F=1|" "absent|F=1|"; do
     kind=${spec%%|*} var=${spec#*|} want=${var#*|} var=${var%%|*}
@@ -1158,6 +1181,8 @@ case_pre_push_poms() { # the hook warns on the same profiles, and still gates
       file | absent) pomproj pom.xml "$(prof "$file_x")" ;;
       module) pomproj pom.xml '<project><modules><module>mod</module></modules></project>' mod/pom.xml "$(prof "$env_x")" ;;
       parent) pomproj pom.xml '<project><parent><relativePath>parent/pom.xml</relativePath></parent></project>' parent/pom.xml "$(prof "$env_x")" ;;
+      bsmodule) pomproj pom.xml '<project><modules><module>mod\sub</module></modules></project>' mod/sub/pom.xml "$(prof "$env_x")" ;; # Maven reads a \ as a /
+      slashfile) pomproj pom.xml '<project><parent><relativePath>parent\pom.xml\</relativePath></parent></project>' parent/pom.xml "$(prof "$env_x")" ;; # a trailing separator on a file is dropped
       ignoredparent) pomproj pom.xml '<project><parent><relativePath>build/pom.xml</relativePath></parent></project>' && ignored build/pom.xml ;;
       tracked) pomproj pom.xml "$(prof "$file_x")" flag x ;;
     esac
@@ -1258,7 +1283,88 @@ case_gate_pom_reactor() { # what the walk lists, and what it notes
     mod/pom.xml "$(prof "$env_x")" mod/sub/pom.xml '<project><parent><relativePath/></parent></project>'
   yesrec X=a || return 1 # an empty relativePath names no parent
   pomproj pom.xml '<project><parent><relativePath>parent</relativePath></parent></project>' parent/pom.xml "$(prof "$env_x")"
-  nr "parent/pom.xml: the environment variable X is set" X=a
+  nr "parent/pom.xml: the environment variable X is set" X=a || return 1
+  # Maven reads a \ in a <module> or a <relativePath> as a /; the note names the text as written.
+  pomproj pom.xml '<project><modules><module>mod\sub</module></modules></project>' mod/sub/pom.xml "$(prof "$env_x")"
+  nr "mod/sub/pom.xml: the environment variable X is set" X=a || return 1
+  pomproj pom.xml '<project><modules><module>mod</module></modules></project>' \
+    mod/pom.xml '<project><parent><relativePath>..\parent\pom.xml</relativePath></parent></project>' parent/pom.xml "$(prof "$env_x")"
+  nr "parent/pom.xml: the environment variable X is set" X=a || return 1
+  pomproj pom.xml '<project><modules><module>..\outside</module></modules></project>'
+  mkdir -p "$work/case/outside"
+  echo '<project/>' >"$work/case/outside/pom.xml"
+  nr 'pom.xml: module ..\outside resolves outside the project' || return 1
+  # A trailing separator on a POM file is dropped, as Maven's File normalisation does.
+  pomproj pom.xml '<project><modules><module>mod</module></modules></project>' \
+    mod/pom.xml '<project><parent><relativePath>..\parent\pom.xml\</relativePath></parent></project>' parent/pom.xml "$(prof "$env_x")"
+  nr "parent/pom.xml: the environment variable X is set" X=a || return 1
+  pomproj pom.xml '<project><modules><module>sub/pom.xml/</module></modules></project>' sub/pom.xml "$(prof "$env_x")"
+  nr "sub/pom.xml: the environment variable X is set" X=a || return 1
+  # Maven's String.trim keeps U+2002, so the directory m<U+2002> is the module, in a UTF-8 locale too.
+  pomproj pom.xml "<project><modules><module>m$(printf '\342\200\202')</module></modules></project>" "m$(printf '\342\200\202')/pom.xml" "$(prof "$env_x")"
+  nr "m?/pom.xml: the environment variable X is set" X=a LC_ALL=C.UTF-8 || return 1
+  # A module directory named like an option is no option to cd.
+  pomproj pom.xml '<project><modules><module>-P</module><module>-</module></modules></project>' -P/pom.xml '<project/>' -/pom.xml '<project/>'
+  yesrec || return 1
+  # The directory -P and the option-like name - are walked too: resolve_pom prefixes ./ to a top-relative DIR, ambient_file to PATH.
+  pomproj pom.xml '<project><modules><module>-P</module><module>-</module></modules></project>' \
+    -P/pom.xml '<project><modules><module>x</module></modules></project>' -P/x/pom.xml "$(prof "$env_x")" -/pom.xml '<project/>'
+  nr "-P/x/pom.xml: the environment variable X is set" X=a || return 1
+  # A directory with a tracked file in an option-named module is tracked: ambient_file's directory branch enters it.
+  pomproj pom.xml '<project><modules><module>-P</module></modules></project>' -P/pom.xml "$(pf d)" -P/d/f x
+  yesrec || return 1
+  # A CDPATH holding a copy of a nested module's path is not searched: the operand starts with ./.
+  pomproj pom.xml '<project><modules><module>mod</module></modules></project>' \
+    mod/pom.xml '<project><modules><module>sub</module></modules></project>' mod/sub/pom.xml "$(prof "$env_x")"
+  mkdir -p "$work/case/cdp/mod/sub"
+  echo '<project/>' >"$work/case/cdp/mod/sub/pom.xml"
+  nr "mod/sub/pom.xml: the environment variable X is set" X=a CDPATH="$work/case/cdp" || return 1
+}
+# shellcheck disable=SC2016 # the ${m} is a literal Maven expression
+case_gate_inert_fails() { # a failing inert still leaves a note, so the record is refused
+  local shim=$work/case/sedshim
+  pomproj pom.xml '<project><modules><module>${m}</module></modules></project>'
+  mkdir -p "$shim"
+  # shellcheck disable=SC2016 # expanded when the shim runs, not here
+  printf '#!/bin/bash\nfor a; do [[ "$a" != *"$(printf "\\237")"* ]] || exit 1; done\nexec %q "$@"\n' "$(command -v sed)" >"$shim/sed"
+  chmod +x "$shim/sed"
+  nr '?' PATH="$shim:$PATH"
+}
+# shellcheck disable=SC2016 # the ${...} are literal Maven expressions
+case_gate_inert() { # ASCII controls and C1 bytes in POM text and in file names reach the terminal as ?, in C and UTF-8 locales
+  local loc c1 u1 esc text n
+  c1=$(printf '\233') u1=$(printf '\302\233') esc=$(printf '\033')
+  for loc in C C.UTF-8; do
+    # Each text sits between a and b; a 0x80-0x9F byte follows a non-C1 continuation byte in U+4E01.
+    for text in "$c1" "$u1" "$esc" "$(printf '\342\202\254')" "$(printf '\344\270\201')" "$(printf '\177')" "$(printf '\302\200')" "$(printf '\302\237')"; do
+      pomproj pom.xml "<project><modules><module>\${a${text}b}</module></modules></project>"
+      nr 'pom.xml: module ${a?b} holds a property' LC_ALL=$loc || return 1
+    done
+    n=$(printf '\303\251') # U+00E9 and U+00A0 pass unchanged
+    for text in "$n" "$(printf '\302\240')"; do
+      pomproj pom.xml "<project><modules><module>\${a${text}b}</module></modules></project>"
+      nr "pom.xml: module \${a${text}b} holds a property" LC_ALL=$loc || return 1
+    done
+    for text in "$u1" "$esc"; do
+      pomproj pyproject.toml '[project]'
+      ignored "t${text}/conftest.py"
+      norecord "$pytest_pre t?/conftest.py $pytest_post" LC_ALL=$loc || return 1
+    done
+    # A bare 0x9B in a name: APFS refuses non-UTF-8 names, so it is skipped, visibly, there.
+    if (: >"$work/$(printf 't\233')") 2>/dev/null; then
+      rm -f "$work/$(printf 't\233')"
+      pomproj pyproject.toml '[project]'
+      ignored "t${c1}/conftest.py"
+      norecord "$pytest_pre t?/conftest.py $pytest_post" LC_ALL=$loc || return 1
+    else
+      echo "SKIP a file name that is not UTF-8 (this file system refuses such names)" >&2
+    fi
+  done
+  # A file name inside an ignored .mvn/maven.config directory is printed as ?, with core.quotePath=false (which prints the name raw).
+  pomproj pyproject.toml '[project]'
+  g config core.quotePath false
+  ignored ".mvn/maven.config/t${u1}"
+  norecord "git ignores .mvn/ files Maven reads: .mvn/maven.config/t? (they can skip tests)" || return 1
 }
 case_gate_pom_text() { # processing instructions and .mvn/maven.config
   local env_x='<property><name>env.X</name></property>'
@@ -1468,6 +1574,33 @@ case_pre_push_ignored_pytest() { # the hook warns on the same files, and still g
   : >"$HOOK_LOG"
   say git push -q origin main
   [[ $rc == 0 && $out == *"WARNING: $pytest_pre pytest.ini, tests/conftest.py $pytest_post."* ]] && logged "$both"
+}
+case_pre_push_inert() { # the hook's warnings show a C1 byte in a file name as ?, in C and UTF-8 locales, the ignored .mvn/ file warning too
+  local loc c1 u1 mvn
+  c1=$(printf '\233') u1=$(printf '\302\233')
+  for loc in C C.UTF-8; do
+    pomproj pyproject.toml '[project]'
+    ignored "t${u1}/conftest.py"
+    prewarns "t?/conftest.py" LC_ALL=$loc || return 1
+    # A bare 0x9B in a name: APFS refuses non-UTF-8 names, so it is skipped, visibly, there.
+    if (: >"$work/$(printf 't\233')") 2>/dev/null; then
+      rm -f "$work/$(printf 't\233')"
+      pomproj pyproject.toml '[project]'
+      ignored "t${c1}/conftest.py"
+      prewarns "t?/conftest.py" LC_ALL=$loc || return 1
+    else
+      echo "SKIP a file name that is not UTF-8 (this file system refuses such names)" >&2
+    fi
+  done
+  # A file name inside an ignored .mvn/maven.config directory is printed as ?, with core.quotePath=false (which prints the name raw).
+  pomproj pyproject.toml '[project]'
+  g config core.quotePath false
+  ignored ".mvn/maven.config/t${u1}"
+  install
+  : >"$HOOK_LOG"
+  say git push -q origin main
+  mvn="WARNING: git ignores .mvn/ files Maven reads: .mvn/maven.config/t? (they can skip tests)."
+  [[ $rc == 0 && $out == *"$mvn"* ]] && logged "$both"
 }
 # shellcheck disable=SC2016 # the function body is bash code for the script under test
 hide_status='() { case " $* " in *" status "*) return 0 ;; esac; command git "$@"; }' # a git that reports every tree clean
@@ -1780,7 +1913,7 @@ case_hooks_script_functions() { # make hooks renders and make check-hooks compar
   fi
 }
 case_jvm_screen_parity() { # the hook stays self-contained, so the two copies must not drift
-  local removal names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan) a b alt
+  local removal names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan) a b alt
   alt=$(IFS='|' && echo "${names[*]}")
   local extract="/^while IFS= read -r fn; /p;/^(leftover|file_re|exit_re|jvm_re|help_re|dq)=/p;/^($alt)\\(\\)/,/^}/p"
   a=$(sed -En "$extract" "$root/scripts/gate.sh")
@@ -2343,18 +2476,20 @@ t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
-t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically" case_jvm_screen_parity
+t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically" case_jvm_screen_parity
 t "make gate removes an inherited shell function, exported or from BASH_ENV, that hides an untracked file, and no stage sees one; it records nothing under BASH_ENV or a function that stays" case_gate_functions
 t "pre-push removes an inherited shell function, exported or from BASH_ENV, before it skips, before its own top-level lookup and before its stages, gates and warns under one that stays, fails closed (as pre-commit does) under one that stays and fails the top-level lookup, and still skips under an empty BASH_ENV" case_pre_push_functions
 t "make hooks renders complete hooks and make check-hooks compares them under an inherited sed" case_hooks_script_functions
 t "pre-push warns on variables, BASH_ENV, JVM options, a mavenrc, a settings.xml with properties, ~/.m2/extensions.xml and ignored .mvn/ files that can skip or deselect tests, and still gates" case_pre_push_environment
 t "pre-push warns on a settings.xml activeProfile it does not define and on ignored .mvn/ files, not on a directory at ~/.m2/extensions.xml" case_pre_push_home_files
-t "pre-push warns on POM profiles activated by an environment variable or an untracked file, in modules and parents too, and still gates" case_pre_push_poms
+t "pre-push warns on POM profiles activated by an environment variable or an untracked file, in modules and parents too, a module named with a \\ too, a relativePath with a \\ and a trailing separator too, and still gates" case_pre_push_poms
 t "pre-push warns on ignored files pytest reads, not on a venv's or a nested repository's, and still gates" case_pre_push_ignored_pytest
+t "pre-push shows a C1 byte in an ignored pytest file name or an ignored .mvn/ file name as ?, in C and UTF-8 locales" case_pre_push_inert
 t "pre-push: outer make flags do not reach the stages" case_pre_push_outer_flags
 t "a failing gate part fails the hook, a failing notice never does" case_part_status
 t "a copy does nothing outside a devkit project" case_outside_project
 t "the pin notice speaks on a mismatch" case_pin_mismatch
+t "the pin notice drops control characters and C1 bytes, in C and UTF-8 locales" case_pin_inert
 t "the pin notice is silent when matched and on a file checkout" case_pin_silent
 t "the pin notice ignores a devkit.toml symlink" case_pin_symlinked_toml
 t "stale base: warns when the base tip is missing from HEAD" case_stale_base
@@ -2419,7 +2554,9 @@ t "make gate reads every POM of a queue, two profiles of one POM, and reports an
 t "make gate counts a set or empty \${env.N} in a path and still checks the rest of the path" case_gate_pom_env_refs
 t "make gate reads tags with whitespace and attributes, and leaves <names> alone" case_gate_pom_tags
 t "make gate counts interpolated names and values, paths it cannot resolve, and ignores .git" case_gate_pom_forms
-t "make gate counts an untracked POM, a module with a property or outside the tree, and follows default parents" case_gate_pom_reactor
+t "make gate counts an untracked POM, a module with a property or outside the tree, and follows default parents, reading a \\ in a module or relativePath as a /, a trailing separator on a POM file as Maven does, and only ASCII whitespace as the edge of a module name, and a directory named like an option" case_gate_pom_reactor
+t "make gate keeps a ? note when its inert filter fails, and so refuses the record" case_gate_inert_fails
+t "make gate shows ASCII controls and C1 bytes in POM text and file names as ?, in C and UTF-8 locales" case_gate_inert
 t "make gate counts a processing instruction and a -f in .mvn/maven.config" case_gate_pom_text
 t "make gate refuses to record when the POM scan fails, and pre-push warns" case_gate_pom_scan_failure
 t "make gate records nothing without a HEAD reflog" case_gate_no_reflog

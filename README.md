@@ -416,6 +416,14 @@ commit it; `make lint` fails until then (`lint-devkitw`).
 Run `make hooks` to refresh the git hooks, so `pre-push` also warns when
 `git status` fails and counts untracked files that
 `status.showUntrackedFiles=no` hides as dirt; `make check` warns until then.
+The refreshed hooks, like `make gate`, also follow a `<module>` or
+`<relativePath>` that holds a `\` (Maven reads it as `/`), ends in a separator
+or has non-ASCII whitespace at its edges, reading each as Maven does, and scan
+the pom it reaches for ambient profiles, so `make gate` can now decline to
+record a HEAD it recorded before; fix what its note names. Work-tree text the
+hooks and `make gate` print has each byte 0x80-0x9F, with the UTF-8 character it
+is part of, dropped or replaced by `?`, whatever the locale: the bytes the
+wrapper's fetch failure line filters.
 
 A script that calls `MVN_CMD` can no longer set the resolver's
 trusted-checksums keys or `devkit.jdk.range` with its own arguments: the
