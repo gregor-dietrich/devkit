@@ -657,6 +657,18 @@ dependency-check configuration: a module's own
 `dependency-check.failBuildOnCVSS` or `dependency-check.skip` is no longer
 read, so move what a module sets for the plugin to the root.
 
+`pmd-cpd.minTokens` must now be a whole number: a blank one fails `make lint`,
+`test`, `coverage` and `install` at `validate`, naming the property.
+maven-pmd-plugin fell back to its own default of 100 tokens on a blank value,
+so CPD passed duplicates of 65 to 99 tokens. A blank value comes from an unset
+shell variable behind `-Dpmd-cpd.minTokens=` in `MAVEN_ARGS`, an empty `-D` in
+`.mvn/maven.config`, or an empty element in a pom; set the value, or drop the
+override to keep the default 65.
+
+A project's plugin-level `maven-enforcer-plugin` configuration no longer
+reaches devkit's `environment` and `coverage-data` executions, nor the new
+`cpd-tokens`; a project that relied on that redeclares the execution by id.
+
 ### Upgrading from v0.11.x
 
 The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its

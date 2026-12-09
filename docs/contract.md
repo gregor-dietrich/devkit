@@ -1347,6 +1347,28 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   project set them to for its own executions. A project that declares the
   plugin itself keeps its own executions beside this one, which merges by id.
   A second execution, `coverage-data`, runs at `verify` (see JaCoCo below).
+  A third, `cpd-tokens` (goal `enforce`, at `validate`), fails the build
+  unless `pmd-cpd.minTokens` is a whole number: a blank one (an unset shell
+  variable behind a `-D` in `MAVEN_ARGS`, an empty `-D` in `.mvn/maven.config`,
+  or an empty element in a pom makes one) would make maven-pmd-plugin fall back
+  to its own default of 100 tokens, and a value such as the control character
+  0x1f is read as blank too. It checks the parent's `devkit.cpd.minTokens`, an
+  internal property not for a project to set, which model interpolation fills
+  in from `pmd-cpd.minTokens` the way it fills CPD's `<minimumTokens>`, so the
+  rule sees CPD's value: a system property of `pmd-cpd.minTokens` (`MAVEN_OPTS`,
+  `.mvn/jvm.config`) neither hides a blank pom value nor trips the rule with a
+  blank one CPD never sees.
+  `install`, `lint`, `test` and `coverage` run it; `make check` and a bare goal
+  such as `mvn pmd:cpd-check` do not; `enforcer.skip`, `enforcer.fail`,
+  `enforcer.skipRules` and `enforcer.rules` do not reach it. Two limits are
+  accepted: a `-D` or a project property of `devkit.cpd.minTokens` itself
+  masks it, a deliberate act of the kind of `-Dcpd.skip=true`; and a project
+  that configures maven-pmd-plugin's `<minimumTokens>` itself is not checked,
+  since the rule reads the property, not the plugin's configuration.
+  A project's plugin-level `maven-enforcer-plugin` configuration does not
+  reach the three executions (each configuration is `combine.self="override"`),
+  so a `<level>WARN</level>` there does not downgrade them; a project changes
+  one by redeclaring it by id.
 - It pins every gate tool's version, and flatten-maven-plugin's,
   maven-enforcer-plugin's and maven-resources-plugin's, as a property
   (`checkstyle.version`, `checkstyle-plugin.version`,
@@ -1409,7 +1431,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `jacoco.skip`, `skipTests` or `maven.test.skip` is `true` (so under
   `make install`), when no coverage minimum is checked either. JaCoCo's
   `<skip>` on the `check` execution or the plugin does not switch it off, and
-  the `enforcer.*` properties do not reach it. Its script is built from the
+  `enforcer.skip`, `enforcer.fail`, `enforcer.skipRules` and `enforcer.rules`
+  do not reach it. Its script is built from the
   properties and paths it reads, so a build must not pass an untrusted string
   as one of those property values. A module without execution data:
   - has no tests: it gets one, or sets `jacoco.check.skip` to `true` in its
@@ -1508,7 +1531,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `jacoco.check.lineMinimum` | `0.90` |
   | `jacoco.check.branchMinimum` | `0.80` |
   | `jacoco.check.skip` | `false`; also switches off the enforcer execution `coverage-data` |
-  | `pmd-cpd.minTokens` | `65` |
+  | `pmd-cpd.minTokens` | `65`; must be a whole number; a blank or non-numeric value fails the build (enforcer execution `cpd-tokens`) |
   | `dependency-check.failBuildOnCVSS` | `0`; read from the root pom only, where `make audit` runs dependency-check; `make audit` fails on a finding whose CVSS score is at or above it; `0` fails on every finding, scored or not, and above `0` one with neither score nor severity passes; `11` fails on none; like any property, a `-D` in `MAVEN_ARGS` or `.mvn/maven.config` sets it too |
   | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs` |
   | `skipITs` | `true` |
@@ -1645,8 +1668,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 - The property names above and the execution ids are contract: a renamed
   one silently ignores a consumer's override. The ids are `prepare-agent`,
   `report` and `check` (JaCoCo), `pmd-check` and `cpd-check` (PMD),
-  `checkstyle` and `project` (Checkstyle), `environment` and
-  `coverage-data` (enforcer),
+  `checkstyle` and `project` (Checkstyle), `environment`,
+  `coverage-data` and `cpd-tokens` (enforcer),
   `spotless-check` (Spotless), `spotbugs-check` (SpotBugs),
   `add-third-party` (license), `default` (failsafe), `pmd-ruleset`
   (resources) and `vaadin-frontend` (Vaadin).

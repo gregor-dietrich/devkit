@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- devkit's parent POM: the shared Maven gate configuration (enforcer for the JDK and Maven
-     versions, compiler with Error Prone and NullAway, surefire, failsafe, license,
-     dependency-check, SpotBugs with find-sec-bugs, PMD, Checkstyle, JaCoCo, Spotless) with every
-     gate tool's version, and the resources plugin that makes PMD's filtered rulesets. A consumer's
-     root pom declares it as its <parent> with
+     versions, coverage data and the CPD threshold, compiler with Error Prone and NullAway,
+     surefire, failsafe, license, dependency-check, SpotBugs with find-sec-bugs, PMD, Checkstyle,
+     JaCoCo, Spotless) with every gate tool's version, and the resources plugin that makes PMD's
+     filtered rulesets. A consumer's root pom declares it as its <parent> with
      <relativePath>.devkit/java/parent/pom.xml</relativePath>, so Maven reads it through the link
      devkitw creates, or declares a parent derived from it (java/quarkus/pom.xml,
      java/vaadin/pom.xml). Its version is the devkit release tag without the "v"; it is
@@ -63,6 +63,9 @@
          A project that lowers it does so at its own risk. -->
     <devkit.jdk.range>[0,)</devkit.jdk.range>
     <devkit.maven.range>[3.9.9,)</devkit.maven.range>
+    <!-- Read only by the cpd-tokens rule, and not for a project to set: a model-time copy of
+         pmd-cpd.minTokens, so the rule sees the value CPD's <minimumTokens> gets. -->
+    <devkit.cpd.minTokens>${pmd-cpd.minTokens}</devkit.cpd.minTokens>
 
     <!-- Defaults a consumer overrides in its own <properties>. -->
     <jacoco.check.lineMinimum>0.90</jacoco.check.lineMinimum>
@@ -150,10 +153,12 @@
               <goals>
                 <goal>enforce</goal>
               </goals>
-              <configuration>
+              <configuration combine.self="override">
                 <!-- Literal values, which beat the -Denforcer.skip, .fail, .skipRules and .rules
                      properties of the command line and MAVEN_ARGS. The rule lists are
-                     text, not <rule> children: Maven appends the property to those. -->
+                     text, not <rule> children: Maven appends the property to those.
+                     combine.self keeps a project's plugin-level enforcer configuration out of
+                     devkit's executions, which a project still redeclares by id. -->
                 <skip>false</skip>
                 <fail>true</fail>
                 <rulesToSkip>none</rulesToSkip>
@@ -187,7 +192,7 @@
               <goals>
                 <goal>enforce</goal>
               </goals>
-              <configuration>
+              <configuration combine.self="override">
                 <skip>false</skip>
                 <fail>true</fail>
                 <rulesToSkip>none</rulesToSkip>
@@ -217,6 +222,43 @@
                     ]]></condition>
                     <message>Module ${project.artifactId} has classes but no target/jacoco.exec: no test ran under the JaCoCo agent (no tests, integration tests alone while skipITs is true, tests skipped in plugin configuration, or an argLine without @{argLine}), so its coverage minimum would not be checked. Add a test or repair the test run; a module meant to have none sets jacoco.check.skip to true in its own properties (docs/contract.md, Parent POM, has each case).</message>
                   </evaluateBeanshell>
+                </rules>
+              </configuration>
+            </execution>
+            <!-- maven-pmd-plugin reads a blank minimumTokens as unset and falls back to its own
+                 default of 100, so an emptied pmd-cpd.minTokens (an unset shell variable behind a
+                 -D in MAVEN_ARGS, an empty -D in .mvn/maven.config, or an empty element in a pom)
+                 would let CPD pass duplicates the parent's 65 catches. The rule reads
+                 devkit.cpd.minTokens, which model interpolation fills in as it does CPD's
+                 <minimumTokens>, so it sees CPD's value: a system property of pmd-cpd.minTokens
+                 can neither hide a blank pom value nor trip the rule with a blank one CPD never
+                 sees.
+                 requireProperty reads the value as data, not as script text. The regex wants
+                 digits, since a value such as the control character 0x1f passes a not-blank
+                 test but the plugin reads it as blank. The <message> covers a value that does
+                 not resolve.
+                 The literal skip, fail, rulesToSkip and rulesToExecute are there for the reason
+                 the environment execution gives. Accepted limits: a -D or a project property
+                 of devkit.cpd.minTokens itself masks the rule, and a project's own
+                 <minimumTokens> is not checked. -->
+            <execution>
+              <id>cpd-tokens</id>
+              <phase>validate</phase>
+              <goals>
+                <goal>enforce</goal>
+              </goals>
+              <configuration combine.self="override">
+                <skip>false</skip>
+                <fail>true</fail>
+                <rulesToSkip>none</rulesToSkip>
+                <rulesToExecute>requireProperty</rulesToExecute>
+                <rules>
+                  <requireProperty>
+                    <property>devkit.cpd.minTokens</property>
+                    <message>pmd-cpd.minTokens must be a whole number of tokens (devkit's default is 65), and a blank one makes CPD fall back to maven-pmd-plugin's default of 100: set it, or remove the -D or the pom element that sets it.</message>
+                    <regex>\s*[0-9]+\s*</regex>
+                    <regexMessage>pmd-cpd.minTokens must be a whole number of tokens (devkit's default is 65), and a blank one makes CPD fall back to maven-pmd-plugin's default of 100: set it, or remove the -D or the pom element that sets it.</regexMessage>
+                  </requireProperty>
                 </rules>
               </configuration>
             </execution>
@@ -526,8 +568,9 @@
                  joined with ':' (find-sec-bugs splits it on File.pathSeparator), and parent_check
                  refuses anything that drops it. The file holds no comments (the loader rejects them
                  and SpotBugs then fails to start) and is generated and checked by
-                 scripts/java/jboss_logging_sinks.py, from jboss-logging 3.6.3.Final and quarkus-core
-                 3.40.2, both from Maven Central: `python3 -I scripts/java/jboss_logging_sinks.py
+                 scripts/java/jboss_logging_sinks.py, from the jboss-logging and quarkus-core jars
+                 java/checksums/checksums.sha256 lists (tests/jboss_sinks_current.py names their
+                 versions when it checks the file): `python3 -I scripts/java/jboss_logging_sinks.py
                  <jboss-logging jar>:<quarkus-core jar> org.jboss.logging.Logger
                  org.jboss.logging.BasicLogger io.quarkus.logging.Log >
                  java/config/findsecbugs-crlf-jboss-logging.txt`. Regenerate it when a Quarkus a

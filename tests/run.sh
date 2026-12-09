@@ -167,7 +167,9 @@
 #          (java/checksums), and
 #          break copies of the monolith
 #          (format, a shared and a project checkstyle rule, the project
-#          rule's suppression, coverage, a failing test under make coverage,
+#          rule's suppression, coverage (and test to fail on an emptied
+#          jacoco.check.lineMinimum there, the plugin refusing the blank
+#          minimum), a failing test under make coverage,
 #          an image digest, Markdown, a secret
 #          committed, staged or unstaged, behind a -diff attribute, in a
 #          conflict resolution, a change a clean merge adds or behind a
@@ -180,7 +182,8 @@
 #          one of MODULES nor . in a monolith (and to pass on . there,
 #          and on a listed module in java-multimodule),
 #          without devkit's parent, on a JDK other than JAVA_VERSION
-#          (test too) and on a Maven outside devkit.maven.range, and on a
+#          (test too, and with a plugin-level requireJavaVersion at level
+#          WARN in the pom) and on a Maven outside devkit.maven.range, and on a
 #          parent version that differs from the pin, and lint to fail on the
 #          latter too, before Maven runs. Expect make test in a directory
 #          whose name holds a backslash to fail before Maven, and the pinned
@@ -191,9 +194,10 @@
 #          relativePath), and Maven's model to read the local parent of
 #          seven layouts of one parent at one path or two where parent_check
 #          passes them, and not where it refuses them, naming the parent. Expect
-#          test of a java-multimodule copy without core's tests to fail
-#          naming core, with ONLY=core and under every enforcer.* switch too,
-#          and coverage of it likewise; to
+#          test and coverage of a java-multimodule copy without core's tests
+#          to fail naming core, and test with ONLY=core, under each of the
+#          four switches enforcer.skip, .fail, .skipRules and .rules, and with
+#          a plugin-level evaluateBeanshell at level WARN in core's pom too; to
 #          pass under maven.test.skip, jacoco.skip (TRUE too),
 #          jacoco.check.skip, a by-id skip of the coverage-data execution in
 #          core, and with a package-info.java as core's only source (its
@@ -208,7 +212,20 @@
 #          pre-push screen, hooks_test.sh tests and clean_env clears, and
 #          the check to fail on a Maven other than the one the lists were
 #          reviewed against.
-#          Expect lint to fail on a duplicated block, CPD naming each place.
+#          Expect lint to fail on a duplicated block of 81 tokens, CPD naming
+#          each place, and to pass it under -Dpmd-cpd.minTokens=100, so the
+#          parent's 65 reaches CPD. Expect lint to fail on a blank
+#          pmd-cpd.minTokens from MAVEN_ARGS, under each of the four
+#          switches enforcer.skip, .fail, .skipRules and .rules too, on a
+#          whitespace-only one and on one of a control character, naming
+#          the whole number it must be, and test to fail on a blank one in
+#          the pom; lint to fail on that blank element under MAVEN_OPTS
+#          -Dpmd-cpd.minTokens=65, and with a plugin-level enforcer
+#          configuration at level WARN in the pom, and in a copy that
+#          redeclares the cpd-tokens execution by id with its own
+#          regexMessage, to fail saying that message. Expect lint to pass
+#          under a blank -Dpmd-cpd.minTokens in MAVEN_OPTS alone, CPD keeping
+#          the pom's value, and to fail on one that does not resolve.
 #          Expect lint to fail on a test whose only check is an assertion
 #          helper PMD does not know, naming the PMD violation, until the
 #          pom's pmd.extraAssertMethodNames names it, and then to pass
@@ -1388,7 +1405,9 @@ assert_helper_checks() { # a test whose only check is a helper PMD does not know
     make_says pass "$dir" lint
 }
 
-cpd_duplicate() { # a class holding one block twice fails lint, CPD naming the file and line of each copy
+# cpd_duplicate: a class holding one block twice fails lint, CPD naming the file and line of each copy; it passes
+# lint at 100 tokens, so the parent's 65 reaches CPD.
+cpd_duplicate() {
   local dir=$work/negative-cpd
   setup "$root/tests/fixtures/java-monolith" "$dir"
   cat >"$dir/src/main/java/devkit/fixture/Dup.java" <<'JAVA'
@@ -1433,7 +1452,9 @@ public final class Dup {
     }
 }
 JAVA
-  make_says fail "$dir" lint "CPD Failure: Found" "Dup.java line 10" "Dup.java line 26"
+  # The block is 81 tokens: between the parent's 65 and maven-pmd-plugin's own default of 100.
+  make_says fail "$dir" lint "CPD Failure: Found" "Dup.java line 10" "Dup.java line 26" &&
+    MAVEN_ARGS=-Dpmd-cpd.minTokens=100 make_says pass "$dir" lint
 }
 
 # A violation the shared config reports on an AST node (an abbreviation in a method name) fails lint
@@ -2014,7 +2035,7 @@ rule_absent() {
 
 negatives() {
   assert_helper_checks
-  check "java-monolith: a duplicated block fails make lint, CPD naming each place" \
+  check "java-monolith: a duplicated block of 81 tokens fails make lint, CPD naming each place, and passes under -Dpmd-cpd.minTokens=100" \
     cpd_duplicate
   check "java-monolith: a Serializable class without a serialVersionUID fails make lint, until the module appends -Xlint:-serial and excludes SpotBugs' SE_NO_SERIALVERSIONID" \
     javac_lint serial 's/^import edu/import java.io.Serializable;\n\nimport edu/; s/^public final class Greeter {/public final class Greeter implements Serializable {/' \
@@ -2083,6 +2104,9 @@ negatives() {
   # The blank-name branch goes untested; the test itself still passes.
   negative coverage test "Coverage checks have not been met" "$test" \
     's/greet(" ")/greet("world")/'
+  # An emptied minimum fails as Maven builds the plugin's configuration, before any coverage is read.
+  MAVEN_ARGS=-Djacoco.check.lineMinimum= check "java-monolith: an emptied jacoco.check.lineMinimum fails make test, the plugin refusing the blank minimum" \
+    make_says fail "$work/negative-coverage" test "for parameter minimum"
   # A failing test fails make coverage, which names its class.
   negative red-test coverage "failing tests: devkit.fixture.GreeterTest" "$test" 's/"Hello, Ada"/"Hello, Bob"/'
   check "java-monolith: a module the build did not reach contributes no earlier coverage report: none written fails make coverage and writes no .coverage.md" \
@@ -2102,11 +2126,59 @@ negatives() {
   negative no-parent check "which devkit requires since v0.2.0" pom.xml '/<parent>/,/<\/parent>/d'
   negative java-version check "point JAVA_HOME at that JDK" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
   negative java-version-test test "point JAVA_HOME at that JDK" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
+  # A plugin-level enforcer configuration, whatever its level, must not downgrade the JDK check to a warning.
+  edited "$work/negative-java-version-warn" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
+  sed_into "$work/negative-java-version-warn/pom.xml" 's|</project>|  <build><plugins><plugin><artifactId>maven-enforcer-plugin</artifactId><configuration><rules><requireJavaVersion><version>[1,)</version><level>WARN</level></requireJavaVersion></rules></configuration></plugin></plugins></build>\n&|'
+  check "java-monolith: a plugin-level enforcer configuration does not downgrade the JDK check, which fails make check" \
+    make_says fail "$work/negative-java-version-warn" check "point JAVA_HOME at that JDK"
   local bypass # the enforcer's own switches, in MAVEN_ARGS, must not silence the JDK check
   for bypass in skip=true fail=false skipRules=requireJavaVersion rules=requireMavenVersion; do
     MAVEN_ARGS=-Denforcer.$bypass negative "java-version-${bypass%%=*}" check "point JAVA_HOME at that JDK" Makefile \
       's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
   done
+  # A blank pmd-cpd.minTokens would make CPD fall back to its own default of 100: the parent's cpd-tokens execution
+  # refuses anything but a whole number at validate, from the command line and from the pom, and a system property
+  # of pmd-cpd.minTokens neither hides a blank pom value nor trips the rule with a blank one CPD never sees.
+  local blank=$work/cpd-blank cpd="pmd-cpd.minTokens must be a whole number of tokens"
+  setup "$root/tests/fixtures/java-monolith" "$blank"
+  MAVEN_ARGS=-Dpmd-cpd.minTokens= check "java-monolith: an emptied pmd-cpd.minTokens fails make lint, naming it" \
+    make_says fail "$blank" lint "$cpd"
+  for bypass in skip=true fail=false skipRules=requireProperty rules=alwaysPass; do # the enforcer's own switches
+    MAVEN_ARGS="-Denforcer.$bypass -Dpmd-cpd.minTokens=" check "java-monolith: -Denforcer.$bypass does not silence the cpd-tokens rule" \
+      make_says fail "$blank" lint "$cpd"
+  done
+  MAVEN_ARGS="-Dpmd-cpd.minTokens=' '" check "java-monolith: a whitespace-only pmd-cpd.minTokens fails make lint, naming it" \
+    make_says fail "$blank" lint "$cpd"
+  # A value of control characters passes a not-blank test, but the plugin reads it as blank.
+  MAVEN_ARGS=$'-Dpmd-cpd.minTokens=\x1f' check "java-monolith: a pmd-cpd.minTokens of a control character fails make lint, naming it" \
+    make_says fail "$blank" lint "$cpd"
+  # CPD keeps the pom's 65 under a blank system property, so the rule lets it through.
+  MAVEN_OPTS=-Dpmd-cpd.minTokens= check "java-monolith: a blank -Dpmd-cpd.minTokens in MAVEN_OPTS alone passes make lint" \
+    make_says pass "$blank" lint
+  sed_into "$blank/pom.xml" 's|<maven.compiler.release>|<pmd-cpd.minTokens/>\n    &|'
+  check "java-monolith: a blank pmd-cpd.minTokens element in the pom fails make test, naming it" \
+    make_says fail "$blank" test "$cpd"
+  # CPD's <minimumTokens> takes the pom's value before a system property, so a -D of 65 hides nothing.
+  MAVEN_OPTS=-Dpmd-cpd.minTokens=65 check "java-monolith: a blank pom element fails make lint under MAVEN_OPTS -Dpmd-cpd.minTokens=65" \
+    make_says fail "$blank" lint "$cpd"
+  # A plugin-level enforcer configuration reaches no devkit execution, so a WARN level downgrades none of them.
+  sed_into "$blank/pom.xml" 's|</project>|  <build><plugins><plugin><artifactId>maven-enforcer-plugin</artifactId><configuration><rules><requireProperty><property>user.home</property><level>WARN</level></requireProperty></rules></configuration></plugin></plugins></build>\n&|'
+  check "java-monolith: a plugin-level enforcer configuration does not downgrade the cpd-tokens rule to a warning" \
+    make_says fail "$blank" lint "$cpd"
+  # A value that does not resolve gets the rule's <message>, not requireProperty's generic one.
+  local cpd_unresolved=$work/cpd-unresolved
+  setup "$root/tests/fixtures/java-monolith" "$cpd_unresolved"
+  # shellcheck disable=SC2016 # the literal ${devkit.test.unset} Maven reads
+  sed_into "$cpd_unresolved/pom.xml" 's|<maven.compiler.release>|<pmd-cpd.minTokens>${devkit.test.unset}</pmd-cpd.minTokens>\n    &|'
+  check "java-monolith: a pmd-cpd.minTokens that does not resolve fails make lint, naming it" \
+    make_says fail "$cpd_unresolved" lint "$cpd"
+  # A by-id redeclaration still merges into the execution: the property and regex stay, the message changes.
+  local cpd_id=$work/cpd-by-id custom="devkit-test-custom-cpd-message"
+  setup "$root/tests/fixtures/java-monolith" "$cpd_id"
+  sed_into "$cpd_id/pom.xml" 's|<maven.compiler.release>|<pmd-cpd.minTokens/>\n    &|'
+  sed_into "$cpd_id/pom.xml" "s|</project>|  <build><plugins><plugin><artifactId>maven-enforcer-plugin</artifactId><executions><execution><id>cpd-tokens</id><configuration><rules><requireProperty><regexMessage>$custom</regexMessage></requireProperty></rules></configuration></execution></executions></plugin></plugins></build>\n&|"
+  check "java-monolith: a cpd-tokens execution redeclared by id with its own regexMessage still fails make lint, saying it" \
+    make_says fail "$cpd_id" lint "$custom"
   negative frontend-dir check "is neither one of MODULES" Makefile \
     's/^FRONTEND_DIR .*/FRONTEND_DIR := web/'
   negative frontend-root check "is neither one of MODULES" Makefile \
@@ -2139,6 +2211,10 @@ negatives() {
     MAVEN_ARGS=$arg check "java-multimodule: a module with classes and no test passes make test under $arg" \
       make_says pass "$notests" test "Tests completed."
   done
+  # A plugin-level enforcer configuration reaches no devkit execution, so a WARN level downgrades none of them.
+  sed_into "$notests/core/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-enforcer-plugin</artifactId>\n        <configuration>\n          <rules>\n            <evaluateBeanshell>\n              <level>WARN</level>\n            </evaluateBeanshell>\n          </rules>\n        </configuration>\n      </plugin>\n    </plugins>\n  </build>\n&|'
+  check "java-multimodule: a plugin-level enforcer configuration does not downgrade the coverage-data rule to a warning" \
+    make_says fail "$notests" test "$rule"
   local byid=$work/no-tests-by-id
   setup "$root/tests/fixtures/java-multimodule" "$byid"
   rm -r "$byid/core/src/test"
