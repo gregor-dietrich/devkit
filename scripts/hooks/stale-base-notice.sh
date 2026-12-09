@@ -31,7 +31,10 @@ shift || true
 [[ "${3:-}" == "1" ]] || exit 0
 git symbolic-ref --quiet HEAD > /dev/null 2>&1 || exit 0
 
-base="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2> /dev/null)" || base=""
+# The full name, stripped by hand: --short shortens it to remotes/origin/main
+# beside a local tag or branch origin/main.
+base="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2> /dev/null)" || base=""
+base="${base#refs/remotes/}"
 base="${base:-origin/main}"
 stale_minutes=60
 
@@ -39,7 +42,12 @@ tip="$(git rev-parse --verify --quiet "refs/remotes/$base^{commit}")" || exit 0
 [[ -n "$tip" ]] || exit 0
 
 if ! git merge-base --is-ancestor "$tip" HEAD 2> /dev/null; then
-    branch="$(git symbolic-ref --quiet --short HEAD 2> /dev/null)"
+    # stripped by hand as base is: --short gives heads/<b> beside a tag <b>
+    branch="$(git symbolic-ref --quiet HEAD 2> /dev/null)"
+    branch="${branch#refs/heads/}"
+    # the advice names the full ref when the short name resolves elsewhere (a tag origin/main)
+    shown=$base
+    [[ "$(git rev-parse --verify --quiet "$base^{commit}" 2> /dev/null)" == "$tip" ]] || shown="refs/remotes/$base"
     echo ""
     echo "WARNING: ${branch:-HEAD} does not contain $base (${tip:0:12}), so it is based"
     echo "         on an older ${base#origin/} than this clone has already fetched, with"
@@ -47,9 +55,9 @@ if ! git merge-base --is-ancestor "$tip" HEAD 2> /dev/null; then
     # The default branch itself is brought up to date, never rebased.
     if [[ "$branch" == "${base#origin/}" ]]; then
         echo "         Bring it up to date: git pull --ff-only (or git merge"
-        echo "         --ff-only $base). Noticed by the $hook hook."
+        echo "         --ff-only $shown). Noticed by the $hook hook."
     else
-        echo "         If that is not deliberate, rebase it: git rebase $base."
+        echo "         If that is not deliberate, rebase it: git rebase $shown."
         echo "         Noticed by the $hook hook."
     fi
 fi
@@ -68,7 +76,8 @@ for evidence in \
     "$common/logs/refs/remotes/origin/HEAD"; do
     [[ -f "$evidence" ]] || continue
     seen=1
-    if [[ -z "$(find "$evidence" -prune -mmin +"$stale_minutes" 2> /dev/null)" ]]; then
+    # a find that fails leaves the evidence not fresh
+    if stale=$(find "$evidence" -prune -mmin +"$stale_minutes" 2> /dev/null) && [[ -z "$stale" ]]; then
         fresh=1
     fi
 done

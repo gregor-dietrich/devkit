@@ -45,16 +45,16 @@ expect() {
   fi
 }
 
-# absent LABEL TEXT...: run's output holds none of the TEXTs, and no traceback.
+# absent LABEL WANT-STATUS TEXT...: run exits WANT-STATUS, its output holds none of the TEXTs, and no traceback.
 absent() {
-  local label=$1 out rc=0 text ok=true
-  shift
+  local label=$1 want=$2 out rc=0 text ok=true
+  shift 2
   out=$(cd "$work" && "${driver[@]}" run 2>&1) || rc=$?
   for text in "$@"; do [[ $out != *"$text"* ]] || ok=false; done
-  if [[ $ok == true && $out != *Traceback* ]]; then
+  if [[ $rc == "$want" && $ok == true && $out != *Traceback* ]]; then
     echo "PASS $label"
   else
-    echo "FAIL $label: none of [$*] wanted in:"
+    echo "FAIL $label: exit $rc, want $want and none of [$*] wanted in:"
     printf '%s\n' "$out"
     fails=$((fails + 1))
   fi
@@ -143,7 +143,7 @@ rm "$proj/src/x.py" "$proj/src/y.py"
 printf 'def broken(:\n' >"$proj/src/x.py"
 config "$table" "$excl" "$xfile" "$xwhy"
 expect "an excluded file that does not parse passes" 0 run -- "beyond the 0 accepted function(s)."
-absent "an excluded file that does not parse is no parse error" "cannot parse"
+absent "an excluded file that does not parse is no parse error" 0 "cannot parse"
 printf 'import re\n\nre.match("^a$", "")\n' >"$proj/src/x.py"
 expect "an excluded file holding a flagged call is not scanned" 0 run -- "beyond the 0 accepted function(s)."
 config "$table" "$excl" 'file = "./src/x.py"' "$xwhy"
@@ -235,7 +235,7 @@ expect "the flagged corpus fails at every shape's line and qualname" 1 run -- \
   "$(want 44 '<lambda>' "'l\$'")" \
   "$(want 45 '<module>' "'m\$'")" \
   "To fix: use re.fullmatch (or \\A...\\Z), or accept the function with an [[python.anchored-match.accepted]] entry"
-absent "the constant without a \$ at line 22 is not flagged" "src/flagged.py:22 "
+absent "the constant without a \$ at line 22 is not flagged" 1 "src/flagged.py:22 "
 config "$table" "$entry" "$file" "$fn" "$why" "$entry" "$file" 'function = "Outer.method.inner"' "$why" \
   "$entry" "$file" 'function = "<lambda>"' "$why" "$entry" "$file" 'function = "<module>"' "$why"
 expect "every finding accepted by its function passes" 0 run -- "no anchored .match() or .search() beyond the 4 accepted function(s)."
@@ -255,7 +255,7 @@ re.match(r"^\\[$]", "")
 EOF
 expect "\\\$, [\$] and the class shapes are not flagged; \\\\\$ is" 1 run -- \
   "src/escapes.py:6 in <module>: '^\\\\\\\\\$'"
-absent "\\\$, [\$], [^]\$] and [\\]\$] are not flagged, nor is a class after an escaped backslash" \
+absent "\\\$, [\$], [^]\$] and [\\]\$] are not flagged, nor is a class after an escaped backslash" 1 \
   "src/escapes.py:3 " "src/escapes.py:4 " "src/escapes.py:5 " "src/escapes.py:7 " "src/escapes.py:8 "
 rm "$proj/src/escapes.py"
 
@@ -359,7 +359,7 @@ expect "nesting too deep to parse is an ERROR naming the file" 1 run -- "ERROR: 
 printf 'def broken(:\n' >"$proj/src/syntax.py"
 config "$table" "$entry" 'file = "src/syntax.py"' "$fn" "$why"
 expect "an entry for a file that does not parse is not also stale" 1 run -- "ERROR: cannot parse src/syntax.py"
-absent "an entry for a file that does not parse is not also stale (no stale line)" "stale"
+absent "an entry for a file that does not parse is not also stale (no stale line)" 1 "stale"
 rm "$proj/src/syntax.py"
 config "$table"
 
@@ -386,13 +386,13 @@ python3 -c 'print("import re\n\nx = 1" + "+1" * 1500 + "\nre.match(\"b$\", \"\")
 python3 -c 'print("import re\n\nx = " + "-" * 3000 + "1\nre.match(\"c$\", \"\")")' >"$proj/src/unary.py"
 expect "deep nesting that parses is walked to its last call" 1 run -- \
   "src/deep.py:3005 in deep: 'a\$'" "src/long.py:4 in <module>: 'b\$'" "src/unary.py:4 in <module>: 'c\$'"
-absent "deep nesting that parses is no parse error" "cannot parse"
+absent "deep nesting that parses is no parse error" 1 "cannot parse"
 rm "$proj/src/deep.py" "$proj/src/long.py" "$proj/src/unary.py"
 
 # An invalid escape's SyntaxWarning is ruff's to report: no warning, the scan goes on.
 printf 'import re\n\nx = "\\d"\nre.match("c$", x)\n' >"$proj/src/escape.py"
 expect "an invalid escape warns nothing and is still scanned" 1 run -- "src/escape.py:4 in <module>: 'c\$'"
-absent "an invalid escape warns nothing" "SyntaxWarning"
+absent "an invalid escape warns nothing" 1 "SyntaxWarning"
 expect "an invalid escape parses with warnings as errors" 1 run -- "src/escape.py:4 in <module>: 'c\$'"
 rm "$proj/src/escape.py"
 
@@ -400,7 +400,7 @@ rm "$proj/src/escape.py"
 printf 'import re\n\nre.search(r"(?i)^a$", "")\nre.search(r"(?i)(?m)^b$", "")\nre.search(r"(?i)c$", "")\n' >"$proj/src/flags.py"
 expect "a search after leading inline flags is flagged" 1 run -- \
   "src/flags.py:3 in <module>: '(?i)^a\$'" "src/flags.py:4 in <module>: '(?i)(?m)^b\$'"
-absent "an end-only search after inline flags is not flagged" "src/flags.py:5 "
+absent "an end-only search after inline flags is not flagged" 1 "src/flags.py:5 "
 rm "$proj/src/flags.py"
 
 # The search's start anchor may follow whitespace, flags and group openers; a
@@ -424,7 +424,7 @@ expect "a search whose ^ follows whitespace, flags or group openers is flagged" 
   "src/start.py:5 in <module>: '(?:^a\$)'" "src/start.py:6 in <module>: " \
   "src/start.py:10 in <module>: '(?P<n>^c\$)'" "src/start.py:11 in <module>: '(?i-s:^d\$)'" \
   "src/start.py:12 in <module>: '(^e\$)'"
-absent "a ^ after other text is no start anchor" "src/start.py:9 "
+absent "a ^ after other text is no start anchor" 1 "src/start.py:9 "
 rm "$proj/src/start.py"
 
 # nonlocal rebinds the name in the nearest enclosing function only, so the
@@ -556,7 +556,7 @@ expect "a BOM, a coding cookie, an annotated constant, a walrus and the odd shap
   "src/shapes.py:4 in <module>: '^c\$'" "src/shapes.py:9 in walrus: '^d\$'" \
   "src/shapes.py:12 in <module>: '[]\$]\$'" "src/shapes.py:16 in Outer: 'e\$'" \
   "src/shapes.py:20 in lam.<lambda>: 'f\$'"
-absent "none of those files fails to parse" "cannot parse"
+absent "none of those files fails to parse" 1 "cannot parse"
 rm "$proj/src/bom.py" "$proj/src/latin.py" "$proj/src/shapes.py"
 
 # Every other way to bind a name makes it bound twice, so its calls are skipped.

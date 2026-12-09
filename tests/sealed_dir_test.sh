@@ -12,13 +12,14 @@ work=$(mktemp -d)
 trap 'sealed_remove "$work"' EXIT
 fails=0 case_no=0
 
+prints_something() { local s; s=$("$@") && [[ -n $s ]]; } # the command must succeed and print something
+prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing
 stage() { # stage: a stage in $case, set as $stage
   stage=$case/.tmp.stage
   mkdir -p "$stage/sub"
   echo one >"$stage/file"
   echo two >"$stage/sub/file"
 }
-writable() { [[ -n $(find "$1" ! -type l -perm -u+w) ]]; } # something in the tree is writable
 t() { # t NAME COMMAND...: report whether COMMAND succeeds, in a fresh $case
   local name=$1
   shift
@@ -35,7 +36,8 @@ t() { # t NAME COMMAND...: report whether COMMAND succeeds, in a fresh $case
 case_placed() {
   stage
   sealed_place "$stage" "$case/dir" &&
-    [[ ! -e $stage && $(<"$case/dir/sub/file") == two ]] && ! writable "$case/dir"
+    [[ ! -e $stage && $(<"$case/dir/sub/file") == two ]] &&
+    prints_nothing find "$case/dir" ! -type l -perm -u+w # nothing writable, and find succeeded
 }
 case_sealed_wins() { # a concurrent run's sealed copy is there first
   mkdir -p "$case/dir/sub"
@@ -77,7 +79,7 @@ case_link_not_followed() {
   stage
   ln -s ../outside "$stage/link"
   sealed_place "$stage" "$case/dir" &&
-    [[ -L $case/dir/link && -n $(find "$case/outside" -perm -u+w) ]] || return 1
+    [[ -L $case/dir/link ]] && prints_something find "$case/outside" -perm -u+w || return 1
   sealed_remove "$case/dir"
   [[ ! -e $case/dir && -f $case/outside/file ]]
 }

@@ -71,7 +71,7 @@ fresh() { # a new bare origin and a clone of it, one commit on main; the snippet
   git -C "$clone" push -q origin main
 }
 g() { git -C "$clone" "$@"; }
-tags() { git -C "$1" tag -l | sort | tr '\n' ' '; }
+tags() { git -C "$1" tag -l | sort | tr '\n' ' ' || echo tag-list-failed; } # a failing git tag -l prints tag-list-failed, which no assertion expects
 shell=() # the shell under test, with its flags; a loop below sets it
 run() { # the snippet in the clone; sets rc, out, err and the tags before
   before="$(tags "$origin")|$(tags "$clone")"
@@ -80,7 +80,7 @@ run() { # the snippet in the clone; sets rc, out, err and the tags before
   err=$(<"$work/err")
 }
 no_tmp() { ! compgen -G "$work/tmp/*" >/dev/null; } # nothing left in the snippet's TMPDIR
-untouched() { [[ "$(tags "$origin")|$(tags "$clone")" == "$before" ]]; } # no tag created, locally or on origin
+untouched() { [[ $before != *tag-list-failed* && "$(tags "$origin")|$(tags "$clone")" == "$before" ]]; } # no tag created, locally or on origin
 refused() { [[ $rc != 0 && $err == *"$1"* ]] && untouched && no_tmp; }
 fails=0
 t() { # t NAME COMMAND...: report whether COMMAND succeeds
@@ -245,12 +245,29 @@ case_wrong_key() { # devkitw's real line is not the throwaway key's
   run
   refused "is not the release key devkitw trusts"
 }
+case_quoted_status() { # the status lines the snippet repeats quote a file name's C1 bytes, whatever core.quotePath says
+  fresh
+  g config core.quotePath false
+  : >"$clone/"$'a\xc2\x9bb'
+  [[ $(g status --porcelain) == *$'\x9b'* ]] || return 1 # the premise: unquoted, the byte reaches the output
+  run
+  refused "working tree is not clean" && [[ $err != *$'\x9b'* && $err == *'\302\233'* ]]
+}
 case_status_fails() { # a git status that fails is refused, not read as clean
   fresh
   g config status.renames bogus
   ! g status --porcelain >/dev/null 2>&1 || return 1 # the premise
   run
   refused "cannot read the working tree's status (git status failed)"
+}
+case_unreadable_untracked_dir() { # a directory git status cannot read is refused, not read as clean
+  fresh
+  mkdir "$clone/d"
+  echo x >"$clone/d/f"
+  chmod 000 "$clone/d"
+  run
+  chmod 700 "$clone/d"
+  refused "git status cannot read all of it (above)" && [[ $err == *"Permission denied"* ]]
 }
 case_follow_tags() { # push.followTags sends no other local tag
   fresh
@@ -347,6 +364,21 @@ case_origin_tag_main() { # a tag named main on origin is not what main is pulled
   tagged "main $tag "
 }
 
+case_submodule_ignore_all() { # a dirty submodule that submodule.<name>.ignore=all hides from a plain status is refused
+  local sub=$work/sub st
+  fresh
+  rm -rf "$sub"
+  git init -q "$sub" && echo x >"$sub/f" && git -C "$sub" add f && git -C "$sub" commit -q -m s
+  g -c protocol.file.allow=always submodule -q add "$sub" sm
+  g commit -q -m sm
+  g push -q origin main
+  g config submodule.sm.ignore all
+  echo dirt >>"$clone/sm/f"
+  st=$(g status --porcelain 2>&1) && [[ -z $st ]] || return 1 # the premise: a plain status reads it as clean
+  run
+  refused "working tree is not clean, or git status cannot read all of it (above)"
+}
+
 shells=(bash)
 if command -v zsh >/dev/null; then
   shells+=(zsh)
@@ -361,6 +393,7 @@ for sh in "${shells[@]}"; do
   t "$sh: a branch named like the tag does not stop the push" case_branch_named
   t "$sh: an ignored module in the clone's root is not imported" case_shadow_module
   t "$sh: refuses a tree with a modified file" case_dirty
+  t "$sh: the status lines it repeats quote C1 bytes under core.quotePath=false" case_quoted_status
   t "$sh: refuses a tree with a staged file" case_staged
   t "$sh: refuses a tree with an untracked file" case_untracked
   t "$sh: refuses a tree with an untracked file under status.showUntrackedFiles=no" case_untracked_hidden
@@ -375,11 +408,13 @@ for sh in "${shells[@]}"; do
   t "$sh: refuses a pom without a version" case_no_version
   t "$sh: refuses a key that is not the one devkitw trusts" case_wrong_key
   t "$sh: a git status that fails is refused, not read as clean" case_status_fails
+  [[ $(id -u) == 0 ]] || t "$sh: a directory git status cannot read is refused, not read as clean" case_unreadable_untracked_dir
   t "$sh: push.followTags sends no other local tag" case_follow_tags
   t "$sh: a tag HEAD's devkitw refuses is deleted, not pushed" case_devkitw_refuses
   t "$sh: a tag the check refused and that cannot be deleted is named, not reported deleted" case_check_delete_fails
   t "$sh: the key and the version come from HEAD, not from hidden working-tree edits" case_hidden_edits
   t "$sh: replace refs do not change the key, the version or the devkitw that HEAD holds" case_replace_refs
+  t "$sh: refuses a dirty submodule that submodule.<name>.ignore=all hides" case_submodule_ignore_all
   t "$sh: the check verifies with an empty cache, ignoring a cached checkout" case_cache_not_trusted
   t "$sh: refuses when main is ahead of origin's" case_ahead
   t "$sh: a tag named main on origin is not pulled" case_origin_tag_main

@@ -358,13 +358,29 @@ case_pre_push_warns_submodule() { # a dirty submodule that submodule.<name>.igno
   say git push -q origin main
   [[ $rc == 0 && $out == *"WARNING: the work tree is dirty"* ]] && logged $'lint-repo index=unset dir=unset\ntest index=unset dir=unset'
 }
+unreadable() { # unreadable DIR: an untracked directory git status cannot read, to be made readable again with readable
+  mkdir "$clone/$1"
+  echo x >"$clone/$1/f"
+  chmod 000 "$clone/$1"
+}
+readable() { chmod 700 "$clone/$1"; } # before the assertions, so fresh's rm -rf cannot fail
+case_pre_push_warns_unreadable() { # a directory git status cannot read is not a clean tree
+  fresh
+  install
+  g commit -q --no-verify --allow-empty -m one
+  unreadable d
+  say git push -q origin main
+  readable d
+  [[ $rc == 0 && $out == *"WARNING: the work tree is dirty or git status cannot read all of it"* && $out != *"git status failed"* ]] &&
+    logged $'lint-repo index=unset dir=unset\ntest index=unset dir=unset'
+}
 case_pre_push_deletion() {
   fresh
   install
   g push -q --no-verify origin main:refs/heads/gone
   say git push -q origin :gone
   [[ $rc == 0 && $out == *"nothing but deletions"* ]] && logged "" &&
-    ! g ls-remote --exit-code origin refs/heads/gone >/dev/null
+    { g ls-remote --exit-code origin refs/heads/gone >/dev/null; [[ $? == 2 ]]; }
 }
 case_pre_push_no_refs() { # installed as pre-push: nothing to push
   fresh
@@ -701,6 +717,26 @@ case_stale_base_origin_head() {
   [[ $rc == 0 && $out == *"WARNING: feature does not contain origin/trunk"* &&
     $out == *"git rebase origin/trunk."* ]]
 }
+case_stale_base_tag_named() { # a local tag origin/main does not make origin/HEAD's target unreadable
+  fresh
+  install
+  behind
+  g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  g tag origin/main HEAD
+  say git switch -c feature
+  [[ $rc == 0 && $out == *"WARNING: feature does not contain origin/main"* &&
+    $out == *"git rebase refs/remotes/origin/main."* ]]
+}
+case_stale_base_branch_tag_named() { # a local tag main does not turn the default branch into heads/main
+  fresh
+  install
+  behind
+  g tag main HEAD
+  say git switch -c feature
+  say git switch main
+  [[ $rc == 0 && $out == *"WARNING: main does not contain origin/main"* &&
+    $out == *"git pull --ff-only"* && $out != *heads/main* ]]
+}
 case_stale_fetch() {
   fresh
   install
@@ -711,6 +747,17 @@ case_stale_fetch() {
   rm -rf "$clone/.git/logs/refs/remotes"
   say git switch main
   [[ $rc == 0 && $out == *"WARNING: origin/main has never been fetched here"* ]]
+}
+case_stale_fetch_find_fails() { # a find that fails does not make the fetch count as fresh
+  fresh
+  install
+  say git switch -c quiet
+  [[ $rc == 0 && $out != *"minutes ago"* ]] || return 1
+  mkdir "$work/case/shim"
+  printf '#!/bin/sh\nexit 1\n' >"$work/case/shim/find"
+  chmod +x "$work/case/shim/find"
+  say env PATH="$work/case/shim:$PATH" git switch -c feature
+  [[ $rc == 0 && $out == *"WARNING: origin/main was last fetched more than 60 minutes ago"* ]]
 }
 
 # The advisory behind make check.
@@ -818,8 +865,8 @@ case_hooks_dir_symlink() { # .git/hooks leading into the work tree, or outside
     mkdir -p "$dir"
     ln -s "$dir" "$hooks"
     install
-    [[ $rc == 1 && -z $out && $err == *"git config core.hooksPath \"$clone/.git/hooks\""* &&
-      -z $(ls -A "$dir") ]] || return 1
+    [[ $rc == 1 && -z $out && $err == *"git config core.hooksPath \"$clone/.git/hooks\""* ]] &&
+      prints_nothing ls -A "$dir" || return 1
     status
     [[ $rc == 0 && -z $err && $out == "NOTE: core.hooksPath sends this clone's hooks to $dir, outside its git directory"* &&
       $out != *$'\n'* ]] || return 1
@@ -976,6 +1023,21 @@ case_gate_dirty_start() {
     esac
     norecord "the tree was not clean at the start" || return 1
   done
+}
+case_gate_unreadable_dir() { # a directory git status cannot read is not a clean start
+  fresh
+  unreadable d
+  norecord "the tree was not clean at the start"
+  local rc_=$? # the chmod must not hide the verdict
+  readable d
+  return $rc_
+}
+case_pre_push_no_skip_unreadable() { # a recorded HEAD does not skip the gate once a directory is unreadable
+  gated || return 1
+  unreadable d
+  say git push -q origin main
+  readable d
+  [[ $rc == 0 && $out != *skipping* ]] && logged "$both"
 }
 case_gate_ignored_mvn() { # .mvn/ files Maven reads, ignored by git
   local ex pre="git ignores .mvn/ files Maven reads:" post="(they can skip tests)"
@@ -1608,7 +1670,8 @@ hide_status='() { case " $* " in *" status "*) return 0 ;; esac; command git "$@
 hide_top='() { case " $* " in *" --show-toplevel "*) return 1 ;; esac; command git "$@"; }' # a git whose top-level lookup fails
 plain() { (cd "$clone" && env "$@"); } # plain VAR=value... CMD...: in the clone, as a plain shell runs it
 unimported() { # true, with a SKIP line, when /bin/bash imports no BASH_FUNC_<name>%% (the premise of the function cases)
-  [[ $(env 'BASH_FUNC_devkit_probe%%=() { :; }' /bin/bash -c 'declare -F') != *devkit_probe* ]] || return 1
+  local s
+  s=$(env 'BASH_FUNC_devkit_probe%%=() { :; }' /bin/bash -c 'declare -F') && [[ $s != *devkit_probe* ]] || return 1
   echo "SKIP: /bin/bash imports no BASH_FUNC_<name>%% variable; not asserting the removal of an exported function" >&2
 }
 hidden() { # the clone's status is empty although file holds an edit (the premise of the cases below)
@@ -1905,7 +1968,7 @@ case_pre_push_functions() { # the hook removes inherited shell functions before 
 case_hooks_script_functions() { # make hooks renders and make check-hooks compares under no inherited function
   if ! unimported; then
     fresh
-    [[ -z $(echo x | env 'BASH_FUNC_sed%%=() { :; }' /bin/bash -c 'sed p') ]] || return 1
+    prints_nothing env 'BASH_FUNC_sed%%=() { :; }' /bin/bash -c 'sed p' <<< x || return 1
     run env 'BASH_FUNC_sed%%=() { :; }' PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
     [[ $rc == 0 && -z $err ]] && grep -qF "skipping the gate" "$hooks/pre-push" || return 1
     run make -s -f "$root/make/common.mk" check-hooks
@@ -2083,8 +2146,8 @@ case_gate_record_directory() {
   fresh
   mkdir "$(rec)"
   gate
-  [[ $rc == 0 && $err == "WARNING: make gate passed but could not record HEAD in .git/devkit-verified-head." &&
-    -z $(ls -A "$(rec)") ]] && ! compgen -G "$clone/.git/devkit-verified-head.*" >/dev/null
+  [[ $rc == 0 && $err == "WARNING: make gate passed but could not record HEAD in .git/devkit-verified-head." ]] &&
+    prints_nothing ls -A "$(rec)" && ! compgen -G "$clone/.git/devkit-verified-head.*" >/dev/null
 }
 case_gate_reftable() {
   if ! git init -q --ref-format=reftable "$work/probe" 2>/dev/null; then
@@ -2166,7 +2229,7 @@ case_blame_non_regular() {
     install
     [[ $rc == 0 && -z $err &&
       $out == *"WARNING: .git-blame-ignore-revs is not a regular file; leaving blame.ignoreRevsFile alone."* ]] || return 1
-    ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+    { g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1; [[ $? == 1 ]]; } || return 1
     status
     quiet || return 1
   done
@@ -2292,7 +2355,7 @@ case_blame_command_scope() {
     PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
   [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
   [[ $(git -C "$work/case/wt" config --worktree --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
-  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  { g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1; [[ $? == 1 ]]; } || return 1
 
   # Exported GIT_CONFIG=/dev/null does not hide a pre-existing clone-local override.
   local val
@@ -2318,7 +2381,7 @@ case_blame_refusal_guards() {
   g config core.hooksPath "$work/case/shared"
   install
   [[ $rc == 1 && -z $out && $err == *"git config core.hooksPath"* ]] || return 1
-  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  { g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1; [[ $? == 1 ]]; } || return 1
   status
   [[ $rc == 0 && -z $err &&
     $out == "NOTE: core.hooksPath sends this clone's hooks to $work/case/shared, outside its git directory, so devkit's git hooks are not installed; 'make hooks' says what to do." &&
@@ -2330,7 +2393,7 @@ case_blame_refusal_guards() {
   printf '%s\n' "$(g rev-parse HEAD)" >"$clone/sub/.git-blame-ignore-revs"
   run env PROJECT_ROOT="$clone/sub" "$root/scripts/hooks.sh" install
   [[ $rc == 1 && -z $out && $err == "ERROR: make hooks needs the project at the git top level ($clone); hooks there would do nothing." ]] || return 1
-  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  { g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1; [[ $? == 1 ]]; } || return 1
   run env PROJECT_ROOT="$clone/sub" "$root/scripts/hooks.sh" status
   [[ $rc == 0 && -z $err &&
     $out == "NOTE: this project is below the git top level ($clone), where devkit's git hooks would do nothing, so they are not installed." &&
@@ -2357,7 +2420,7 @@ case_blame_worktrees() {
   run env PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
   [[ $rc == 0 && -z $err && $out == *"Configured blame.ignoreRevsFile = .git-blame-ignore-revs."* ]] || return 1
   [[ $(git -C "$work/case/wt" config --worktree --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]] || return 1
-  ! g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  { g config --local --get-all blame.ignoreRevsFile >/dev/null 2>&1; [[ $? == 1 ]]; } || return 1
   run g blame file
   [[ $rc == 0 && -z $err ]] || return 1
 
@@ -2366,7 +2429,7 @@ case_blame_worktrees() {
   g config --local blame.ignoreRevsFile .git-blame-ignore-revs
   run env PROJECT_ROOT="$work/case/wt" "$root/scripts/hooks.sh" install
   [[ $rc == 0 && -z $err && $out == *"blame.ignoreRevsFile already configured."* ]] || return 1
-  ! git -C "$work/case/wt" config --worktree --get-all blame.ignoreRevsFile >/dev/null 2>&1 || return 1
+  { git -C "$work/case/wt" config --worktree --get-all blame.ignoreRevsFile >/dev/null 2>&1; [[ $? == 1 ]]; } || return 1
   [[ $(git -C "$work/case/wt" config --get-all blame.ignoreRevsFile) == .git-blame-ignore-revs ]]
 }
 case_blame_config_error() {
@@ -2472,6 +2535,11 @@ t "pre-push warns on a ref that is not HEAD and on a dirty tree" case_pre_push_w
 t "pre-push warns when git status fails" case_pre_push_status_fails
 t "pre-push warns on untracked dirt that status.showUntrackedFiles=no hides" case_pre_push_warns_hidden
 t "pre-push warns on a dirty submodule that submodule.<name>.ignore=all hides" case_pre_push_warns_submodule
+if [[ $(id -u) != 0 ]]; then # root reads a directory whatever its mode
+  t "pre-push warns when git status cannot read a directory" case_pre_push_warns_unreadable
+  t "make gate records nothing when git status cannot read a directory" case_gate_unreadable_dir
+  t "pre-push does not skip the gate when git status cannot read a directory" case_pre_push_no_skip_unreadable
+fi
 t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
@@ -2495,7 +2563,10 @@ t "the pin notice ignores a devkit.toml symlink" case_pin_symlinked_toml
 t "stale base: warns when the base tip is missing from HEAD" case_stale_base
 t "stale base: silent on a current base and a detached HEAD" case_stale_base_silent
 t "stale base: uses origin/HEAD's target" case_stale_base_origin_head
+t "stale base: a local tag named origin/main does not silence it" case_stale_base_tag_named
+t "stale base: a local tag named main leaves the default branch its name" case_stale_base_branch_tag_named
 t "stale base: warns when no fetch is recent" case_stale_fetch
+t "stale base: a failing find does not make the fetch count as fresh" case_stale_fetch_find_fails
 t "status names missing hooks without failing" case_status_missing
 t "status reports stale and non-executable copies" case_status_stale
 t "status is silent after install" case_status_silent

@@ -32,12 +32,14 @@ if [[ "$(git rev-parse HEAD)" != "$REMOTE_TIP" ]]; then
     echo "HEAD is not the tip of origin's default branch${REMOTE_BRANCH:+ ${REMOTE_BRANCH}}: check out and pull it." >&2
     exit 1
 fi
-STATUS=$(git status --porcelain --untracked-files=all --ignore-submodules=none) || {
+STATUS=$(git -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || {
+    printf '%s\n' "$STATUS" >&2
     echo "Cannot read the working tree's status (git status failed)." >&2
     exit 1
 }
 if [[ -n "$STATUS" ]]; then
-    echo "The working tree is not clean (untracked files included): commit or stash." >&2
+    printf '%s\n' "$STATUS" >&2
+    echo "The working tree is not clean (untracked files included), or git status cannot read all of it (above): commit or stash, or fix what git names." >&2
     exit 1
 fi
 

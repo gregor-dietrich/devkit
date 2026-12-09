@@ -282,8 +282,13 @@ include .devkit/make/python-uv.mk
   project keeps to one prefix. Before the prompt, and under `REVISION` too,
   it refuses unless HEAD is the tip as the remote reports it now and the
   working tree is clean, untracked files included, and refuses when
-  `git status` fails; first of all, before touching the network, it refuses a
-  git older than 2.36 or whose version it cannot read.
+  `git status` fails or prints anything on stderr (a directory it cannot
+  read, a failing filter or fsmonitor hook, an unreadable exclude file),
+  repeating what it printed; of a submodule whose working tree it cannot
+  read, or whose object store lacks a blob, `git status` says nothing (only
+  `git fsck` in the submodule finds the latter), both accepted limits. First of
+  all, before touching the network, it refuses a git older than 2.36 or whose
+  version it cannot read.
   Once tagged, it refuses a tag without a signature block (a signer that
   exited 0 without signing; the block is checked for, not verified): that
   tag is deleted again where git can delete it, and nothing is pushed. The
@@ -293,15 +298,36 @@ include .devkit/make/python-uv.mk
   Where the local tag cannot be deleted, `make tag` says so and names the
   command. `untag` offers the highest such tag, an rc before its final, and no
   default without one.
-- `branch` prompts for a target and a source (default `origin/main`), fetches,
-  and creates the target at the source, or resets an existing one (local or
-  only on origin) to it. Before a reset it refuses while tracked files have
-  uncommitted changes or `git status` fails and, through `git reset --keep`,
-  where an untracked file is in the way. It then pushes the target by its full
-  ref, with `--force-with-lease` when origin has it; a local tag of the
-  target's name changes neither the reset nor the push.
-  `rebase` prompts for a target (default `origin/main`), fetches, rebases the
-  current branch onto it, and pushes nothing.
+- `branch` prompts for a target and a source (default
+  `refs/remotes/origin/main`, offered as `origin/main`), fetches, and creates
+  the target at the source, or resets an existing one (local or only on
+  origin) to it. A source naming a ref is used by its full name; one naming
+  more than one ref (a local tag or branch `origin/main` beside the
+  remote-tracking branch), a ref or name that is no commit (a tag of a tree,
+  `^main`), a name that names nothing and one git prints any other warning
+  about (a reflog date older than the log) are refused ("Refusing the source X;
+  no branch changed."), before any branch changes and with any warning git
+  prints shown first, whatever `core.warnAmbiguousRefs` says, so type a name in
+  full; an exact `refs/...` ref is taken as it is (by its commit where a tag of
+  that full name exists). Any other source (a SHA, `HEAD~1`,
+  `:/text`, a detached `HEAD`) is resolved to its commit where you stand,
+  before `branch` checks out the target, so `HEAD~1` is the parent of the
+  commit you are on, not of the target's tip. Before a reset it refuses while
+  tracked files have uncommitted changes, or `git status` (run with
+  `--untracked-files=no`) fails or prints anything on stderr (a tracked
+  directory it cannot read, a failing clean filter, an unreadable exclude
+  file, a failing fsmonitor hook), and, through `git reset --keep`, where an
+  untracked file is in the way; of a submodule whose working tree it cannot
+  read, or whose object store lacks a blob, `git status` says nothing, both
+  accepted limits. It then pushes the target by its full ref, with
+  `--force-with-lease` when origin has a branch of exactly that name (the
+  names `git ls-remote` returns are compared whole), and refuses the push
+  ("nothing pushed") when `git ls-remote` fails, after the local checkout or
+  reset has happened; a local tag of the target's name changes neither the
+  reset nor the push.
+  `rebase` fetches, prompts for a target (default `refs/remotes/origin/main`,
+  offered as `origin/main`), resolves it as `branch` resolves its source,
+  rebases the current branch onto it, and pushes nothing.
 - `check`, `lint` and `format` are composed by prerequisites, never by two
   recipes: `common.mk` declares `check: check-devkit check-hooks`,
   `lint: lint-repo` and `format: format-md`; the language file adds
@@ -722,13 +748,15 @@ one is missing or stale. A hook it did not write is never overwritten.
   checkout, merge or rewrite runs no code the branch brings. The gates run
   the work tree's make targets, as a `make` there would. `pre-push` gates
   the work tree at HEAD, not the pushed commits, and says so when they
-  differ, when the tree is dirty and when `git status` fails
-  (unless `make gate` verified HEAD, below). Whatever the locale, the
-  notices drop, and `pre-push` and `make gate` replace with `?`, each
-  ASCII control character in the work-tree text they print (such as the
-  pinned version, the link, file names, POM text), and each byte 0x80-0x9F
-  along with the UTF-8 character it is part of: the bytes `devkitw`
-  filters from git's message (above).
+  differ, when the tree is dirty or `git status` cannot read all of it, and
+  when `git status` fails or prints anything on stderr. Of a submodule whose
+  working tree git cannot read, or whose object store lacks a blob,
+  `git status` says nothing, both accepted limits. Whatever the locale, the
+  notices drop, and `pre-push` and `make gate` replace with `?`, each ASCII
+  control character in the work-tree text they print (such as the pinned
+  version, the link, file names, POM text), and each byte 0x80-0x9F along with
+  the UTF-8 character it is part of: the bytes `devkitw` filters from git's
+  message (above).
 - `pre-commit` runs `make lint-repo` with `MAKEFLAGS`, `MFLAGS`,
   `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so a commit from inside
   a make recipe cannot let a failing stage pass.
@@ -910,7 +938,10 @@ one is missing or stale. A hook it did not write is never overwritten.
   if the project is the git top level, HEAD has a commit, the tree was
   strictly clean at the start and at the end (no change, no untracked file, no
   dirty submodule, no assume-unchanged or skip-worktree entry; ignored files
-  are fine; `git status` runs with `core.fsmonitor` and `core.untrackedCache`
+  are fine; `git status` prints nothing on stderr either, and says nothing of
+  a submodule whose working tree it cannot read, or whose object store lacks
+  a blob (only `git fsck` in the submodule finds that), both accepted limits;
+  `git status` runs with `core.fsmonitor` and `core.untrackedCache`
   off, without the optional index lock and with replace refs
   (`refs/replace/`, in a submodule too) off, and a second time against a
   throwaway index read from HEAD (kept in the git directory, and read without

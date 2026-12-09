@@ -47,7 +47,7 @@ seed() {
   for t in "$@"; do g tag "$t"; done
   g push -q origin --tags
 }
-tags() { git -C "$1" tag -l | sort | tr '\n' ' '; }
+tags() { git -C "$1" tag -l | sort | tr '\n' ' ' || echo tag-list-failed; } # a failing git tag -l prints tag-list-failed, which no assertion expects
 script=tag.sh # a case sets its own with local
 run() { run_in <(printf '%s\n' "$1") "${@:2}"; } # run LINE [VAR=value...]: LINE answers the prompt
 run_in() { # run_in FILE [VAR=value...]: $script in the clone, reading FILE; sets rc, out, err and the tags before
@@ -58,7 +58,7 @@ run_in() { # run_in FILE [VAR=value...]: $script in the clone, reading FILE; set
   out=$(cd "$clone" && env PROJECT_ROOT="$clone" DEVKIT="$root" "$@" "$root/scripts/$script" <"$in" 2>"$work/err") || rc=$?
   err=$(<"$work/err")
 }
-untouched() { [[ "$(tags "$origin")|$(tags "$clone")" == "$before" ]]; } # no tag created, locally or on origin
+untouched() { [[ $before != *tag-list-failed* && "$(tags "$origin")|$(tags "$clone")" == "$before" ]]; } # no tag created, locally or on origin
 refused() { [[ $rc != 0 && $err == *"$1"* ]] && untouched; }
 has_tag() { [[ " $(tags "$origin")" == *" $1 "* && " $(tags "$clone")" == *" $1 "* ]]; }
 realgit=$(command -v git)
@@ -325,6 +325,14 @@ case_dirty() {
   run "" REVISION=1.0.0
   refused "not clean"
 }
+case_quoted_status() { # the status lines tag.sh repeats quote a file name's C1 bytes, whatever core.quotePath says
+  fresh
+  g config core.quotePath false
+  : >"$clone/"$'a\xc2\x9bb'
+  [[ $(g status --porcelain) == *$'\x9b'* ]] || return 1 # the premise: unquoted, the byte reaches the output
+  run "1.0.0"
+  refused "not clean" && [[ $err != *$'\x9b'* && $err == *'\302\233'* ]]
+}
 case_untracked_hidden() { # the config does not hide untracked files from the gate
   fresh
   g config status.showUntrackedFiles no
@@ -339,6 +347,29 @@ case_untracked() {
   refused "not clean" || return 1
   run "" REVISION=1.0.0
   refused "not clean"
+}
+
+case_tag_unreadable_untracked_dir() { # a directory git status cannot read is not a clean tree
+  fresh
+  mkdir "$clone/d"
+  echo x >"$clone/d/f"
+  chmod 000 "$clone/d"
+  run "1.0.0"
+  chmod 700 "$clone/d"
+  refused "git status cannot read all of it (above)" && [[ $err == *"Permission denied"* ]]
+}
+case_tag_failing_clean_filter() { # any stderr from git status refuses: a configured clean filter that cannot run
+  local st
+  fresh
+  echo 'file filter=broken' >"$clone/.gitattributes"
+  g add .gitattributes
+  g commit -q -m attrs
+  g push -q origin main
+  g config filter.broken.clean nonexistent-cmd
+  touch -t 200001010000 "$clone/file" # stat-dirty, so git status hashes it through the filter
+  st=$(g --no-optional-locks status --porcelain 2>"$work/e") && [[ -z $st && -s $work/e ]] || return 1 # the premise: git exits 0, prints on stderr only
+  run "1.0.0"
+  refused "git status cannot read all of it (above)"
 }
 
 t "suggests the next patch of v0.5.0" case_suggest v0.5.1 v0.5.0
@@ -364,6 +395,40 @@ t "git 1.99.0 is refused" case_git_version "git version 1.99.0" no
 t "an unparsable git version is refused" case_git_version "something else" no
 t "git 2.35.8 is refused" case_git_version "git version 2.35.8" no
 t "git 3.0.0 is taken" case_git_version "git version 3.0.0" ok
+case_tag_submodule_ignore_all() { # a dirty submodule that submodule.<name>.ignore=all hides from a plain status is refused
+  local sub=$work/sub st
+  fresh
+  rm -rf "$sub"
+  git init -q "$sub" && echo x >"$sub/f" && git -C "$sub" add f && git -C "$sub" commit -q -m s
+  g -c protocol.file.allow=always submodule -q add "$sub" sm
+  g commit -q -m sm
+  g push -q origin main
+  g config submodule.sm.ignore all
+  echo dirt >>"$clone/sm/f"
+  st=$(g status --porcelain 2>&1) && [[ -z $st ]] || return 1 # the premise: a plain status reads it as clean
+  run "1.0.0"
+  refused "git status cannot read all of it (above)"
+}
+case_tag_replace_refs() { # a replace ref does not turn an unsigned tag into a signed one in the signature check
+  local unsigned signed
+  fresh
+  # the tag object tag.sh would create, unsigned (the stub drops -s) at a fixed date, and a signed one to replace it with
+  export GIT_COMMITTER_DATE='2000-01-01T00:00:00Z'
+  g tag -a -m "Release 1.0.0" 1.0.0 HEAD
+  unsigned=$(g rev-parse refs/tags/1.0.0)
+  g tag -d 1.0.0 >/dev/null
+  g tag -a -s -m "Release 1.0.0" signedtmp HEAD
+  signed=$(g rev-parse refs/tags/signedtmp)
+  g tag -d signedtmp >/dev/null
+  unset GIT_COMMITTER_DATE
+  [[ $unsigned != "$signed" ]] || return 1
+  g replace "$unsigned" "$signed"
+  # the premise: a plain read of the unsigned tag object shows the signature
+  [[ $(g cat-file tag "$unsigned") == *'-----BEGIN SSH SIGNATURE-----'* ]] || return 1
+  stub STUB_VERSION="git version 2.47.3" STUB_NOSIGN=1 GIT_COMMITTER_DATE='2000-01-01T00:00:00Z'
+  refused "Tag 1.0.0 carries no signature"
+}
+
 t "a git version that cannot be read is refused" case_unreadable_git
 t "git 2.36.0 is taken" case_git_version "git version 2.36.0" ok
 t "a git version with an Apple suffix is taken" case_git_version "git version 2.39.5 (Apple Git-154)" ok
@@ -376,6 +441,8 @@ t "a tag signed with an OpenPGP message block is pushed" case_stub_signer openpg
 t "a tag signed with an X.509 signed-message block is pushed" case_stub_signer x509 "SIGNED MESSAGE"
 t "a branch named like the tag does not stop the push" case_branch_named
 t "a failing git status refuses" case_status_fails
+t "refuses a dirty submodule that submodule.<name>.ignore=all hides" case_tag_submodule_ignore_all
+t "a replace ref does not make an unsigned tag pass the signature check" case_tag_replace_refs
 t "a typed version is taken" case_typed
 t "REVISION skips the prompt" case_revision
 t "an empty REVISION prompts" case_empty_revision_prompts
@@ -386,8 +453,13 @@ t "refuses when HEAD is behind origin's tip" case_behind
 t "refuses when HEAD is a commit not on the default branch" case_other_branch
 t "refuses when HEAD is ahead of origin's tip" case_unpushed
 t "refuses a tree with a modified file" case_dirty
+t "the status lines it repeats quote C1 bytes under core.quotePath=false" case_quoted_status
 t "refuses a tree with an untracked file" case_untracked
 t "refuses a tree with an untracked file under status.showUntrackedFiles=no" case_untracked_hidden
+if [[ $(id -u) != 0 ]]; then # root reads a directory whatever its mode
+  t "refuses a tree with an untracked directory git status cannot read" case_tag_unreadable_untracked_dir
+fi
+t "refuses a tree whose clean filter fails, though git status exits 0" case_tag_failing_clean_filter
 t "refuses when origin's HEAD names no branch" case_no_remote_head
 t "a ref ending in /HEAD on origin is not taken for its HEAD" case_head_suffix
 t "untag defaults to the latest release tag, an rc before its final" case_untag_latest

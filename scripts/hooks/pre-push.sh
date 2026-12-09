@@ -50,12 +50,16 @@ pathspec_git() {
 # does not). It runs a second time against a throwaway index read from HEAD, so
 # no stat validated under an earlier conversion hides an edit. A clean filter or
 # the ident attribute can still hide one: clean_filters screens for that.
+# A status that prints anything on stderr (a directory it cannot read, a failing
+# clean filter, an unreadable exclude file) is not clean. Of a
+# submodule whose working tree it cannot read, or whose object store lacks a
+# blob, git status says nothing: accepted limits (docs/contract.md).
 # Duplicated in scripts/gate.sh; this file stays self-contained.
 # No `ls-files | grep -q`: grep's early exit would SIGPIPE it.
 strictly_clean() {
     local status files tmp rc
     status=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false \
-        status --porcelain --untracked-files=all --ignore-submodules=none 2> /dev/null) || return 1
+        status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || return 1
     [[ -z "$status" ]] || return 1
     files=$(pathspec_git ls-files -v -- :/ 2> /dev/null) || return 1
     ! grep -q '^[a-zS]' <<< "$files" || return 1
@@ -68,10 +72,12 @@ strictly_clean() {
     tmp=$(mktemp -d "$(git rev-parse --absolute-git-dir)/devkit-index.XXXXXX") || return 1
     status=$(
         export GIT_INDEX_FILE="$tmp/index"
-        git --no-replace-objects -c core.useReplaceRefs=false -c core.hooksPath=/dev/null read-tree HEAD &&
-            git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false \
-                status --porcelain --untracked-files=all --ignore-submodules=none
-    ) 2> /dev/null && rc=0 || rc=$?
+        {
+            git --no-replace-objects -c core.useReplaceRefs=false -c core.hooksPath=/dev/null read-tree HEAD &&
+                git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false \
+                    status --porcelain --untracked-files=all --ignore-submodules=none
+        } 2>&1
+    ) && rc=0 || rc=$?
     rm -rf -- "$tmp"
     [[ $rc == 0 && -z "$status" ]]
 }
@@ -97,7 +103,7 @@ clean_filters() {
         path=${rec#*$'\n'}
         listed="$listed$path"$'\n'
     done < <(git config -z -f "$top/.gitmodules" --get-regexp '^submodule\..*\.path$' 2> /dev/null)
-    rec=$(set -o pipefail; pathspec_git ls-files -s -z --full-name -- :/ | tr '\0' '\n') 2> /dev/null || return 1
+    rec=$(exec 2> /dev/null; set -o pipefail; pathspec_git ls-files -s -z --full-name -- :/ | tr '\0' '\n') || return 1
     while IFS= read -r line; do
         [[ "$line" == 160000\ * ]] || continue
         path=${line#*$'\t'}
@@ -108,8 +114,8 @@ clean_filters() {
     subs=$(git submodule foreach --quiet --recursive 'printf "%s\n" "$displaypath"' 2> /dev/null) || return 1
     while IFS= read -r dir; do
         [[ -n "$dir" ]] || continue
-        attrs=$(set -o pipefail; pathspec_git -C "$dir" ls-files -- :/ | git -C "$dir" check-attr -a --stdin |
-            { grep -E ': (filter|ident): ' || [[ $? == 1 ]]; }) 2> /dev/null || return 1
+        attrs=$(exec 2> /dev/null; set -o pipefail; pathspec_git -C "$dir" ls-files -- :/ | git -C "$dir" check-attr -a --stdin |
+            { grep -E ': (filter|ident): ' || [[ $? == 1 ]]; }) || return 1
         while IFS= read -r line; do
             value=${line##*: }
             attr=${line%: *}
@@ -779,12 +785,12 @@ if [[ -n "$not_head" ]]; then
     echo "WARNING: pushing$not_head, which is not HEAD. The gate checks the work"
     echo "         tree at HEAD, so its verdict is not about what you push."
 fi
-if ! tree_status=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=all --ignore-submodules=none 2> /dev/null); then
+if ! tree_status=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=all --ignore-submodules=none 2>&1); then
     echo "WARNING: git status failed, so the work tree may be dirty: the gate below"
     echo "         may check uncommitted edits too, not just the commits being pushed."
 elif [[ -n "$tree_status" ]]; then
-    echo "WARNING: the work tree is dirty, so the gate below checks your"
-    echo "         uncommitted edits too, not just the commits being pushed."
+    echo "WARNING: the work tree is dirty or git status cannot read all of it, so the gate"
+    echo "         below checks your uncommitted edits too, not just the commits being pushed."
 fi
 
 verified="$(git rev-parse --git-path devkit-verified-head)"

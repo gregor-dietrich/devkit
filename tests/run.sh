@@ -940,10 +940,10 @@ make_direct_rejects() {
 launcher_uses() {
   local found extra
   found=$(cd "$root" && grep -rlF MVN_LAUNCHER scripts make | LC_ALL=C sort) || return
-  extra=$(comm -23 <(printf '%s\n' "$found") <(printf '%s\n' "$@" | LC_ALL=C sort))
+  extra=$(comm -23 <(printf '%s\n' "$found") <(printf '%s\n' "$@" | LC_ALL=C sort)) || return
   [[ -z $extra ]] || { echo "MVN_LAUNCHER is used by: $extra"; return 1; }
   found=$(cd "$root" && grep -rlF pinned_maven.sh scripts make | LC_ALL=C sort) || return
-  extra=$(comm -23 <(printf '%s\n' "$found") <(printf '%s\n' scripts/lib/{get_maven,pinned_maven,tree}.sh scripts/maven_checksums.sh | LC_ALL=C sort))
+  extra=$(comm -23 <(printf '%s\n' "$found") <(printf '%s\n' scripts/lib/{get_maven,pinned_maven,tree}.sh scripts/maven_checksums.sh | LC_ALL=C sort)) || return
   [[ -z $extra ]] || { echo "pinned_maven.sh is named by: $extra"; return 1; }
 }
 
@@ -2274,7 +2274,8 @@ launcher_inputs() {
   # uncommented: stdin without its full-line and trailing comments
   uncommented() { sed -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//'; }
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  names=" $(sed '/^[[:space:]]*#/d' "$mvn" | LC_ALL=C grep -oE '\$\{?[A-Z_][A-Za-z0-9_]*' | tr -d '{$' | LC_ALL=C sort -u | tr '\n' ' ')"
+  names=$(sed '/^[[:space:]]*#/d' "$mvn" | LC_ALL=C grep -oE '\$\{?[A-Z_][A-Za-z0-9_]*' | tr -d '{$' | LC_ALL=C sort -u | tr '\n' ' ') || return
+  names=" $names"
   for var in $names; do
     [[ " $screened $own $harmless " == *" $var "* ]] || unknown="$unknown $var"
   done
@@ -3261,8 +3262,9 @@ print(hashlib.sha256(open(dst + ".new", "rb").read()).hexdigest())' "$repo/$rel"
   [[ $out == *"$want"* ]] || { printf 'expected %s in:\n%s\n' "$want" "$out"; return 1; }
 }
 
+prints_something() { local s; s=$("$@") && [[ -n $s ]]; } # the command must succeed and print something
 flattened() { # flattened DIR: DIR holds installed poms, none naming a devkit parent (groupId de.vptr.devkit) or an unresolved ${...}
-  [[ -n $(find "$1" -name '*.pom') ]] || return
+  prints_something find "$1" -name '*.pom' || return
   grep -rE --include='*.pom' 'de\.vptr\.devkit|\$\{' "$1"
   (($? == 1)) # no match; 2, an error, fails too
 }

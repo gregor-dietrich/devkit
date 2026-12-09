@@ -5,6 +5,8 @@
 # npm and the markdownlint npm install. No network. Prints PASS/FAIL per case.
 set -euo pipefail
 
+prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing
+no_match() { local g; for g; do ! compgen -G "$g" >/dev/null || return 1; done; } # no glob matches (compgen's status is the answer)
 uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # the caches are read-only, directories too
 root=$(cd "$(dirname "$0")/.." && pwd)
 # Physical: the scripts report resolved paths, and macOS's TMPDIR is under the
@@ -113,7 +115,7 @@ holds() {
 count() { [[ $(grep -c -F -- "$2" "$LOG/$1" 2>/dev/null) == "$3" ]]; } # count LOG TEXT N
 runs() { local n && n=$(wc -l <"$LOG/mdl") && echo "$((n))"; } # runs of node as the linter; BSD wc pads
 installs() { compgen -G "$tools/markdownlint-*" || :; } # the installed closures
-sealed() { [[ -z $(find "$1" ! -type l -perm -u+w) ]]; } # no file or directory is writable; links have no mode; root-safe
+sealed() { prints_nothing find "$1" ! -type l -perm -u+w; } # no file or directory is writable; links have no mode; root-safe
 installed() { # one closure at tools/markdownlint-<16 hex>, with its markdownlint
   [[ $(installs) =~ /markdownlint-[0-9a-f]{16}$ && -x $(installs)/node_modules/.bin/markdownlint ]]
 }
@@ -153,22 +155,22 @@ expect "a cache dir without its markdownlint fails naming it" 1 -- \
 uncache "$tools"
 FAKE_NPM_FAIL=1 expect "an npm failure fails" 1 -- \
   "ERROR: cannot install markdownlint-cli (npm ci failed; the first run needs the npm registry)"
-holds "an npm failure leaves no install and no temp dir" [ -z "$(installs)$(compgen -G "$tools/.tmp.*")" ]
+holds "an npm failure leaves no install and no temp dir" no_match "$tools/markdownlint-*" "$tools/.tmp.*"
 FAKE_NPM_NOBIN=1 expect "an npm ci that links no markdownlint fails" 1 -- \
   "ERROR: npm ci did not install markdownlint (check npm's bin-links setting)"
-holds "it leaves no install and no temp dir" [ -z "$(installs)$(compgen -G "$tools/.tmp.*")" ]
+holds "it leaves no install and no temp dir" no_match "$tools/markdownlint-*" "$tools/.tmp.*"
 expect "a later run installs" 0 -- "lint-md: 1 Markdown files checked."
 # A mv first on PATH: one that fails, then one after a concurrent run's install.
 uncache "$tools"
 fake mv 'exit 1'
 expect "a move that fails fails naming the closure" 1 -- \
   "ERROR: cannot move the installed markdownlint into $tools/markdownlint-"
-holds "it leaves no install and no temp dir" [ -z "$(installs)$(compgen -G "$tools/.tmp.*")" ]
+holds "it leaves no install and no temp dir" no_match "$tools/markdownlint-*" "$tools/.tmp.*"
 # shellcheck disable=SC2016 # expands when the fake runs
 fake mv 'PATH=${PATH#*:}; cp -R "$1" "$2"; exec mv "$@"'
 expect "a concurrent install wins; the run passes" 0 -- "lint-md: 1 Markdown files checked."
 holds "it leaves exactly one install" installed
-holds "it leaves no temp dir" [ -z "$(compgen -G "$tools/.tmp.*")" ]
+holds "it leaves no temp dir" no_match "$tools/.tmp.*"
 rm "$STUBS/mv"
 uncache "$tools"
 expect "a later run installs again" 0 -- "lint-md: 1 Markdown files checked."

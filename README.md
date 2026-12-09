@@ -307,8 +307,12 @@ line of `HEAD`'s `devkitw`. It takes no version: it tags the one `HEAD`'s
 `java/parent/pom.xml` declares, so it runs only once the release commit is on
 `main`, and refuses when this clone already holds that tag. It also refuses a
 working tree that is not clean (untracked files included) or where `git status`
-fails, and deletes the local tag again when its push fails or, when it cannot
-delete the tag, says to delete it before any other push. Before the push it runs
+fails or prints anything on stderr (it then repeats git's lines; of a
+submodule whose working tree git cannot read, or whose object store lacks a
+blob, `git status` says nothing, both accepted limits, and only `git fsck` in
+the submodule finds the latter), and deletes the local tag again when its push
+fails or, when it cannot delete the tag, says to delete it before any other
+push. Before the push it runs
 `HEAD`'s `devkitw` as a project pinning the new tag would, with an empty cache,
 from a temporary directory whose `devkit.toml` pins this clone (`file://`), the
 tag and its commit; when that fails it deletes the local tag and pushes nothing,
@@ -327,9 +331,9 @@ here, the first `sh` block of this section, non-interactively:
 git switch -q main && git pull -q --ff-only origin refs/heads/main &&
   { [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] ||
     { echo "main differs from origin's main" >&2; false; }; } &&
-  { st=$(git status --porcelain --untracked-files=all --ignore-submodules=none) ||
-    { echo "cannot read the working tree's status (git status failed)" >&2; false; }; } &&
-  { [ -z "$st" ] || { echo "working tree is not clean" >&2; false; }; } &&
+  { st=$(git -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) ||
+    { printf '%s\n' "$st" >&2; echo "cannot read the working tree's status (git status failed)" >&2; false; }; } &&
+  { [ -z "$st" ] || { printf '%s\n' "$st" >&2; echo "working tree is not clean, or git status cannot read all of it (above)" >&2; false; }; } &&
 key=$(git --no-replace-objects -c core.useReplaceRefs=false show HEAD:devkitw | sed -n "s/^signers='devkit-release namespaces=\"git\" \(.*\)'$/\1/p") &&
   : "${key:?devkitw carries no one-line allowed-signers value}" &&
 file=${DEVKIT_RELEASE_KEY:-$HOME/.ssh/id_devkit} &&
@@ -413,17 +417,37 @@ with the UTF-8 character it is part of, so printable ones such as `€` or `ß`
 go too. Copy the wrapper with the bump (`cp .devkit/devkitw devkitw`) and
 commit it; `make lint` fails until then (`lint-devkitw`).
 
-Run `make hooks` to refresh the git hooks, so `pre-push` also warns when
-`git status` fails and counts untracked files that
-`status.showUntrackedFiles=no` hides as dirt; `make check` warns until then.
-The refreshed hooks, like `make gate`, also follow a `<module>` or
-`<relativePath>` that holds a `\` (Maven reads it as `/`), ends in a separator
-or has non-ASCII whitespace at its edges, reading each as Maven does, and scan
-the pom it reaches for ambient profiles, so `make gate` can now decline to
-record a HEAD it recorded before; fix what its note names. Work-tree text the
-hooks and `make gate` print has each byte 0x80-0x9F, with the UTF-8 character it
-is part of, dropped or replaced by `?`, whatever the locale: the bytes the
-wrapper's fetch failure line filters.
+Run `make hooks` to refresh the git hooks, so `pre-push` also warns, and no
+longer skips its gate, when `git status` fails or prints anything on stderr
+(it cannot read all of the tree), and counts untracked files that
+`status.showUntrackedFiles=no` hides as dirt, and the stale-base notice is
+no longer silenced by a local tag or branch called `origin/main`. `make check`
+warns until then. The refreshed hooks, like `make gate`, also follow a
+`<module>` or `<relativePath>` that holds a `\` (Maven reads it as `/`), ends
+in a separator or has non-ASCII whitespace at its edges, reading each as Maven
+does, and scan the pom it reaches for ambient profiles, so `make gate` can now
+decline to record a HEAD it recorded before; fix what its note names.
+Work-tree text the hooks and `make gate` print has each byte 0x80-0x9F, with
+the UTF-8 character it is part of, dropped or replaced by `?`, whatever the
+locale: the bytes the wrapper's fetch failure line filters.
+
+`make tag` now refuses a tree that `git status` cannot read all of: anything
+it prints on stderr (an unreadable directory, a failing clean filter or
+fsmonitor hook, an unreadable exclude file). Fix what it names. `make branch`
+refuses the same before a reset, but reads only tracked files, so it names an
+unreadable tracked directory, and it now refuses the push when `git ls-remote`
+fails, after the local checkout or reset has happened. `make gate` declines to
+record HEAD ("the tree was not clean at the start") when `git status`, run
+with fsmonitor off, prints anything on stderr.
+
+`make branch` now resolves its source before it checks out the target: a
+relative source such as `HEAD~1` names the parent of the commit you are on,
+where resetting an existing target used to take the target's own `HEAD~1`,
+and a detached `HEAD` is the commit you are on. `make branch` and
+`make rebase` refuse a name that names no commit or that git warns about,
+printing any warning git gives and "no branch changed"; type one that names
+more than one ref (a local tag or branch called `origin/main`) in full, e.g.
+`refs/remotes/origin/main`.
 
 A script that calls `MVN_CMD` can no longer set the resolver's
 trusted-checksums keys or `devkit.jdk.range` with its own arguments: the

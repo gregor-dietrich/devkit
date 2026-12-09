@@ -9,6 +9,8 @@ set -euo pipefail
 
 wrapper=$(cd "$(dirname "$0")/.." && pwd)/devkitw
 work=$(mktemp -d)
+prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing
+prints_something() { local s; s=$("$@") && [[ -n $s ]]; } # the command must succeed and print something
 uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # sealed trees
 trap 'uncache "$work"' EXIT
 # shellcheck disable=SC2046 # word splitting is intended
@@ -231,7 +233,7 @@ one_line_error() { # non-zero, one stderr line, prefixed
   [[ $rc != 0 && $err == "devkitw: "* && $err != *$'\n'* ]]
 }
 no_temp_left() { ! compgen -G "$cache/.tmp.*" >/dev/null; }
-read_only() { [ -z "$(find "$cache/$1" ! -type l -perm -u+w)" ]; } # files and dirs; root-safe
+read_only() { prints_nothing find "$cache/$1" ! -type l -perm -u+w; } # files and dirs; root-safe
 
 case_miss() {
   pin "file://$bare" "" v0.0.1 "$c1"
@@ -461,7 +463,7 @@ case_race_older() { # an older devkitw's writable copy won: ours is discarded
   uncache "${cache:?}/$c2"
   run_with "$work/older" path
   ok_at "$c2" && no_temp_left && ! compgen -G "$cache/$c2/.tmp.*" >/dev/null &&
-    ! read_only "$c2"
+    prints_something find "$cache/$c2" ! -type l -perm -u+w # something writable, and find succeeded
 }
 case_move_fails() {
   uncache "${cache:?}/$c2"

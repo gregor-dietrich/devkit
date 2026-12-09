@@ -6,6 +6,7 @@
 # No network. Prints PASS/FAIL per case.
 set -euo pipefail
 
+prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing
 uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # the caches are read-only, directories too
 root=$(cd "$(dirname "$0")/.." && pwd)
 # Physical: the scripts report resolved paths, and macOS's TMPDIR is under the
@@ -131,7 +132,8 @@ case_no_download() {
 }
 case_install() {
   run
-  [[ $rc == 0 && -z $err && -x $installed/gitleaks && -z $(find "$installed" ! -type l -perm -u+w) ]] &&
+  [[ $rc == 0 && -z $err && -x $installed/gitleaks ]] &&
+    prints_nothing find "$installed" ! -type l -perm -u+w &&
     [[ $(ls -A "$installed") == gitleaks ]] && ! compgen -G "$tools/.tmp.*" >/dev/null &&
     grep -q "^curl -fsSL --globoff --proto =https --tlsv1.2 --connect-timeout 10 --max-time 300 --max-filesize 100M --retry 3 --retry-connrefused --retry-max-time 300 -o $tools/.tmp.[^ ]*/asset.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_linux_x64.tar.gz$" "$LOG" &&
     grep -q "^tar -xzf $tools/.tmp.[^ ]*/asset.tar.gz -C $tools/.tmp.[^ ]* gitleaks$" "$LOG" || return 1

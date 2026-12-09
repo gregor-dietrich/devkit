@@ -7,6 +7,7 @@
 # shrunk to 1 MiB. No network. Prints PASS/FAIL per case.
 set -euo pipefail
 
+prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing
 uncache() { chmod -R u+w "$@" 2>/dev/null || :; rm -rf "$@"; } # the caches are read-only, directories too
 root=$(cd "$(dirname "$0")/.." && pwd)
 # Physical, like secrets_test.sh: the script reports resolved paths. Two steps, so set -e catches a failed mktemp.
@@ -147,7 +148,8 @@ case_mirror_blank() { # empty or blank is the default list
 case_install() {
   uncache "$dir"
   run
-  [[ $rc == 0 && $out == "$launcher" && -x $launcher && -z $(find "$dir" ! -type l -perm -u+w) ]] &&
+  [[ $rc == 0 && $out == "$launcher" && -x $launcher ]] &&
+    prints_nothing find "$dir" ! -type l -perm -u+w &&
     curled "$vptr/$path" --retry-connrefused 0 && [[ $(grep -c '^curl' "$LOG") == 1 ]] &&
     grep -q "^tar -xzf $tools/.tmp.[^ ]*/asset.tar.gz -C $tools/.tmp.[^ ]* apache-maven-$version$" "$LOG" &&
     [[ $(ls -A "$dir") == "apache-maven-$version" ]] && ! compgen -G "$tools/.tmp.*" >/dev/null || return 1

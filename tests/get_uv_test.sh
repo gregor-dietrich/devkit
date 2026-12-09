@@ -102,6 +102,8 @@ t() { # t NAME COMMAND...: report whether COMMAND succeeds, with a fresh cache
 chose() { [[ $rc == 0 && $out == "$1" ]]; }
 failed_saying() { [[ $rc != 0 && $out == *"ERROR: "*"$1"* && $out != *Traceback* ]]; }
 tools_of() { echo "$cache/devkit/tools"; }
+prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing
+
 # cached_dir [HASH [ABI]]: where the uv of a lock listing HASH (default: the test lock's), for a
 # python3 reporting ABI (default: the real one's), is cached
 cached_dir() {
@@ -110,7 +112,7 @@ cached_dir() {
   echo "$cache/devkit/tools/uv-$pin-$(uname -s)-$(uname -m)-${2:-$abi}-${key:0:16}"
 }
 cached_uv() { echo "$(cached_dir "$@")/bin/uv"; }
-read_only() { [[ -z $(find "$1" ! -type l -perm -u+w) ]]; } # files and directories; root-safe
+read_only() { prints_nothing find "$1" ! -type l -perm -u+w; } # files and directories; root-safe
 remove_hint() { echo "remove $1 (chmod -R u+w '$1'; rm -rf '$1') and run make install"; }
 
 case_cache_hit() {
@@ -194,32 +196,32 @@ case_bootstrap_race() {
 }
 case_bootstrap_move_fails() {
   run "$work/failmv" "$work/python" -- UV_BOOTSTRAP=true
-  failed_saying "cannot move the installed uv $pin into $(cached_dir)" && [[ -z $(ls -A "$(tools_of)") ]]
+  failed_saying "cannot move the installed uv $pin into $(cached_dir)" && prints_nothing ls -A "$(tools_of)"
 }
 case_bootstrap_pip_fails() {
   run "$work/python" -- UV_BOOTSTRAP=true PIP_FAILS=1
   failed_saying "pip could not install uv $pin as uv.lock pins it" && [[ $out == *PIP_INDEX_URL* ]] &&
-    [[ -z $(ls -A "$(tools_of)") ]]
+    prints_nothing ls -A "$(tools_of)"
 }
 case_bootstrap_pip_installs_nothing() {
   run "$work/python" -- UV_BOOTSTRAP=true PIP_NOOP=1
   failed_saying "pip reported success but installed no uv into its throwaway venv; PIP_TARGET, PIP_PREFIX, PIP_ROOT or PIP_DRY_RUN" &&
-    [[ -z $(ls -A "$(tools_of)") ]]
+    prints_nothing ls -A "$(tools_of)"
 }
 case_bootstrap_errexit_off() { # the caller's errexit off, as in a || list: still no fall-through
   run "$work/python" -- UV_BOOTSTRAP=true PIP_FAILS=1 NO_ERREXIT=1
   failed_saying "pip could not install uv $pin as uv.lock pins it" && [[ $out != *"does not report uv"* ]] &&
-    [[ -z $(ls -A "$(tools_of)") ]]
+    prints_nothing ls -A "$(tools_of)"
 }
 case_bootstrap_copy_fails() {
   run "$work/failcp" "$work/python" -- UV_BOOTSTRAP=true
   failed_saying "cannot copy the installed uv into " && [[ $out != *"does not report uv"* ]] &&
-    [[ -z $(ls -A "$(tools_of)") ]]
+    prints_nothing ls -A "$(tools_of)"
 }
 case_bootstrap_stage_not_pin() { # a copy that does not run as the pin is never sealed
   run "$work/python" -- UV_BOOTSTRAP=true PIN=0.0.1
   failed_saying "the uv pip installed does not run as uv $pin (uv 0.0.1 (x86_64-unknown-linux-gnu))" &&
-    [[ -z $(ls -A "$(tools_of)") ]]
+    prints_nothing ls -A "$(tools_of)"
 }
 case_abi_keys_copy() { # machines differing only in libc or pointer width keep a copy each
   run "$work/python" -- UV_BOOTSTRAP=true FAKE_ABI=glibc64

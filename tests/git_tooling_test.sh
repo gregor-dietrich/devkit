@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Hermetic tests for scripts/branch.sh and scripts/rebase.sh: branch refuses to
 # reset an existing branch over uncommitted tracked changes, a git status that
-# fails or an untracked file in the reset's way, leaving origin untouched, and
-# otherwise resets and pushes it, local or only on origin; a local tag of the
-# target's name changes neither that nor a new target's push. rebase rebases
-# locally and leaves the remote alone.
+# fails, a directory it cannot read or an untracked file in the reset's way,
+# leaving origin untouched (and quotes C1 bytes in the status lines it repeats),
+# and otherwise resets and pushes it, local or only on origin; a local tag of
+# the target's name changes neither that nor a new target's push, and the
+# probe of origin compares whole ref names. Ref resolution: a source or target
+# naming a ref is used by its full ref, anything else (HEAD~1, a SHA, :/msg, a
+# detached HEAD) by its commit; one naming more than one ref (git's ambiguity
+# text shown), a non-commit or nothing is refused before any branch changes.
+# rebase rebases locally and leaves the remote alone.
 # Per case, a fresh bare origin and a clone of it; git reads no user or system
 # config, ignore or attributes file, and not the caller's template directory,
 # and runs no automatic gc or maintenance. Prints PASS/FAIL per case.
@@ -47,10 +52,12 @@ run() { # run SCRIPT ANSWER...: one answer per line on stdin; sets rc, out and e
   local s=$1
   shift
   rc=0
-  out=$(cd "$clone" && env PROJECT_ROOT="$clone" "$root/scripts/$s" < <(printf '%s\n' "$@") 2>"$work/err") || rc=$?
+  out=$(cd "$clone" && env PROJECT_ROOT="$clone" DEVKIT="$root" "$root/scripts/$s" < <(printf '%s\n' "$@") 2>"$work/err") || rc=$?
   err=$(<"$work/err")
 }
-remote_ref() { git -C "$origin" rev-parse -q --verify "refs/heads/$1" || echo absent; }
+remote_ref() { # the branch's commit on origin, "absent" only when git says it has none (status 1)
+  git -C "$origin" rev-parse -q --verify "refs/heads/$1" || { [[ $? == 1 ]] && echo absent; }
+}
 fails=0
 t() { # t NAME COMMAND...: report whether COMMAND succeeds
   local name=$1
@@ -69,7 +76,7 @@ case_branch_dirty() { # a tracked modification the checkout would carry is not r
   g checkout -q -b work
   echo modified >>"$clone/shared"
   run branch.sh feature origin/main
-  [[ $rc == 1 && $err == *"Uncommitted changes in the working tree would be lost by the reset to origin/main; commit or stash them first."* ]] &&
+  [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to origin/main, or git status could not read the tree (above): commit or stash the changes, or fix what git names, first."* ]] &&
     [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
     [[ $(<"$clone/shared") == $'shared\nmodified' ]] &&
     [[ $(remote_ref feature) == absent ]]
@@ -85,6 +92,40 @@ case_branch_status_fails() { # a git status that fails is not a clean tree
     [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
     [[ $(remote_ref feature) == absent ]]
 }
+case_branch_submodule_ignore_all() { # a dirty submodule that submodule.<name>.ignore=all hides from a plain status is refused
+  local sub=$work/sub st
+  fresh
+  rm -rf "$sub"
+  git init -q "$sub" && echo x >"$sub/f" && git -C "$sub" add f && git -C "$sub" commit -q -m s
+  g -c protocol.file.allow=always submodule -q add "$sub" sm
+  g commit -q -m sm
+  g push -q origin main
+  g branch feature
+  g checkout -q -b work
+  g config submodule.sm.ignore all
+  echo dirt >>"$clone/sm/f"
+  st=$(g status --porcelain 2>&1) && [[ -z $st ]] || return 1 # the premise: a plain status reads it as clean
+  run branch.sh feature origin/main
+  [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to"* ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_quoted_status() { # the status lines branch.sh repeats quote a file name's C1 bytes, whatever core.quotePath says
+  local name=$'a\xc2\x9bb'
+  fresh
+  echo x >"$clone/$name"
+  g add "$name"
+  g commit -q -m c1
+  g push -q origin main
+  g branch feature
+  g checkout -q -b work
+  g config core.quotePath false
+  echo y >>"$clone/$name"
+  [[ $(g status --porcelain) == *$'\x9b'* ]] || return 1 # the premise: unquoted, the byte reaches the output
+  run branch.sh feature origin/main
+  [[ $rc == 1 && $err == *"Uncommitted changes"* && $err != *$'\x9b'* && $err == *'\302\233'* ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
 case_branch_staged() { # a staged-only change is refused too
   fresh
   g branch feature
@@ -92,7 +133,7 @@ case_branch_staged() { # a staged-only change is refused too
   echo modified >>"$clone/shared"
   g add shared
   run branch.sh feature origin/main
-  [[ $rc == 1 && $err == *"Uncommitted changes in the working tree"* ]] &&
+  [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to"* ]] &&
     [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
     [[ $(g diff --cached --name-only) == shared ]] &&
     [[ $(remote_ref feature) == absent ]]
@@ -106,7 +147,7 @@ case_branch_current() { # the target is the current branch, with a tracked edit
   before=$(g rev-parse feature)
   echo modified >>"$clone/shared"
   run branch.sh feature origin/main
-  [[ $rc == 1 && $err == *"Uncommitted changes in the working tree"* ]] &&
+  [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to"* ]] &&
     [[ $(g rev-parse feature) == "$before" ]] &&
     [[ $(<"$clone/shared") == $'shared\nmodified' ]] &&
     [[ $(remote_ref feature) == "$before" ]]
@@ -119,8 +160,8 @@ case_branch_remote_only() { # a target only on origin is refused with a tracked 
   g branch -q -D feature
   echo modified >>"$clone/shared"
   run branch.sh feature origin/main
-  [[ $rc == 1 && $err == *"Uncommitted changes in the working tree"* ]] &&
-    ! g show-ref --verify --quiet refs/heads/feature &&
+  [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to"* ]] &&
+    { g show-ref --verify --quiet refs/heads/feature; [[ $? == 1 ]]; } &&
     [[ $(g rev-parse --abbrev-ref HEAD) == main ]] &&
     [[ $(remote_ref feature) == "$(g rev-parse main)" ]]
 }
@@ -157,7 +198,7 @@ case_branch_tag_named() { # a local tag named like the target does not make the 
   run branch.sh feature origin/main
   [[ $rc == 0 ]] &&
     [[ $(remote_ref feature) == "$(g rev-parse origin/main)" ]] &&
-    ! git -C "$origin" rev-parse -q --verify refs/tags/feature >/dev/null
+    { git -C "$origin" rev-parse -q --verify refs/tags/feature >/dev/null; [[ $? == 1 ]]; }
 }
 case_branch_remote_only_tag_named() { # a target only on origin, beside a local tag of its name, is reset and pushed
   fresh
@@ -173,7 +214,7 @@ case_branch_remote_only_tag_named() { # a target only on origin, beside a local 
     [[ $(g symbolic-ref -q HEAD) == refs/heads/feature ]] &&
     [[ $(remote_ref feature) == "$(g rev-parse origin/main)" ]] &&
     [[ $(g config branch.feature.merge) == refs/heads/feature ]] &&
-    ! git -C "$origin" rev-parse -q --verify refs/tags/feature >/dev/null
+    { git -C "$origin" rev-parse -q --verify refs/tags/feature >/dev/null; [[ $? == 1 ]]; }
 }
 case_branch_new_tag_named() { # a new target beside a local tag of its name is pushed, with its upstream
   fresh
@@ -183,6 +224,188 @@ case_branch_new_tag_named() { # a new target beside a local tag of its name is p
     [[ $(remote_ref feature) == "$(g rev-parse origin/main)" ]] &&
     [[ $(g config branch.feature.remote) == origin ]] &&
     [[ $(g config branch.feature.merge) == refs/heads/feature ]]
+}
+case_branch_probe_whole_name() { # origin's y/feature and x/refs/heads/feature are not the existing branch feature
+  fresh
+  g push -q origin main:refs/heads/y/feature main:refs/heads/x/refs/heads/feature
+  [[ $(g ls-remote --heads origin refs/heads/feature | cut -f2) == *refs/heads/x/refs/heads/feature* ]] || return 1 # the premise: the tail-match returns it
+  run branch.sh feature ""
+  [[ $rc == 0 ]] &&
+    [[ $(g config branch.feature.remote) == origin ]] &&
+    [[ $(g config branch.feature.merge) == refs/heads/feature ]] &&
+    [[ $(remote_ref feature) == "$(g rev-parse origin/main)" ]]
+}
+ambiguous_source() { # a tag origin/main at another commit than the remote-tracking branch
+  fresh
+  commit_on file two
+  g tag origin/main
+  g reset -q --hard HEAD^
+}
+case_branch_default_beside_tag() { # the default source is the remote-tracking branch, not a tag of its name
+  ambiguous_source
+  run branch.sh feature ""
+  [[ $rc == 0 ]] &&
+    [[ $(remote_ref feature) == "$(g rev-parse refs/remotes/origin/main)" ]] &&
+    [[ $(g rev-parse feature) != "$(g rev-parse refs/tags/origin/main)" ]]
+}
+case_branch_source_ambiguous() { # a typed origin/main beside that tag is refused, whatever core.warnAmbiguousRefs says
+  local head cfg
+  for cfg in unset false; do
+    ambiguous_source
+    [[ $cfg == unset ]] || g config core.warnAmbiguousRefs false
+    head=$(g rev-parse HEAD)
+    run branch.sh feature origin/main
+    [[ $rc == 1 && $err == *"refname 'origin/main' is ambiguous"* && $err == *"Refusing origin/main: git warned about it (above)."* ]] &&
+      [[ $(g rev-parse HEAD) == "$head" ]] &&
+      [[ $(g symbolic-ref -q HEAD) == refs/heads/main ]] &&
+      { g rev-parse -q --verify refs/heads/feature >/dev/null; [[ $? == 1 ]]; } &&
+      [[ $(remote_ref feature) == absent ]] || return 1
+  done
+}
+case_branch_source_sha() { # a commit id is a source as it is
+  local sha
+  fresh
+  g checkout -q -b side
+  commit_on file two # a commit not on origin
+  sha=$(g rev-parse HEAD)
+  g checkout -q main
+  run branch.sh feature "$sha"
+  [[ $rc == 0 ]] &&
+    [[ $(g rev-parse feature) == "$sha" ]] &&
+    [[ $(remote_ref feature) == "$sha" ]]
+}
+case_branch_source_tag() { # a tag is a source
+  local sha
+  fresh
+  g checkout -q -b side
+  commit_on file two # a commit not on origin
+  sha=$(g rev-parse HEAD)
+  g tag v1
+  g checkout -q main
+  run branch.sh feature v1
+  [[ $rc == 0 ]] &&
+    [[ $(g rev-parse feature) == "$sha" ]] &&
+    [[ $(remote_ref feature) == "$sha" ]]
+}
+case_branch_head_parent() { # HEAD~1 is the parent of the commit you stand on, not of the target's tip
+  fresh
+  commit_on file two
+  g push -q origin main
+  g checkout -q -b feature
+  commit_on other mine
+  g push -q origin feature
+  g checkout -q main
+  run branch.sh feature HEAD~1
+  [[ $rc == 0 ]] &&
+    [[ $(g rev-parse feature) == "$(g rev-parse main~1)" ]] &&
+    [[ $(remote_ref feature) == "$(g rev-parse main~1)" ]]
+}
+case_branch_detached_head() { # a detached HEAD as source is the commit you stand on, not HEAD of the target
+  local x
+  fresh
+  g checkout -q -b feature
+  commit_on other mine
+  g push -q origin feature
+  g checkout -q main
+  commit_on file two
+  g push -q origin main
+  g checkout -q --detach
+  commit_on file detached
+  x=$(g rev-parse HEAD)
+  run branch.sh feature HEAD
+  [[ $rc == 0 ]] &&
+    [[ $(g rev-parse feature) == "$x" ]] &&
+    [[ $(remote_ref feature) == "$x" ]]
+}
+case_branch_source_tree_tag() { # a tag of a tree names no commit: refused before any branch changes
+  local before
+  fresh
+  g checkout -q -b feature
+  commit_on other mine
+  g push -q origin feature
+  g checkout -q main
+  before=$(g rev-parse feature)
+  g tag treetag "$(g rev-parse 'HEAD^{tree}')"
+  run branch.sh feature treetag
+  [[ $rc == 1 && $err == *"treetag names no commit."* ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == main ]] &&
+    [[ $(g rev-parse feature) == "$before" ]] &&
+    [[ $(remote_ref feature) == "$before" ]]
+}
+case_branch_source_caret() { # ^main is an exclusion, not a source
+  local before
+  fresh
+  g branch feature
+  before=$(g rev-parse feature)
+  run branch.sh feature ^main
+  [[ $rc == 1 && $err == *"Refusing the source ^main; no branch changed."* ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == main ]] &&
+    [[ $(g rev-parse feature) == "$before" ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_source_missing() { # a nonexistent source creates nothing and moves nothing
+  local head
+  fresh
+  head=$(g rev-parse HEAD)
+  run branch.sh feature nonexistent
+  [[ $rc == 1 && $err == *"nonexistent names no commit."* ]] &&
+    { g rev-parse -q --verify refs/heads/feature >/dev/null; [[ $? == 1 ]]; } &&
+    [[ $(g rev-parse HEAD) == "$head" ]] &&
+    [[ $(g symbolic-ref -q HEAD) == refs/heads/main ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_default_beside_full_name_tag() { # a tag refs/tags/refs/remotes/origin/main does not make the full default ambiguous
+  local tip
+  fresh
+  tip=$(g rev-parse HEAD)
+  commit_on file two
+  g tag refs/remotes/origin/main
+  g reset -q --hard "$tip"
+  run branch.sh feature ""
+  [[ $rc == 0 ]] &&
+    [[ $(g rev-parse feature) == "$tip" ]] &&
+    [[ $(remote_ref feature) == "$tip" ]]
+}
+case_branch_source_message() { # :/msg names a commit not on origin
+  local sha
+  fresh
+  commit_on file needle
+  sha=$(g rev-parse HEAD)
+  commit_on file after
+  run branch.sh feature ':/needle'
+  [[ $rc == 0 ]] &&
+    [[ $(g rev-parse feature) == "$sha" ]] &&
+    [[ $(remote_ref feature) == "$sha" ]]
+}
+case_branch_ls_remote_fails() { # origin's branch list unreadable after the fetch: nothing is pushed
+  local stub=$work/stub
+  fresh
+  rm -rf "$stub"
+  mkdir "$stub"
+  # shellcheck disable=SC2016 # the stub expands its own $1 and $@
+  printf '#!/bin/sh\n[ "$1" = ls-remote ] && exit 128\nexec %s "$@"\n' "$(command -v git)" >"$stub/git"
+  chmod +x "$stub/git"
+  PATH=$stub:$PATH run branch.sh feature ""
+  [[ $rc == 1 && $err == *"nothing pushed"* ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_rebase_ambiguous() { # a typed origin/main beside a tag of that name is refused
+  local head
+  ambiguous_source
+  g checkout -q -b feature
+  commit_on other mine
+  head=$(g rev-parse HEAD)
+  run rebase.sh origin/main
+  [[ $rc == 1 && $err == *"refname 'origin/main' is ambiguous"* && $err == *"Refusing origin/main: git warned about it (above)."* ]] &&
+    [[ $(g rev-parse HEAD) == "$head" ]]
+}
+case_rebase_missing() { # a nonexistent target is refused and HEAD stays
+  local head
+  fresh
+  head=$(g rev-parse HEAD)
+  run rebase.sh nonexistent
+  [[ $rc == 1 && $err == *"nonexistent names no commit."* && $err == *"Refusing the target nonexistent; no branch changed."* ]] &&
+    [[ $(g rev-parse HEAD) == "$head" ]]
 }
 case_rebase_local() { # rebase rewrites the local branch only
   local remote
@@ -201,9 +424,44 @@ case_rebase_local() { # rebase rewrites the local branch only
     [[ $(g rev-parse feature^) == "$(g rev-parse origin/main)" ]]
 }
 
+unreadable_dir() { # unreadable_dir DIR: the directory chmod 000 for one branch.sh run, readable again before the caller asserts
+  chmod 000 "$clone/$1"
+  run branch.sh feature origin/main
+  chmod 700 "$clone/$1"
+}
+case_branch_unreadable_tracked_dir() { # a tracked directory git status cannot read is not a clean tree
+  local head
+  fresh
+  mkdir "$clone/sub"
+  echo tracked >"$clone/sub/f"
+  g add sub
+  g commit -q -m sub
+  g push -q origin main
+  g branch feature
+  g checkout -q -b work
+  head=$(g rev-parse HEAD)
+  unreadable_dir sub
+  [[ $rc == 1 && $err == *"Permission denied"* && $err == *"git status could not read the tree (above)"* ]] &&
+    [[ $(g rev-parse HEAD) == "$head" ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_unreadable_untracked_dir() { # an untracked directory is read by neither the status nor the reset
+  fresh
+  g branch feature
+  mkdir "$clone/d"
+  echo x >"$clone/d/f"
+  unreadable_dir d
+  [[ $rc == 0 ]] &&
+    [[ $(g rev-parse feature) == "$(g rev-parse origin/main)" ]] &&
+    [[ $(remote_ref feature) == "$(g rev-parse origin/main)" ]]
+}
+
 t "branch onto an existing branch refuses uncommitted tracked changes" case_branch_dirty
 t "branch refuses when git status fails" case_branch_status_fails
 t "branch refuses a staged-only change" case_branch_staged
+t "branch quotes C1 bytes in the status lines it repeats under core.quotePath=false" case_branch_quoted_status
+t "branch refuses a dirty submodule that submodule.<name>.ignore=all hides" case_branch_submodule_ignore_all
 t "branch refuses a tracked edit when the target is the current branch" case_branch_current
 t "branch refuses a tracked edit when the target is only on origin" case_branch_remote_only
 t "branch refuses where an untracked file is in the reset's way" case_branch_untracked
@@ -212,7 +470,26 @@ t "branch resets and pushes an existing target beside a tag of its name" case_br
 t "branch resets and pushes a target only on origin beside a tag of its name" \
   case_branch_remote_only_tag_named
 t "branch pushes a new target beside a tag of its name, with its upstream" case_branch_new_tag_named
+t "branch compares whole ref names when probing origin for the target" case_branch_probe_whole_name
+t "branch's default source is the remote-tracking branch beside a tag of its name" case_branch_default_beside_tag
+t "branch refuses a source naming more than one ref" case_branch_source_ambiguous
+t "branch takes a commit id as a source" case_branch_source_sha
+t "branch takes a tag as a source" case_branch_source_tag
+t "branch resets to HEAD~1 of the commit it stands on" case_branch_head_parent
+t "branch takes a detached HEAD as the commit it stands on" case_branch_detached_head
+t "branch refuses a tag of a tree before any branch changes" case_branch_source_tree_tag
+t "branch refuses ^main as a source" case_branch_source_caret
+t "branch refuses a nonexistent source" case_branch_source_missing
+t "branch's default source beside a tag of the full remote-tracking name" case_branch_default_beside_full_name_tag
+t "branch takes :/msg as a source" case_branch_source_message
+t "branch pushes nothing when origin's branch list is unreadable" case_branch_ls_remote_fails
+t "rebase refuses a target naming more than one ref" case_rebase_ambiguous
+t "rebase refuses a nonexistent target" case_rebase_missing
 t "rebase rebases locally and does not push" case_rebase_local
+if [[ $(id -u) != 0 ]]; then # root reads a directory whatever its mode
+  t "branch refuses a tracked directory git status cannot read" case_branch_unreadable_tracked_dir
+  t "branch resets past an untracked directory it cannot read" case_branch_unreadable_untracked_dir
+fi
 
 [[ $fails == 0 ]] || {
   echo "$fails case(s) failed"

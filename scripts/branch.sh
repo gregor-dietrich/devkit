@@ -6,6 +6,9 @@ echo "Starting branch operation..."
 
 cd "$PROJECT_ROOT"
 
+# shellcheck source=SCRIPTDIR/lib/resolve_rev.sh
+. "$DEVKIT/scripts/lib/resolve_rev.sh"
+
 read -r -p "Enter the target branch to create/reset: " TARGET_BRANCH
 
 if [[ -z "$TARGET_BRANCH" ]]; then
@@ -14,17 +17,30 @@ if [[ -z "$TARGET_BRANCH" ]]; then
 fi
 
 read -r -p "Enter the source branch to create/reset ${TARGET_BRANCH} from/to [origin/main]: " SOURCE_BRANCH
-SOURCE_BRANCH=${SOURCE_BRANCH:-origin/main}
+SOURCE_SHOWN=${SOURCE_BRANCH:-origin/main}
+SOURCE_BRANCH=${SOURCE_BRANCH:-refs/remotes/origin/main}
 
 git fetch
 
+# A source naming a ref is used by its full ref, so a local tag or branch of its short name cannot
+# win or make git refuse; anything else (HEAD~1, a SHA, a detached HEAD) by its commit, resolved
+# where you stand BEFORE the target is checked out (HEAD~1 is the parent of the commit you are on,
+# not of the target's tip). A source naming more than one ref, or no commit, is refused before any
+# branch changes.
+SOURCE_REV=$(resolve_rev "$SOURCE_BRANCH") || {
+    echo "Refusing the source ${SOURCE_SHOWN}; no branch changed." >&2
+    exit 1
+}
+
 if git show-ref --verify --quiet "refs/heads/${TARGET_BRANCH}" || git show-ref --verify --quiet "refs/remotes/origin/${TARGET_BRANCH}"; then
-    STATUS=$(git status --porcelain --untracked-files=no --ignore-submodules=none) || {
+    STATUS=$(git -c core.quotePath=true status --porcelain --untracked-files=no --ignore-submodules=none 2>&1) || {
+        printf '%s\n' "$STATUS" >&2
         echo "Cannot read the working tree's status (git status failed)." >&2
         exit 1
     }
     if [[ -n "$STATUS" ]]; then
-        echo "Uncommitted changes in the working tree would be lost by the reset to ${SOURCE_BRANCH}; commit or stash them first." >&2
+        printf '%s\n' "$STATUS" >&2
+        echo "Uncommitted changes would be lost by the reset to ${SOURCE_SHOWN}, or git status could not read the tree (above): commit or stash the changes, or fix what git names, first." >&2
         exit 1
     fi
     # Only on origin: create it from there by its full ref, since a local tag of
@@ -35,13 +51,19 @@ if git show-ref --verify --quiet "refs/heads/${TARGET_BRANCH}" || git show-ref -
         git checkout -b "${TARGET_BRANCH}" --track "refs/remotes/origin/${TARGET_BRANCH}"
     fi
     # --keep refuses where an untracked file is in the way, which --hard would overwrite
-    git reset --keep "${SOURCE_BRANCH}"
+    git reset --keep "$SOURCE_REV"
 else
-    git checkout -b "${TARGET_BRANCH}" "${SOURCE_BRANCH}"
+    git checkout -b "${TARGET_BRANCH}" "$SOURCE_REV"
 fi
 
 # Both pushes name the full ref, so a tag of the same name cannot make them ambiguous.
-if git ls-remote --exit-code --heads origin "${TARGET_BRANCH}" >/dev/null 2>&1; then
+# ls-remote patterns tail-match (y/feature for feature): compare the ref names whole.
+REMOTE_HEADS=$(git ls-remote --heads origin "refs/heads/${TARGET_BRANCH}") || {
+    echo "Cannot read origin's branches (git ls-remote failed); nothing pushed." >&2
+    exit 1
+}
+REMOTE_NAMES=$(cut -f2 <<<"$REMOTE_HEADS")
+if grep -Fxq -e "refs/heads/${TARGET_BRANCH}" <<<"$REMOTE_NAMES"; then
     git push --force-with-lease origin "refs/heads/${TARGET_BRANCH}"
 else
     git push -u origin "refs/heads/${TARGET_BRANCH}"

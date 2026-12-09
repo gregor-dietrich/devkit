@@ -193,9 +193,9 @@ done
 # uv_build_check LABEL TEXT: every uv_build requirement in TEXT is the
 # floor's, and there is at least one
 uv_build_check() {
-  local want="uv_build>=$floor,<$below" found
+  local want="uv_build>=$floor,<$below" found rest
   found=$(grep -oE 'requires = \[[^]]*\]' <<<"$2" | grep -oE 'uv[_-]build[^"]*' || :)
-  if [[ -n $found && -z $(grep -vxF "$want" <<<"$found" || :) ]]; then
+  if rest=$(grep -vxF "$want" <<<"$found" || [[ $? == 1 ]]) && [[ -n $found && -z $rest ]]; then
     echo "PASS $1 requires $want"
   else
     echo "FAIL $1 requires $want: got '${found//$'\n'/ }'"
