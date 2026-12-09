@@ -1610,7 +1610,7 @@ public final class XmlReader {
      * @param n the number
      */
     public void count(final long n) {
-        LOG.tracef("count %d", n);
+        LOG.tracef("count %s", n);
     }
 
     /**

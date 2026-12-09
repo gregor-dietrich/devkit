@@ -1039,8 +1039,10 @@ accepts. The shared Checkstyle config states those conventions as rules
 release adds, renames or widens, by id, or by check name where a rule has
 none): one logging facade (JBoss Logging, which
 Quarkus' static `Log` writes through; other logging APIs and `System.Logger`
-are banned), one `@Nullable` (every `Nullable` or `CheckForNull` annotation but
-`jakarta.annotation.Nullable` is banned), no console output, no wildcard or
+are banned) whose `*f` templates hold only `%s` placeholders
+(`RegexpMultiline.LogPlaceholder`: any other conversion formats with the JVM's
+default locale), one `@Nullable` (every `Nullable` or `CheckForNull` annotation
+but `jakarta.annotation.Nullable` is banned), no console output, no wildcard or
 module imports, and no blanket or tool-switching suppressions. It requires
 `final` on `catch` parameters, on the parameters of methods and constructors
 that have a body, and on local and enhanced-for variables that are never

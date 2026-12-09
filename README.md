@@ -559,6 +559,17 @@ New rules:
   `edu.umd.cs.findbugs.annotations.SuppressWarnings` used by its qualified name,
   also with a comment or a line break inside it, and a source placed in that
   package. Its import was banned already.
+- `RegexpMultiline.LogPlaceholder`: a conversion other than `%s`, `%n` and
+  `%%` in the template literal of a `*f` call or of `logf` on `LOG` or
+  Quarkus' `Log` (`%d`, `%,d`, `%.2f`, `%x`, `%S`, `%tY`). JBoss Logging
+  formats it with the JVM's default locale, so under `ar-EG` a `%d` prints
+  Arabic-Indic digits, which breaks grep and alerting on the line. Write `%s`
+  where the value's `toString` is what the line should show: an `int` or
+  `long` prints the same digits. Format any other value (`%.2f`, `%,d`, `%x`,
+  `%S`, `%tY`) before passing it, with an explicit locale where the formatting
+  takes one. Among the forms the rule does not read: a template held in a
+  constant or a variable, or written as a text block, and a call through a
+  static import; the rule's comment lists the rest.
 
 `RegexpSinglelineJava.SystemLogger` now also reports `System::getLogger` and
 whitespace around the dot. A file whose name only ends in `module-info.java`

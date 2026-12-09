@@ -85,8 +85,11 @@
 
          Checker-level (RegexpMultiline), so that calls wrapped across lines are caught.
          Keys on the logger field LOG and on Quarkus' static Log. Known limits: a message held in a
-         variable, or starting with a variable after the Throwable, is not caught, and
-         LOG.infof(TEMPLATE, "a" + b) is reported although the concatenation is an argument. -->
+         variable, or starting with a variable after the Throwable, is not caught, nor is a call
+         through a static import of Quarkus' Log methods (#347), and LOG.infof(TEMPLATE, "a" + b) is
+         reported although the concatenation is an argument. Accepted, as for LogMessageFormat: a
+         line break between LOG and the dot gets past it (the formatter's join_wrapped_lines rejoins
+         it outside @formatter:off). -->
     <module name="RegexpMultiline">
         <property name="id" value="RegexpMultiline.LogConcatenation" />
         <property name="fileExtensions" value="java" />
@@ -94,6 +97,28 @@
             value="\b(?:LOG|Log)\.(?:(?:trace|debug|info|warn|error|fatal)f?\(\s*|logf?\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;|(?:(?:String|MessageFormat)\.)?format\())?(?:(?:(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;)\s*\+\s*)+[^&quot;\s]|[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\)|\[[^\]]*\])*\s*\+|(?:(?:String|MessageFormat)\.)?format\(|(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;|[A-Za-z_][A-Za-z0-9_.]*)\s*\.(?:formatted|concat)\()" />
         <property name="message"
             value="Do not concatenate or pre-format a log message — use the *f methods (infof, debugf, …) with printf-style %s placeholders so the message template is preserved." />
+    </module>
+    <!-- printf conversions other than %s format with the JVM's default locale: JBoss LogManager
+         formats a PRINTF record with it, so under ar-EG a %d prints Arabic-Indic digits (and %,d or
+         %f the locale's separators), which breaks grep and alerting on the line. %s of a number
+         prints its toString, the same digits everywhere. Error Prone's DefaultLocale does not read
+         JBoss Logging templates. Keyed as LogConcatenation is: the field LOG and Quarkus' static
+         Log, the *f methods and logf with a level first, an optional Throwable argument, literals
+         joined by +. Reports any conversion but %s (with flags, width, precision or an argument
+         index, %<s included), %n and %%. Known limits: a template held in a constant or a
+         variable, or written as a text block, is not read, nor is one after a Throwable written as
+         a call with arguments or a new expression, in logf's FQCN overload, in a call through a
+         static import (#347), or after a line break before the dot (accepted, as in
+         LogConcatenation). A constant or call template followed by a literal holding %
+         (LOG.warnf(TEMPLATE, "95% full")) is reported, as is the Java-legal < after a flag
+         (%-<10s). -->
+    <module name="RegexpMultiline">
+        <property name="id" value="RegexpMultiline.LogPlaceholder" />
+        <property name="fileExtensions" value="java" />
+        <property name="format"
+            value="\b(?:LOG|Log)\.(?:(?:trace|debug|info|warn|error|fatal)f\(\s*|logf\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;))?(?:&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+&quot;\s*\+\s*)*&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[^sn%]" />
+        <property name="message"
+            value="Use only %s placeholders in a log template (and %n, %%): JBoss Logging formats any other conversion with the JVM''s default locale, so %d prints the server''s digits." />
     </module>
 
     <!-- NOPMD, CPD-OFF and CPD-ON are comments, and CPD-START, CPD-END and SuppressMatchType are
@@ -408,7 +433,7 @@
             <message key="illegal.token"
                 value="Do not import a whole module — import the classes one by one." />
         </module>
-        <!-- Both log-template rules key on a field named LOG (or on Quarkus' static Log), so a
+        <!-- The log-template rules key on a field named LOG (or on Quarkus' static Log), so a
              logger called LOGGER or log would silently switch them off for the whole class — the
              gate would report conformance it never checked. This rule is what actually holds the
              name. It is scoped to the static field the convention prescribes: an injected Logger
