@@ -11,9 +11,16 @@
 # answer (dubious ownership, no git) refuses the file while its trace output on
 # stderr changes nothing, that CRLF files and
 # failing commands in the file are handled, and the goal, the -DfailBuildOnCVSS=0
-# fallback and the suppression file argument. A curl stub that fails sits first
-# on PATH, so no case can reach the network. Prints PASS/FAIL per check. No
-# Maven, no network.
+# fallback and the suppression file argument. The fake Maven writes a report
+# under target/ (dependency-check-report.html unless a case sets MVN_REPORT, or
+# MVN_REPORT_FILE for a whole name such as dependency-check-junit.xml, or
+# MVN_NO_REPORT for none): the report cases check that a run writing none fails
+# saying so, that a report left by an earlier run (an HTML or a JUnit one)
+# neither counts nor survives, that a JSON and a JUnit report count and the
+# printed line names them, and that an inherited failglob or noglob changes
+# none of it. A
+# curl stub that fails sits first on PATH, so no case can reach the network.
+# Prints PASS/FAIL per check. No Maven, no network.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -39,10 +46,13 @@ mkdir -p "$HOME"
 maven=$(maven_version "$root")
 mvn_bin=$XDG_CACHE_HOME/devkit/tools/maven-$maven/apache-maven-$maven/bin
 mkdir -p "$work/bin" "$mvn_bin"
+# It writes the report the plugin would, named dependency-check-report.$MVN_REPORT (html by default) or,
+# when MVN_REPORT_FILE is set, that file name, unless MVN_NO_REPORT is set.
 # shellcheck disable=SC2016 # expands when the fake runs
 printf '%s\n' '#!/bin/bash' \
   'printf "%s\n" "$@" >>"$MVN_LOG"' \
-  'printf "key=%s\n" "${NVD_API_KEY-unset}" >>"$MVN_LOG"' >"$mvn_bin/mvn"
+  'printf "key=%s\n" "${NVD_API_KEY-unset}" >>"$MVN_LOG"' \
+  '[[ -n ${MVN_NO_REPORT-} ]] || { mkdir -p target && : >"target/${MVN_REPORT_FILE:-dependency-check-report.${MVN_REPORT:-html}}"; }' >"$mvn_bin/mvn"
 cat >"$work/bin/mvn" <<'MVN'
 #!/bin/bash
 echo decoy >>"$MVN_LOG"
@@ -74,7 +84,8 @@ new_project() {
 
 # run_audit NAME [ENV=VALUE...]: audit.sh run in project NAME (or in the
 # directory $SUB names below it); leaves the exit status in $rc,
-# stderr in $err and the fake Maven's log in $log (empty when it did not run).
+# stderr in $err, stdout in $out (a file) and the fake Maven's log in $log (empty
+# when it did not run).
 # NVD_API_KEY comes only from the arguments; a PATH=... argument replaces the
 # default PATH, which holds the decoy mvn and the curl stub first (the stub
 # cases pass their stub's directory before those).
@@ -82,10 +93,11 @@ run_audit() {
   local name=$1
   shift
   log=$work/$name.mvn.log
+  out=$work/$name.stdout
   : >"$log"
   rc=0
   err=$(cd "$work/$name" && env -u NVD_API_KEY PATH="$work/bin:$PATH" JAVA_VERSION=25 MVN_LOG="$log" \
-    DEVKIT="$root" PROJECT_ROOT="$work/$name${SUB:+/$SUB}" "$@" "$root/scripts/java/audit.sh" 2>&1 >/dev/null) || rc=$?
+    DEVKIT="$root" PROJECT_ROOT="$work/$name${SUB:+/$SUB}" "$@" "$root/scripts/java/audit.sh" 2>&1 >"$out") || rc=$?
 }
 
 refusal='ERROR: .env.build holds the NVD API key, but git does not ignore it; add .env.build to .gitignore.'
@@ -262,5 +274,39 @@ run_audit keyless
 check "ignored .env.build without a key: exits 1" exited 1
 check "ignored .env.build without a key: says NVD_API_KEY not set" says_unset
 check "ignored .env.build without a key: Maven not run" maven_not_run
+
+# 20-26: only a report dependency-check writes during the run counts, under any of its names
+says_no_report() { [[ $rc == 1 && $err == *"ERROR: dependency-check wrote no report"* ]]; }
+printed_report() { grep -qxF "Dependency-check completed. Report: $1" "$out"; }
+new_project noreport
+run_audit noreport NVD_API_KEY=from-env MVN_NO_REPORT=1
+check "dependency-check writes no report: exits 1, saying so" says_no_report
+rm -f "$work/env/target/dependency-check-report."*
+touch "$work/env/target/dependency-check-report.html"
+run_audit env NVD_API_KEY=from-env MVN_NO_REPORT=1
+check "a report left by an earlier run does not count: exits 1, saying so" says_no_report
+check "a report left by an earlier run is removed" test ! -e "$work/env/target/dependency-check-report.html"
+rm -f "$work/env/target/dependency-check-report."*
+run_audit env NVD_API_KEY=from-env MVN_REPORT=json
+check "a JSON report counts: exits 0" exited 0
+check "a JSON report counts: the line names it" printed_report target/dependency-check-report.json
+rm -f "$work/env/target/dependency-check-report."*
+run_audit env NVD_API_KEY=from-env MVN_REPORT_FILE=dependency-check-junit.xml
+check "a JUnit report counts: exits 0" exited 0
+check "a JUnit report counts: the line names it" printed_report target/dependency-check-junit.xml
+run_audit env NVD_API_KEY=from-env MVN_NO_REPORT=1
+check "a JUnit report left by an earlier run does not count: exits 1, saying so" says_no_report
+check "a JUnit report left by an earlier run is removed" test ! -e "$work/env/target/dependency-check-junit.xml"
+# The shell options a caller can export change what the globs above match.
+new_project globs
+run_audit globs NVD_API_KEY=from-env MVN_REPORT=json BASHOPTS=failglob
+check "an inherited failglob: a JSON report counts, exits 0" exited 0
+check "an inherited failglob: the line names the report" printed_report target/dependency-check-report.json
+mkdir -p "$work/globs/target"
+touch "$work/globs/target/dependency-check-report.html"
+run_audit globs NVD_API_KEY=from-env MVN_NO_REPORT=1 SHELLOPTS=noglob
+check "an inherited noglob: a report left by an earlier run does not count: exits 1, saying so" says_no_report
+check "an inherited noglob: a report left by an earlier run is removed" \
+  test ! -e "$work/globs/target/dependency-check-report.html"
 
 [[ $fails == 0 ]]

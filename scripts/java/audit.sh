@@ -57,10 +57,33 @@ suppression=()
 
 echo "Running OWASP dependency-check..."
 
+# Only a report this run writes counts (below): one left by an earlier run goes first. dependency-check
+# names its reports dependency-check-report.<ext> (HTML, XML, JSON, CSV, SARIF) and, for the JENKINS,
+# JUNIT and GITLAB formats, dependency-check-jenkins.html, dependency-check-junit.xml and
+# dependency-check-gitlab.json. An inherited BASHOPTS or SHELLOPTS must not change what these globs
+# match.
+shopt -u nullglob failglob
+set +f
+rm -f target/dependency-check-report.* target/dependency-check-jenkins.html target/dependency-check-junit.xml \
+    target/dependency-check-gitlab.json
+
 # aggregate, not check: one run and one report over every module, none skipped behind a module that
 # fails, and no sibling module to install first. -DfailBuildOnCVSS=0 is the plugin's own fallback
 # for an empty value: an emptied dependency-check.failBuildOnCVSS would otherwise fall back to the
 # plugin's default of 11, which fails on nothing. A value the project sets still wins.
 "${MVN_CMD}" org.owasp:dependency-check-maven:aggregate -DfailBuildOnCVSS=0 ${suppression[@]+"${suppression[@]}"}
 
-echo "Dependency-check completed. Report: target/dependency-check-report.html"
+# dependency-check.skip, a <skip> in the root pom, an outputDirectory elsewhere or a report template
+# (none of the names above) leaves no report here: that is no audit, so it fails rather than print a
+# report path that does not exist.
+reports=(target/dependency-check-report.* target/dependency-check-jenkins.html target/dependency-check-junit.xml
+    target/dependency-check-gitlab.json)
+found=()
+for report in "${reports[@]}"; do
+    [[ ! -e $report ]] || found+=("$report")
+done
+((${#found[@]})) || {
+    echo "ERROR: dependency-check wrote no report under target/ (dependency-check-report.*, dependency-check-jenkins.html, dependency-check-junit.xml or dependency-check-gitlab.json); is dependency-check.skip or <skip> set, its outputDirectory (odc.outputDirectory) moved, or a report template used?" >&2
+    exit 1
+}
+echo "Dependency-check completed. Report: ${found[*]}"

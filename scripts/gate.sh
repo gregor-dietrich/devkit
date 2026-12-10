@@ -878,7 +878,8 @@ fi
 [[ -z "${BASH_ENV-}" ]] || why "BASH_ENV is set (bash sources it in every recipe, where a function it defines can replace a command the tests run)"
 [[ -z "$leftover" ]] || why "an inherited shell function could not be removed (it can replace a command the screens or the tests run)"
 # Maven's launcher sources these shell files unless MAVEN_SKIP_RC is non-empty,
-# and a settings.xml profile's <properties> can set skipTests like a -D.
+# and a settings.xml profile's <properties> can set maven.test.failure.ignore
+# like a -D.
 if [[ -z "${MAVEN_SKIP_RC-}" ]]; then
     for rcfile in /usr/local/etc/mavenrc /etc/mavenrc "${HOME-}/.mavenrc"; do
         [[ ! -e "$rcfile" ]] || why "$rcfile exists, and Maven runs it (it can skip tests)"

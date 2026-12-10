@@ -220,7 +220,7 @@
                           || new File("${project.build.directory}/jacoco.exec").exists()
                           || !hasClass(new File("${project.build.outputDirectory}"))
                     ]]></condition>
-                    <message>Module ${project.artifactId} has classes but no target/jacoco.exec: no test ran under the JaCoCo agent (no tests, integration tests alone while skipITs is true, tests skipped in plugin configuration, or an argLine without @{argLine}), so its coverage minimum would not be checked. Add a test or repair the test run; a module meant to have none sets jacoco.check.skip to true in its own properties (docs/contract.md, Parent POM, has each case).</message>
+                    <message>Module ${project.artifactId} has classes but no target/jacoco.exec: no test ran under the JaCoCo agent (no tests, integration tests alone while skipITs is true, tests skipped in plugin configuration, or an argLine without @{argLine}), so its coverage minimum would not be checked. Add a test or repair the test run; a module meant to have none, or whose tests must not run, sets jacoco.check.skip to true in its own properties (docs/contract.md, Parent POM, has each case).</message>
                   </evaluateBeanshell>
                 </rules>
               </configuration>
@@ -268,6 +268,11 @@
           <artifactId>maven-compiler-plugin</artifactId>
           <version>${compiler-plugin.version}</version>
           <configuration>
+            <!-- A literal: maven.main.skip, from -D, .mvn/maven.config or a project property,
+                 does not skip compiling the main sources (javac -Werror, Error Prone and
+                 NullAway); a module that must not compile them sets its own <skipMain> in the
+                 plugin's configuration (docs/contract.md, Parent POM). -->
+            <skipMain>false</skipMain>
             <parameters>true</parameters>
             <!-- A consumer that adds arguments or processor paths declares
                  combine.children="append" on the list; without it Maven merges the lists by
@@ -419,6 +424,11 @@
                      a previous run's THIRD-PARTY.txt is newer than the (flattened) project
                      file: a failed build then turns green on the next one that does not clean. -->
                 <force>true</force>
+                <!-- A literal: license.skipAddThirdParty, from -D, .mvn/maven.config or a
+                     project property, does not switch the gate off; a module that must not run
+                     it redeclares the add-third-party execution with its own
+                     <skipAddThirdParty> (docs/contract.md, Parent POM). -->
+                <skipAddThirdParty>false</skipAddThirdParty>
                 <failOnMissing>true</failOnMissing>
                 <failOnBlacklist>true</failOnBlacklist>
                 <!-- The project's own modules are not third party. The plugin matches a
@@ -543,6 +553,10 @@
             </dependency>
           </dependencies>
           <configuration>
+            <!-- A literal: spotbugs.skip, from -D, .mvn/maven.config or a project property,
+                 does not switch the gate off; a module that must not run it redeclares the
+                 plugin with its own <skip> (docs/contract.md, Parent POM). -->
+            <skip>false</skip>
             <excludeFilterFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/spotbugs-baseline.xml${devkit.spotbugs.filters},${project.basedir}/spotbugs-exclude.xml</excludeFilterFile>
             <effort>Max</effort>
             <threshold>Low</threshold>
@@ -635,6 +649,12 @@
           <artifactId>maven-pmd-plugin</artifactId>
           <version>${pmd-plugin.version}</version>
           <configuration>
+            <!-- A literal: pmd.skip and cpd.skip, from -D, .mvn/maven.config or a
+                 project property, do not switch PMD or CPD off; a module that must not run
+                 them redeclares the plugin with its own <skip>, which switches both off
+                 together, and one that wants CPD alone off raises pmd-cpd.minTokens in its
+                 own properties (docs/contract.md, Parent POM). -->
+            <skip>false</skip>
             <minimumTokens>${pmd-cpd.minTokens}</minimumTokens>
             <targetJdk>${maven.compiler.release}</targetJdk>
             <includeTests>true</includeTests>
@@ -703,6 +723,11 @@
             </execution>
           </executions>
           <configuration>
+            <!-- Literals: checkstyle.skip and checkstyle.skipExec, from -D, .mvn/maven.config or a
+                 project property, do not switch the gate off; a module that must not run
+                 it redeclares the plugin with its own <skip> (docs/contract.md, Parent POM). -->
+            <skip>false</skip>
+            <skipExec>false</skipExec>
             <configLocation>${maven.multiModuleProjectDirectory}/.devkit/java/config/checkstyle.xml</configLocation>
             <propertyExpansion>
               org.checkstyle.google.suppressionfilter.config=${project.basedir}/checkstyle-suppressions.xml
@@ -775,6 +800,11 @@
           <artifactId>spotless-maven-plugin</artifactId>
           <version>${spotless-plugin.version}</version>
           <configuration>
+            <!-- Literals: spotless.skip and spotless.check.skip, from -D, .mvn/maven.config or a
+                 project property, do not switch the gate off; a module that must not run
+                 it redeclares the plugin with its own <skip> (docs/contract.md, Parent POM). -->
+            <skip>false</skip>
+            <checkSkip>false</checkSkip>
             <java>
               <eclipse>
                 <file>${maven.multiModuleProjectDirectory}/.devkit/java/config/eclipse-formatter.xml</file>

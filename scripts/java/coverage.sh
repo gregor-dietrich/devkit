@@ -33,7 +33,10 @@ echo "Running tests (including ITs) with JaCoCo${ONLY:+ for $ONLY}..."
 
 # Run Maven from the root using the reactor; ONLY narrows it with -pl. A failing module stops only its
 # dependents, and failing tests do not stop Maven, so their reports are read below.
-"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Dquarkus.log.console.enabled=false -Dquarkus.log.file.enabled=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true || maven_status=$?
+# -DskipTests=false -Dmaven.test.skip=false -Dmaven.test.skip.exec=false: the command line beats
+# MAVEN_ARGS and .mvn/maven.config (scripts/lib/mvn_checked.sh) and, in Maven, a pom property, so none
+# of them skips the tests.
+"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Dquarkus.log.console.enabled=false -Dquarkus.log.file.enabled=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true -DskipTests=false -Dmaven.test.skip=false -Dmaven.test.skip.exec=false || maven_status=$?
 
 echo "Generating coverage report..."
 

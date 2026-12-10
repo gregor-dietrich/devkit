@@ -14,7 +14,7 @@
 # created for the leg, which takes the sealed caches' non-root paths that root
 # never takes (#95, #203): the floor and python parts are the ones that run the
 # real sealed uv. The long steps carry a timeout-minutes of their own, at least
-# twice the step's slowest recent run (java about 40 minutes, shell about 16): a
+# twice the step's slowest recent run (java about 50 minutes, shell about 16): a
 # backstop behind tests/run.sh's per-check limit for the test steps, and the
 # only bound for make lint-repo and make audit (#266). It is on the step because
 # act_runner enforces a step's timeout-minutes and only logs a job's; the other
@@ -129,7 +129,7 @@ jobs:
           node-version: "22" # the newest 22.x, at or above markdown/package.json's engines.node
           check-latest: true # not an older 22.x the runner has cached
       - run: tests/run.sh java
-        timeout-minutes: 90
+        timeout-minutes: 120
 
   python:
     runs-on: ubuntu-latest

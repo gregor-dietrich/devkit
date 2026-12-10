@@ -159,7 +159,9 @@
 #          a license the parent does not list to fail twice in a row the
 #          same way, and to pass once the module appends that license to
 #          includedLicenses, and then, in that copy, two more jars each
-#          under an allowed and a commercial license to pass;
+#          under an allowed and a commercial license to pass; a license-less
+#          jar under a groupId that only starts with the project's to fail
+#          too, also under -Dlicense.skipAddThirdParty;
 #          then make coverage of a monolith whose source does not compile,
 #          and of java-multimodule with that break in app, each over the CSV
 #          of an earlier run, to ignore it and say so (the monolith leaving
@@ -173,7 +175,21 @@
 #          (format, a shared and a project checkstyle rule, the project
 #          rule's suppression, coverage (and test to fail on an emptied
 #          jacoco.check.lineMinimum there, the plugin refusing the blank
-#          minimum), a failing test under make coverage,
+#          minimum), a failing test under make coverage, and with the tests
+#          skipped by MAVEN_ARGS (skipTests) under make test and make
+#          coverage, by MAVEN_ARGS (maven.test.skip.exec with
+#          jacoco.check.skip), .mvn/maven.config (maven.test.skip) or the
+#          pom (skipTests, maven.test.skip, maven.test.skip.exec) under make
+#          test, and by .mvn/maven.config (maven.test.skip with
+#          maven.test.skip.exec) under make coverage, to fail still, and
+#          Spotless, PMD, CPD,
+#          Checkstyle (skip, skipExec, a skip property in the pom, and in its
+#          bound execution under make test) and SpotBugs under their skip
+#          properties in MAVEN_ARGS, to fail lint still, while a module that
+#          redeclares maven-checkstyle-plugin with <skip>true</skip> passes
+#          lint on a Checkstyle break, and a test or a main source that does
+#          not compile to fail lint still under -Dmaven.test.skip and
+#          -Dmaven.main.skip,
 #          an image digest, Markdown, a secret
 #          committed, staged or unstaged, behind a -diff attribute, in a
 #          conflict resolution, a change a clean merge adds or behind a
@@ -206,13 +222,16 @@
 #          test and coverage of a java-multimodule copy without core's tests
 #          to fail naming core, and test with ONLY=core, under each of the
 #          four switches enforcer.skip, .fail, .skipRules and .rules, and with
-#          a plugin-level evaluateBeanshell at level WARN in core's pom too; to
-#          pass under maven.test.skip, jacoco.skip (TRUE too),
+#          a plugin-level evaluateBeanshell at level WARN in core's pom too,
+#          and under maven.test.skip; to
+#          pass under jacoco.skip (TRUE too),
 #          jacoco.check.skip, a by-id skip of the coverage-data execution in
 #          core, and with a package-info.java as core's only source (its
 #          class compiled). Expect test of a monolith with integration tests
-#          alone to fail naming it, with skipITs false to fail on JaCoCo's own
-#          check instead, and coverage of it under the by-id skip to fail on
+#          alone to fail naming it, with skipITs false in its failsafe
+#          configuration (under MAVEN_ARGS=-DskipITs=true) to fail on
+#          JaCoCo's own check instead, and coverage of it under the by-id
+#          skip to fail on
 #          that check too. Expect test to fail on a profile
 #          MAVEN_ARGS requests, under the Maven devkit pins, which the first
 #          make target downloads into the temp dir's tools cache. Expect
@@ -223,10 +242,11 @@
 #          reviewed against.
 #          Expect lint to fail on a duplicated block of 81 tokens, CPD naming
 #          each place, and to pass it under -Dpmd-cpd.minTokens=100, so the
-#          parent's 65 reaches CPD. Expect lint to fail on a blank
-#          pmd-cpd.minTokens from MAVEN_ARGS, under each of the four
-#          switches enforcer.skip, .fail, .skipRules and .rules too, on a
-#          whitespace-only one and on one of a control character, naming
+#          parent's 65 reaches CPD, and to fail it still under -Dcpd.skip.
+#          Expect lint to fail on a blank pmd-cpd.minTokens from MAVEN_ARGS,
+#          under each of the four switches enforcer.skip, .fail, .skipRules
+#          and .rules too, on a whitespace-only one and on one of a control
+#          character, naming
 #          the whole number it must be, and test to fail on a blank one in
 #          the pom; lint to fail on that blank element under MAVEN_OPTS
 #          -Dpmd-cpd.minTokens=65, and with a plugin-level enforcer
@@ -1422,8 +1442,8 @@ assert_helper_checks() { # a test whose only check is a helper PMD does not know
     make_says pass "$dir" lint
 }
 
-# cpd_duplicate: a class holding one block twice fails lint, CPD naming the file and line of each copy; it passes
-# lint at 100 tokens, so the parent's 65 reaches CPD.
+# cpd_duplicate: a class holding one block twice fails lint, CPD naming the file and line of each copy, also under
+# -Dcpd.skip; it passes lint at 100 tokens, so the parent's 65 reaches CPD.
 cpd_duplicate() {
   local dir=$work/negative-cpd
   setup "$root/tests/fixtures/java-monolith" "$dir"
@@ -1471,6 +1491,7 @@ public final class Dup {
 JAVA
   # The block is 81 tokens: between the parent's 65 and maven-pmd-plugin's own default of 100.
   make_says fail "$dir" lint "CPD Failure: Found" "Dup.java line 10" "Dup.java line 26" &&
+    MAVEN_ARGS=-Dcpd.skip=true make_says fail "$dir" lint "CPD Failure: Found" &&
     MAVEN_ARGS=-Dpmd-cpd.minTokens=100 make_says pass "$dir" lint
 }
 
@@ -2086,7 +2107,7 @@ rule_absent() {
 
 negatives() {
   assert_helper_checks
-  check "java-monolith: a duplicated block of 81 tokens fails make lint, CPD naming each place, and passes under -Dpmd-cpd.minTokens=100" \
+  check "java-monolith: a duplicated block of 81 tokens fails make lint, CPD naming each place, and passes under -Dpmd-cpd.minTokens=100, and -Dcpd.skip does not silence it" \
     cpd_duplicate
   check "java-monolith: a Serializable class without a serialVersionUID fails make lint, until the module appends -Xlint:-serial and excludes SpotBugs' SE_NO_SERIALVERSIONID" \
     javac_lint serial 's/^import edu/import java.io.Serializable;\n\nimport edu/; s/^public final class Greeter {/public final class Greeter implements Serializable {/' \
@@ -2127,10 +2148,44 @@ negatives() {
   check "java-monolith: make format fixes a format break" formatted "$main" "$indent"
   check "java-monolith: imports of java, org and jakarta in the order before jakarta joined it fail make lint, and make format puts jakarta after java" \
     jakarta_order
+  MAVEN_ARGS="-Dspotless.skip=true -Dspotless.check.skip=true" check "java-monolith: -Dspotless.skip and -Dspotless.check.skip do not silence Spotless, which fails make lint" \
+    make_says fail "$work/negative-format" lint "format violations"
   negative preserve-stack-trace lint "Rule:PreserveStackTrace" "$main" "$(catch_without_cause)"
+  MAVEN_ARGS=-Dpmd.skip=true check "java-monolith: -Dpmd.skip does not silence PMD, which fails make lint" \
+    make_says fail "$work/negative-preserve-stack-trace" lint "Rule:PreserveStackTrace"
   negative cyclomatic-complexity lint "Rule:CyclomaticComplexity" "$main" "$(many_branches)"
-  negative checkstyle lint "fully qualified class names (FQCN)" "$main" \
-    's/return name\./return java.util.Objects.requireNonNull(name)./'
+  local fqcn='s/return name\./return java.util.Objects.requireNonNull(name)./'
+  negative checkstyle lint "fully qualified class names (FQCN)" "$main" "$fqcn"
+  MAVEN_ARGS=-Dcheckstyle.skip=true check "java-monolith: -Dcheckstyle.skip does not silence Checkstyle, which fails make lint" \
+    make_says fail "$work/negative-checkstyle" lint "fully qualified class names (FQCN)"
+  MAVEN_ARGS=-Dcheckstyle.skip=true check "java-monolith: -Dcheckstyle.skip does not silence Checkstyle's bound execution, which fails make test" \
+    make_says fail "$work/negative-checkstyle" test "fully qualified class names (FQCN)"
+  # A fresh copy: with skipExec the check reads the previous run's result file, which a copy that
+  # has already failed would hold.
+  edited "$work/negative-checkstyle-skipexec" "$main" "$fqcn"
+  MAVEN_ARGS=-Dcheckstyle.skipExec=true check "java-monolith: -Dcheckstyle.skipExec on a clean copy does not silence Checkstyle, which fails make lint" \
+    make_says fail "$work/negative-checkstyle-skipexec" lint "fully qualified class names (FQCN)"
+  edited "$work/negative-checkstyle-pom-skip" "$main" "$fqcn"
+  sed_into "$work/negative-checkstyle-pom-skip/pom.xml" 's|<maven.compiler.release>|<checkstyle.skip>true</checkstyle.skip>\n    &|'
+  check "java-monolith: a checkstyle.skip property in the pom does not silence Checkstyle, which fails make lint" \
+    make_says fail "$work/negative-checkstyle-pom-skip" lint "fully qualified class names (FQCN)"
+  # The module's own opt-out, which the contract names: a redeclared plugin with <skip> and no version.
+  edited "$work/checkstyle-opt-out" "$main" "$fqcn"
+  sed_into "$work/checkstyle-opt-out/pom.xml" 's|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-checkstyle-plugin</artifactId><configuration><skip>true</skip></configuration></plugin></plugins></build>\n&|'
+  check "java-monolith: a module that redeclares maven-checkstyle-plugin with <skip>true</skip> still opts out of Checkstyle under make lint" \
+    make_says pass "$work/checkstyle-opt-out" lint
+  negative spotbugs lint "DM_CONVERT_CASE" "$main" '/@SuppressFBWarnings/d; /^import edu/,+1d'
+  MAVEN_ARGS=-Dspotbugs.skip=true check "java-monolith: -Dspotbugs.skip does not silence SpotBugs, which fails make lint" \
+    make_says fail "$work/negative-spotbugs" lint "DM_CONVERT_CASE"
+  # make lint passes -Dmaven.test.skip=false and the parent pins the compiler's skipMain, so neither a test nor
+  # a main source escapes javac -Werror, Error Prone and NullAway; the asserted symbol appears only when that
+  # source is compiled (without the pin, the main compile is skipped and test-compile fails on GreeterTest).
+  edited "$work/negative-test-compile" "$test" 's/assertEquals("Hello, world", greeter.greet(" "));/greeter.noSuchMethodXyz();/'
+  MAVEN_ARGS=-Dmaven.test.skip=true check "java-monolith: -Dmaven.test.skip does not skip test-compile under make lint, which fails on a test that does not compile" \
+    make_says fail "$work/negative-test-compile" lint "noSuchMethodXyz"
+  edited "$work/negative-main-compile" "$main" 's/return name\.toLowerCase/return undefinedSymbolXyz + name.toLowerCase/'
+  MAVEN_ARGS=-Dmaven.main.skip=true check "java-monolith: -Dmaven.main.skip does not skip compiling the main sources under make lint, which fails on a main source that does not compile" \
+    make_says fail "$work/negative-main-compile" lint "undefinedSymbolXyz"
   negative project-checkstyle lint "Fixture project rule" "$main" \
     's/^package .*/&\n\nimport java.util.Objects;/; s/return name\./return Objects.requireNonNull(name)./'
   # GreeterTest imports the banned class too; only its suppression lets lint pass.
@@ -2160,6 +2215,30 @@ negatives() {
     make_says fail "$work/negative-coverage" test "for parameter minimum"
   # A failing test fails make coverage, which names its class.
   negative red-test coverage "failing tests: devkit.fixture.GreeterTest" "$test" 's/"Hello, Ada"/"Hello, Bob"/'
+  # The scripts pass the three -D...=false on the command line, so neither MAVEN_ARGS, .mvn/maven.config
+  # nor a pom property skips the red test under make test or make coverage.
+  MAVEN_ARGS=-DskipTests=true check "java-monolith: -DskipTests does not skip the tests under make test" \
+    make_says fail "$work/negative-red-test" test "GreeterTest"
+  printf -- '-Dmaven.test.skip=true\n' >"$work/negative-red-test/.mvn/maven.config"
+  check "java-monolith: -Dmaven.test.skip in .mvn/maven.config does not skip the tests under make test" \
+    make_says fail "$work/negative-red-test" test "GreeterTest"
+  rm "$work/negative-red-test/.mvn/maven.config"
+  # With jacoco.check.skip the coverage-data rule no longer fails a run whose tests were skipped.
+  MAVEN_ARGS="-Dmaven.test.skip.exec=true -Djacoco.check.skip=true" check "java-monolith: -Dmaven.test.skip.exec with jacoco.check.skip does not skip the tests under make test" \
+    make_says fail "$work/negative-red-test" test "GreeterTest"
+  # coverage.sh backdates its marker a second, so a report the make test just wrote could count.
+  rm -rf "$work/negative-red-test/target"
+  MAVEN_ARGS=-DskipTests=true check "java-monolith: -DskipTests does not skip the tests under make coverage" \
+    make_says fail "$work/negative-red-test" coverage "failing tests: devkit.fixture.GreeterTest"
+  rm -rf "$work/negative-red-test/target" # as above
+  printf -- '-Dmaven.test.skip=true\n-Dmaven.test.skip.exec=true\n' >"$work/negative-red-test/.mvn/maven.config"
+  check "java-monolith: -Dmaven.test.skip and -Dmaven.test.skip.exec in .mvn/maven.config do not skip the tests under make coverage" \
+    make_says fail "$work/negative-red-test" coverage "failing tests: devkit.fixture.GreeterTest"
+  rm "$work/negative-red-test/.mvn/maven.config"
+  edited "$work/negative-red-test-pom-skip" "$test" 's/"Hello, Ada"/"Hello, Bob"/'
+  sed_into "$work/negative-red-test-pom-skip/pom.xml" 's|<maven.compiler.release>|<skipTests>true</skipTests>\n    <maven.test.skip>true</maven.test.skip>\n    <maven.test.skip.exec>true</maven.test.skip.exec>\n    &|'
+  check "java-monolith: skipTests, maven.test.skip and maven.test.skip.exec properties in the pom do not skip the tests under make test" \
+    make_says fail "$work/negative-red-test-pom-skip" test "GreeterTest"
   check "java-monolith: a module the build did not reach contributes no earlier coverage report: none written fails make coverage and writes no .coverage.md" \
     stale_none
   check "java-multimodule: a module the build did not reach contributes no earlier coverage report: the reached core alone is reported, with a warning" \
@@ -2264,10 +2343,13 @@ negatives() {
     MAVEN_ARGS=-Denforcer.$bypass check "java-multimodule: -Denforcer.$bypass does not silence the coverage-data rule" \
       make_says fail "$notests" test "$rule"
   done
-  for arg in -Dmaven.test.skip=true -Djacoco.skip=true -Djacoco.skip=TRUE; do # read as Maven reads a boolean
+  for arg in -Djacoco.skip=true -Djacoco.skip=TRUE; do # read as Maven reads a boolean
     MAVEN_ARGS=$arg check "java-multimodule: a module with classes and no test passes make test under $arg" \
       make_says pass "$notests" test "Tests completed."
   done
+  # make test appends -Dmaven.test.skip=false, so the tests run and the rule still reads the module.
+  MAVEN_ARGS=-Dmaven.test.skip=true check "java-multimodule: -Dmaven.test.skip does not exempt a module with classes and no test from the coverage-data rule under make test" \
+    make_says fail "$notests" test "$rule"
   # A plugin-level enforcer configuration reaches no devkit execution, so a WARN level downgrades none of them.
   sed_into "$notests/core/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-enforcer-plugin</artifactId>\n        <configuration>\n          <rules>\n            <evaluateBeanshell>\n              <level>WARN</level>\n            </evaluateBeanshell>\n          </rules>\n        </configuration>\n      </plugin>\n    </plugins>\n  </build>\n&|'
   check "java-multimodule: a plugin-level enforcer configuration does not downgrade the coverage-data rule to a warning" \
@@ -2297,8 +2379,9 @@ negatives() {
     "$itonly/$stub"
   check "java-monolith: a module tested only by integration tests fails make test while skipITs is true, naming it" \
     make_says fail "$itonly" test "Module java-monolith has classes but no target/jacoco.exec"
-  sed_into "$itonly/pom.xml" 's|^    <revision>.*|&\n    <skipITs>false</skipITs>|'
-  check "java-monolith: with skipITs false the integration-test-only module reaches JaCoCo's own check" \
+  # The opt-in the contract gives: a literal in its failsafe <configuration>, which a -DskipITs=true does not beat.
+  sed_into "$itonly/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><configuration><skipITs>false</skipITs></configuration></plugin></plugins></build>\n&|'
+  MAVEN_ARGS=-DskipITs=true check "java-monolith: with skipITs false in its failsafe configuration, under -DskipITs=true, the integration-test-only module reaches JaCoCo's own check" \
     rule_absent "$itonly" test "Module java-monolith has classes but no target/jacoco.exec" "Coverage checks have not been met"
   # The by-id skip instead: make test passes unchecked, and make coverage, which runs the integration tests, still checks.
   local itbyid=$work/it-only-by-id
@@ -3169,7 +3252,7 @@ java_part() {
   check "vaadin parent: the plugin-parameter check rejects a descriptor that binds ciBuild to another property, naming build-frontend and ciBuild" \
     plugin_parameters_reject rebound
   out_of_reactor
-  check "java-multimodule: a dependency under a groupId that only starts with the project's is still license-checked, by every make test until an override declares its license" \
+  check "java-multimodule: a dependency under a groupId that only starts with the project's is still license-checked, by every make test until an override declares its license, and -Dlicense.skipAddThirdParty does not silence it" \
     foreign_group
   check "java-multimodule: a dependency under an unlisted license fails every make test, until the module appends it to includedLicenses, and two dependencies under an allowed and a commercial license pass, and keep passing when the module excludes the commercial name, and the module fails once it also excludes the allowed one" \
     unlisted
@@ -3608,7 +3691,8 @@ spellings() {
 
 # The parent excludes the project's own groupId from the license check by a pattern that ends it
 # ((?=:)). A license-less jar under devkit.fixture.other, which only starts with the fixture's
-# devkit.fixture, must still fail make test; with a bare ^\Qdevkit.fixture\E it would pass.
+# devkit.fixture, must still fail make test, also under -Dlicense.skipAddThirdParty; with a bare
+# ^\Qdevkit.fixture\E it would pass.
 foreign_group() {
   local proj=$work/foreign-group
   local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
@@ -3616,6 +3700,7 @@ foreign_group() {
   # Twice: a failed run's THIRD-PARTY.txt let the next, un-cleaned one skip the license goal.
   ONLY=app make_says fail "$proj" test "There are some dependencies with no license" &&
     ONLY=app make_says fail "$proj" test "There are some dependencies with no license" || return
+  MAVEN_ARGS="$MAVEN_ARGS -Dlicense.skipAddThirdParty=true" ONLY=app make_says fail "$proj" test "There are some dependencies with no license" || return
   # Declared as docs/contract.md says, committed: the plugin reads it and writes nothing to src.
   local override=app/src/license/override-THIRD-PARTY.properties changed
   mkdir -p "$proj/${override%/*}" && echo "devkit.fixture.other--${proj##*/}--1.0=MIT License" >"$proj/$override" &&

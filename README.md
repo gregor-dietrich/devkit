@@ -760,7 +760,9 @@ sibling. Repoint whatever collects the per-module reports, such as a CI
 artifact path. The goal runs at the root with the root pom's
 dependency-check configuration: a module's own
 `dependency-check.failBuildOnCVSS` or `dependency-check.skip` is no longer
-read, so move what a module sets for the plugin to the root.
+read, so move what a module sets for the plugin to the root where it has a
+root equivalent. Moved to the root, a `dependency-check.skip` now fails
+`make audit` (below).
 
 `pmd-cpd.minTokens` must now be a whole number: a blank one fails `make lint`,
 `test`, `coverage` and `install` at `validate`, naming the property.
@@ -784,6 +786,40 @@ fails or `ps` cannot read process commands at all, and no longer stops the JVMs
 of a sibling checkout whose path is this one's plus a space (`app copy`). It
 needs a procps or BSD `ps`: under busybox's, which takes no `-p`, it used to
 find nothing, stop nothing and pass, and now fails every run.
+
+The parent pins the gates' own skip switches: a module, `.mvn/maven.config`,
+`MAVEN_ARGS` or CI job that sets `checkstyle.skip`, `checkstyle.skipExec`,
+`spotbugs.skip`, `pmd.skip`, `cpd.skip`, `spotless.skip`,
+`spotless.check.skip`, `license.skipAddThirdParty` or `maven.main.skip` (the
+compiler's `skipMain`) now runs that gate. Exclude generated sources as
+docs/contract.md's Parent POM section describes, or redeclare the plugin in
+that module's pom with `<configuration><skip>true</skip></configuration>`
+(Checkstyle, SpotBugs, Spotless, and PMD, which switches CPD off with it); that
+section also has the route for license and for the compiler.
+
+`make test` and `make coverage` now run the tests even when `skipTests`,
+`maven.test.skip` or `maven.test.skip.exec` is set in `MAVEN_ARGS`,
+`.mvn/maven.config` or a pom property, and `make lint` compiles the tests
+even when `maven.test.skip` is. A module whose tests must not run sets
+`<skipTests>true</skipTests>` in its own surefire `<configuration>` and
+`jacoco.check.skip` to `true` in its `<properties>`; one whose integration
+tests must not run sets `<skipITs>true</skipITs>` in its failsafe
+`<configuration>`. A monolith that runs no test at all this way fails
+`make coverage`. A module with classes and no tests that relied on
+`skipTests` or `maven.test.skip` to pass `coverage-data` now fails it: it
+sets `jacoco.check.skip` to `true` in its own `<properties>`, as
+docs/contract.md's `coverage-data` describes. A module that opts its
+integration tests in with `<skipITs>false</skipITs>` in its `<properties>`
+moves that into its failsafe `<configuration>`, as a `-DskipITs=true` in
+`MAVEN_ARGS` or `.mvn/maven.config` beats the property.
+
+`make audit` now removes the reports of earlier runs and fails when
+dependency-check writes none under `target/`, as under `dependency-check.skip`,
+`<skip>`, a report template or an `outputDirectory` moved elsewhere. It counts
+`dependency-check-report.<ext>` (HTML, XML, JSON, CSV or SARIF),
+`dependency-check-jenkins.html`, `dependency-check-junit.xml` and
+`dependency-check-gitlab.json`. A project that moved the output keeps the
+report under `target/` and collects it from there.
 
 ### Upgrading from v0.11.x
 
@@ -922,10 +958,10 @@ those that do not depend on one another. The remedy depends on the module:
 - tests that ran without the agent: put `@{argLine}` in the `argLine` or
   repair the surefire configuration;
 - tests that are integration tests only: set `<skipITs>false</skipITs>` in
-  its `<properties>` (its integration tests then run in every `make test`),
-  or redeclare the enforcer execution `coverage-data` in the module with
-  `<skip>true</skip>`; `jacoco.check.skip` would also end its
-  `make coverage` check;
+  its own maven-failsafe-plugin `<configuration>` (its integration tests then
+  run in every `make test`), or redeclare the enforcer execution
+  `coverage-data` in the module with `<skip>true</skip>`; `jacoco.check.skip`
+  would also end its `make coverage` check;
 - a `<skip>` on JaCoCo's `check` execution or plugin no longer exempts a
   module: set the `jacoco.check.skip` property instead.
 

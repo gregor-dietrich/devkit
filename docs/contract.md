@@ -454,10 +454,19 @@ include .devkit/make/python-uv.mk
   one. When Maven failed, it still reports the modules Maven reached, says so,
   and exits with Maven's status.
 - A Maven project's `make audit` runs OWASP dependency-check's `aggregate`
-  goal once over the whole project, writing one report,
+  goal once over the whole project, writing one report, by default
   `target/dependency-check-report.html` at the root. The goal runs at the
   root, with the root pom's dependency-check configuration: a module's own
   `dependency-check.failBuildOnCVSS` or `dependency-check.skip` is not read.
+  `make audit` first removes the reports of earlier runs from `target/`, and
+  counts only a report this run writes there under one of dependency-check's
+  names: `dependency-check-report.<ext>` (HTML, XML, JSON, CSV or SARIF),
+  `dependency-check-jenkins.html`, `dependency-check-junit.xml` or
+  `dependency-check-gitlab.json`. It fails when it finds none, naming the
+  causes: the root's `dependency-check.skip` or `<skip>`, an
+  `outputDirectory` (`odc.outputDirectory`) other than `target`, or a report
+  template. A project that moves the output keeps the report under `target/`
+  and collects it from there.
   - The key: `NVD_API_KEY` in the environment, else `.env.build` at the root;
     without one the target fails before Maven runs. With the key in the
     environment the file is neither read nor checked.
@@ -1497,9 +1506,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   such as `mvn pmd:cpd-check` do not; `enforcer.skip`, `enforcer.fail`,
   `enforcer.skipRules` and `enforcer.rules` do not reach it. Two limits are
   accepted: a `-D` or a project property of `devkit.cpd.minTokens` itself
-  masks it, a deliberate act of the kind of `-Dcpd.skip=true`; and a project
-  that configures maven-pmd-plugin's `<minimumTokens>` itself is not checked,
-  since the rule reads the property, not the plugin's configuration.
+  masks it, a deliberate act of the kind of `-Djacoco.check.skip=true`; and
+  a project that configures maven-pmd-plugin's `<minimumTokens>` itself is
+  not checked, since the rule reads the property, not the plugin's
+  configuration.
   A project's plugin-level `maven-enforcer-plugin` configuration does not
   reach the three executions (each configuration is `combine.self="override"`),
   so a `<level>WARN</level>` there does not downgrade them; a project changes
@@ -1575,9 +1585,17 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     or generated code alone);
   - has tests that do not run under the agent (surefire skipped in the
     plugin's configuration, an `argLine` without `@{argLine}`): it repairs
-    the test run;
+    the test run. A module whose tests must not run is the exception: it
+    sets `<skipTests>true</skipTests>` in its own surefire `<configuration>`
+    and `jacoco.check.skip` to `true` in its `<properties>`. `make coverage`
+    passes `-DskipITs=false`, so a module whose integration tests must not
+    run either sets `<skipITs>true</skipITs>` in its failsafe
+    `<configuration>`. A monolith that runs no test at all this way fails
+    `make coverage`, no module having written a coverage report this run;
   - is tested only by integration tests while `skipITs` is `true`: it sets
-    `<skipITs>false</skipITs>` in its `<properties>`, and its integration
+    `<skipITs>false</skipITs>` in its own maven-failsafe-plugin
+    `<configuration>`, not in its `<properties>`, where a `-DskipITs=true` in
+    `MAVEN_ARGS` or `.mvn/maven.config` beats it, and its integration
     tests then run in every `make test`, or it switches only this execution
     off by redeclaring `coverage-data` by id with `<skip>true</skip>`, which
     leaves `make coverage` enforcing its minimum where `jacoco.check.skip`
@@ -1669,7 +1687,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `pmd-cpd.minTokens` | `65`; must be a whole number; a blank or non-numeric value fails the build (enforcer execution `cpd-tokens`) |
   | `dependency-check.failBuildOnCVSS` | `0`; read from the root pom only, where `make audit` runs dependency-check; `make audit` fails on a finding whose CVSS score is at or above it; `0` fails on every finding, scored or not, and above `0` one with neither score nor severity passes; `11` fails on none; like any property, a `-D` in `MAVEN_ARGS` or `.mvn/maven.config` sets it too |
   | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs` |
-  | `skipITs` | `true` |
+  | `skipITs` | `true`; a module that opts its integration tests in sets `<skipITs>false</skipITs>` in its own maven-failsafe-plugin `<configuration>`, which a `-DskipITs=true` in `MAVEN_ARGS` or `.mvn/maven.config` does not beat, as it beats a property |
   | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build and dev mode require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
   | `vaadin.ci.build` | `true`; Vaadin parent only: Vaadin's `ci-build` for the Quarkus build step (see [Vaadin parent](#vaadin-parent)) |
   | `jvm.args` | empty; Quarkus parent only: Quarkus' own property, appended, space-separated, to the quarkus-maven-plugin's `<jvmArgs>` after the shared ones (see [Quarkus parent](#quarkus-parent)) |
@@ -1752,6 +1770,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 - `MAVEN_ARGS` reaches every Maven call of the targets above:
   `MAVEN_ARGS=-Pproduction make install` applies a profile, and
   `MAVEN_ARGS=-DskipITs=false make test` runs the integration tests once.
+  The exceptions include what the targets force after it: `make test` and
+  `make coverage` set `skipTests`, `maven.test.skip` and
+  `maven.test.skip.exec` to `false`, and `make lint` `maven.test.skip` (see
+  the pins below).
   The resolver keys of [Plugin checksums](#plugin-checksums) override its
   own.
 
@@ -1782,13 +1804,14 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 - Some settings live at execution level, where a plugin-level override does not
   reach them; override them inside the execution with the id below: license's
   `force` (`true`, so that every build runs the license checks, not only the
-  first after a clean), `failOnMissing`, `failOnBlacklist`, `excludedGroups` and
-  `includedLicenses` (`add-third-party`; a project adds names to the allowlist
-  as `<includedLicenses combine.children="append">` with one `<includedLicense>`
-  per name, which replaces the parent's list without the attribute and belongs
-  in the execution, as a plugin-level or `license.includedLicenses` value is
-  ignored; `failOnBlacklist` governs the allowlist as well as any
-  `excludedLicenses`, so turning it off disables both; an `excludedGroups` of
+  first after a clean), `failOnMissing`, `failOnBlacklist`, `skipAddThirdParty`,
+  `excludedGroups` and `includedLicenses` (`add-third-party`; a project adds
+  names to the allowlist as `<includedLicenses combine.children="append">`
+  with one `<includedLicense>` per name, which replaces the parent's list
+  without the attribute and belongs in the execution, as a plugin-level or
+  `license.includedLicenses` value is ignored; `failOnBlacklist` governs the
+  allowlist as well as any `excludedLicenses`, so turning it off disables
+  both; an `excludedGroups` of
   the project's own replaces the one that skips its groupId, so it keeps
   `^\Q${project.groupId}\E(?=:)|` before its own groups: the plugin embeds the
   pattern in a regular expression over `groupId:artifactId`, so
@@ -1797,6 +1820,51 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   (`prepare-agent`), and its `<rules>` and `<skip>` (`check`; prefer the
   properties: `<skip>` there no longer exempts a module without execution
   data from `coverage-data`).
+- The gates' own skip switches are literals, so `checkstyle.skip`,
+  `checkstyle.skipExec`, `spotbugs.skip`, `pmd.skip`, `cpd.skip`,
+  `spotless.skip`, `spotless.check.skip`, `license.skipAddThirdParty` and
+  `maven.main.skip` (the compiler's `skipMain`, so a main source is always
+  compiled under `-Werror`, Error Prone and NullAway) reach no gate, whether
+  set with `-D`, in `.mvn/maven.config` or as a project property. They sit
+  at plugin level, except license's `skipAddThirdParty`, which sits in the
+  `add-third-party` execution. A module that must not run one redeclares that
+  plugin in its own pom, which review sees: `<skip>true</skip>` in the
+  plugin's `<configuration>`, `<skipMain>true</skipMain>` for the compiler,
+  and for license `<skipAddThirdParty>true</skipAddThirdParty>` in the
+  `add-third-party` execution. One PMD `<skip>` switches PMD and CPD off
+  together; a module that wants CPD alone off raises `pmd-cpd.minTokens` in
+  its own `<properties>` to a value no duplicate reaches.
+- `make test` and `make coverage` pass `-DskipTests=false
+  -Dmaven.test.skip=false -Dmaven.test.skip.exec=false` after `MAVEN_ARGS`,
+  so none of the three, from `MAVEN_ARGS`, `.mvn/maven.config` or a project
+  property, skips the tests there (`make coverage` passes `-DskipITs=false`
+  likewise). `make lint` passes `-Dmaven.test.skip=false` likewise, so
+  `maven.test.skip` does not skip test-compile there, nor `-Werror`, Error
+  Prone and NullAway on `src/test`; it runs no tests and forces no other
+  test switch. A module whose tests must not run sets
+  `<skipTests>true</skipTests>` in its own surefire `<configuration>`, which
+  review sees, and `jacoco.check.skip` to `true` in its `<properties>`:
+  without execution data `coverage-data` fails it otherwise. One whose
+  integration tests must not run sets `<skipITs>true</skipITs>` in its
+  failsafe `<configuration>`; a monolith that runs no test at all this way
+  fails `make coverage` (see `coverage-data` above). `make install` still passes
+  `-DskipTests`.
+- Accepted: `jacoco.skip` and `jacoco.check.skip` still switch the coverage
+  minimum off from any of those routes, the tests still running.
+  `jacoco.check.skip` stays a property because a module without tests sets
+  it, as `coverage-data` describes. `jacoco.skip` could be pinned, but that
+  would close nothing while `jacoco.check.skip` stays reachable from the
+  same routes; it switches the agent and the check off together, so
+  `coverage-data`, which it switches off too, and the check agree.
+  `skipTests`, `maven.test.skip` and `maven.test.skip.exec` still skip the
+  tests under a bare `mvn` or an IDE, outside the targets. `make gate` and
+  `pre-push` run on `MAVEN_ARGS`, on a `-D` in `MAVEN_OPTS` and on an
+  ignored `.mvn/maven.config` without stopping: `make gate` records nothing,
+  so `pre-push` runs its own gate, and `pre-push` warns. A committed
+  `.mvn/maven.config` or project property that sets one of the two JaCoCo
+  properties is left to review. Related routes are tracked in #362
+  (properties that weaken a gate without skipping it) and #370 (Maven
+  options such as `--fail-never` in `MAVEN_ARGS` or `.mvn/maven.config`).
 - Excluding generated sources is the consumer's: checkstyle
   `<sourceDirectories>`, PMD `<excludeRoots>`, the SpotBugs filter and
   `error-prone.extra.args`.
