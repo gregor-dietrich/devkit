@@ -122,11 +122,15 @@
 #          python part's copy, when it ran first), have it create venvs of
 #          CPython 3.11 (the helpers' floor) and 3.15 (newest_python, the
 #          newest stable, for the anchored-match gate that runs on the
-#          project's Python; a check fails when the pinned uv lists a newer
-#          stable minor), check each version, compile every scripts/**/*.py
-#          and tests/*.py under each, and run every shell-part test (the
-#          shell_tests files) under each. uv uses an installed CPython of the
-#          minor before it downloads one. The floor's isolation: no uv
+#          project's Python; a check run under the 3.11 venv fails when the
+#          pinned uv lists a newer stable minor), check each version, compile
+#          every scripts/**/*.py and tests/*.py under each, and run every
+#          shell-part test (the shell_tests files) and the shell part's
+#          checks after shell_tests (config_checks, which hold its inline
+#          Python programs) under each; the java part's inline programs run
+#          under the python3 on PATH only (#354). uv uses an installed
+#          CPython of the minor before it downloads one. The floor's
+#          isolation: no uv
 #          configuration file (--no-config: the venvs are made under the temp
 #          dir, where uv would otherwise read a uv.toml from a parent
 #          directory), XDG_*, the
@@ -655,9 +659,7 @@ check_times_out() {
 }
 
 shell_part() {
-  local poms
   check "parent: PARENTS in parent_check.py parses to two or more existing parent POMs" parent_poms_parse
-  mapfile -t poms < <(parent_poms)
   check "run.sh: a check that outlives its limit ends the run as timed out, prints what make printed, and leaves no process behind" check_times_out
   check "run.sh: make runs only in make_out and logged, where a timed-out check's output is kept or already printed" make_direct "$root/tests/run.sh"
   check "run.sh: the make_out check rejects a make run elsewhere, naming its function" make_direct_rejects
@@ -680,6 +682,16 @@ shell_part() {
   check "tests: the git isolation check rejects a test whose GIT_CONFIG_GLOBAL is not its own \$work/gitconfig" \
     git_isolated_rejects 's|GIT_CONFIG_GLOBAL=\$work/gitconfig|GIT_CONFIG_GLOBAL=$HOME/.gitconfig|' "export GIT_CONFIG_GLOBAL=\$work/gitconfig"
   shell_tests
+  config_checks
+}
+
+# The shell part's checks after shell_tests, which hold its inline Python programs; the floor part
+# runs them under each of its interpreters too. The java part's inline programs run under the
+# python3 on PATH only (#354). Nothing checks that a new shell-part inline program lands here: a
+# membership scan was weighed and left out (#322) as a hand-kept list for little gain.
+config_checks() {
+  local poms
+  mapfile -t poms < <(parent_poms)
   check "parent: no includedLicense entry is empty or holds a line break, a tab, a double space or edge whitespace, none is listed twice, and the allowlist names the required licenses" \
     license_lists_whole "$root/java/parent/pom.xml"
   check "parent: the license lists check rejects an includedLicense name wrapped over a line" \
@@ -3923,14 +3935,16 @@ floor_checks() {
   ((fails == before)) || return 0
   UV_CMD=$(<"$work/uv-cmd")
   cd "$work"
-  check "floor: the pinned uv offers no stable CPython newer than $newest_python" floor_newest_stable
   if floor_venv 3.11 "$work/floor-venv"; then
+    PATH=$work/floor-venv/bin:$PATH label_prefix='python3 3.11: ' check "floor: the pinned uv offers no stable CPython newer than $newest_python" floor_newest_stable
     PATH=$work/floor-venv/bin:$PATH label_prefix='python3 3.11: ' check "scripts/**/*.py and tests/*.py compile" compile_helpers
     PATH=$work/floor-venv/bin:$PATH label_prefix='python3 3.11: ' shell_tests
+    PATH=$work/floor-venv/bin:$PATH label_prefix='python3 3.11: ' config_checks
   fi
   if floor_venv "$newest_python" "$work/newest-venv"; then
     PATH=$work/newest-venv/bin:$PATH label_prefix="python3 $newest_python: " check "scripts/**/*.py and tests/*.py compile" compile_helpers
     PATH=$work/newest-venv/bin:$PATH label_prefix="python3 $newest_python: " shell_tests
+    PATH=$work/newest-venv/bin:$PATH label_prefix="python3 $newest_python: " config_checks
   fi
 }
 

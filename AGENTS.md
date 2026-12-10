@@ -40,7 +40,8 @@ break a gate silently.
   it covers). `devkit.toml`'s pin of devkit's own release is not one.
 - Shell scripts pass shellcheck; Python helpers run on python3 3.11 or
   later (`scripts/lib/python.sh` checks the floor before any helper, and
-  `tests/run.sh floor` runs the shell part's tests under 3.11).
+  `tests/run.sh floor` runs the shell part's tests and its inline Python
+  checks under 3.11).
 - Markdown is hard-wrapped at 80 columns (`markdown/markdownlint.jsonc`).
 - Security-relevant paths, which take a full `/agent-kit:ai-review`
   rather than one reviewer: `devkitw` and the gate that delivers it
@@ -109,11 +110,11 @@ break a gate silently.
 - `make test` runs all of `tests/run.sh`. `tests/run.sh shell`, `floor`, `java`
   or `python` runs one part; its header lists what each part needs. The
   shell part needs the npm registry on first use; the floor part runs the
-  shell part's tests under a CPython 3.11 and the newest stable one, which the
-  pinned uv finds installed or downloads, and it and the java and python
-  parts need the network on every run (the java and python parts build every
-  fixture in a fresh cache). The parts always run in the order shell, java,
-  python, floor.
+  shell part's tests and inline Python checks under a CPython 3.11 and the
+  newest stable one, which the pinned uv finds installed or downloads, and it
+  and the java and python parts need the network on every run (the java and
+  python parts build every fixture in a fresh cache). The parts always run in
+  the order shell, java, python, floor.
 - `make audit` runs `npm audit` over the `markdown/` and `jscpd/`
   lockfiles; it needs the network, and neither `lint-repo`, `test` nor
   `gate` runs it. CI's `audit` job runs it on every pull request and every
