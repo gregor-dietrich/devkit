@@ -26,6 +26,23 @@
 # exit non-zero nor change anything: post-checkout's status becomes the
 # checkout's, and a stale base is sometimes deliberate. bash 3.2 (macOS).
 
+# inert: stdin without its ASCII control characters and without each byte
+# 0x80-0x9F and the UTF-8 character it is part of (an 8-bit terminal takes such
+# a byte for a C1 control; outside valid UTF-8, non-ASCII bytes next to it may
+# go too), whatever the locale. devkitw filters the same bytes. Duplicated in
+# scripts/hooks/pin-notice.sh; scripts/gate.sh and scripts/hooks/pre-push.sh
+# hold a variant that replaces with ?, scripts/lib/inert.sh one that also keeps
+# line ends, and the README's tagging snippet one that drops all but line ends.
+# Here it only tests a name: git admits every byte from 0x80 up in a ref name,
+# and the notice prints no name the filter would change. It names such a base
+# origin/HEAD, advising refs/remotes/origin/HEAD, which resolves to the tip it
+# checked, and such a branch "the checked-out branch"; the git commands, the
+# comparison and the reflog path keep the raw names.
+inert() {
+    local cb=$'[\200-\277]' lb=$'[\300-\377]' c1=$'[\200-\237]'
+    LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed -e "s/$lb*$cb*$c1$cb*//g"
+}
+
 hook="${1:-unknown}"
 shift || true
 [[ "${3:-}" == "1" ]] || exit 0
@@ -35,22 +52,34 @@ git symbolic-ref --quiet HEAD > /dev/null 2>&1 || exit 0
 # beside a local tag or branch origin/main.
 base="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2> /dev/null)" || base=""
 base="${base#refs/remotes/}"
+from_head=0
+[[ -z "$base" ]] || from_head=1
 base="${base:-origin/main}"
 stale_minutes=60
 
-tip="$(git rev-parse --verify --quiet "refs/remotes/$base^{commit}")" || exit 0
+tip="$(git rev-parse --verify --quiet "refs/remotes/$base^{commit}" 2> /dev/null)" || exit 0
 [[ -n "$tip" ]] || exit 0
+name_base="$base"
+name_short="${base#origin/}"
+# The advice names the full ref: a short name can be shadowed by a tag, even one
+# the 'git fetch origin' this notice advises brings in.
+shown="refs/remotes/$base"
+# The fallback origin/main is never altered.
+if [[ "$from_head" -eq 1 && "$(printf '%s' "$base" | inert)" != "$base" ]]; then
+    name_base="origin/HEAD"
+    shown="refs/remotes/origin/HEAD"
+    name_short="default branch"
+fi
 
 if ! git merge-base --is-ancestor "$tip" HEAD 2> /dev/null; then
     # stripped by hand as base is: --short gives heads/<b> beside a tag <b>
     branch="$(git symbolic-ref --quiet HEAD 2> /dev/null)"
     branch="${branch#refs/heads/}"
-    # the advice names the full ref when the short name resolves elsewhere (a tag origin/main)
-    shown=$base
-    [[ "$(git rev-parse --verify --quiet "$base^{commit}" 2> /dev/null)" == "$tip" ]] || shown="refs/remotes/$base"
+    name_branch="${branch:-HEAD}"
+    [[ "$(printf '%s' "$branch" | inert)" == "$branch" ]] || name_branch="the checked-out branch"
     echo ""
-    echo "WARNING: ${branch:-HEAD} does not contain $base (${tip:0:12}), so it is based"
-    echo "         on an older ${base#origin/} than this clone has already fetched, with"
+    echo "WARNING: $name_branch does not contain $name_base (${tip:0:12}), so it is based"
+    echo "         on an older $name_short than this clone has already fetched, with"
     echo "         stale build and gate configuration, not just stale code."
     # The default branch itself is brought up to date, never rebased.
     if [[ "$branch" == "${base#origin/}" ]]; then
@@ -90,8 +119,8 @@ if [[ "$fresh" -eq 0 ]]; then
         age="was last fetched more than $stale_minutes minutes ago"
     fi
     echo ""
-    echo "WARNING: $base $age,"
-    echo "         so this clone's idea of its newest ${base#origin/} may itself be stale."
+    echo "WARNING: $name_base $age,"
+    echo "         so this clone's idea of its newest $name_short may itself be stale."
     echo "         Run 'git fetch origin' and re-check. Noticed by the $hook hook."
 fi
 exit 0

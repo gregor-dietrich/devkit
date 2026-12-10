@@ -783,12 +783,17 @@ one is missing or stale. A hook it did not write is never overwritten.
   differ, when the tree is dirty or `git status` cannot read all of it, and
   when `git status` fails or prints anything on stderr. Of a submodule whose
   working tree git cannot read, or whose object store lacks a blob,
-  `git status` says nothing, both accepted limits. Whatever the locale, the
-  notices drop, and `pre-push` and `make gate` replace with `?`, each ASCII
-  control character in the work-tree text they print (such as the pinned
-  version, the link, file names, POM text), and each byte 0x80-0x9F along with
-  the UTF-8 character it is part of: the bytes `devkitw` filters from git's
-  message (above).
+  `git status` says nothing, both accepted limits. Whatever the locale, the pin
+  notice drops, and `pre-push` and `make gate` replace with `?`, each ASCII
+  control character and each byte 0x80-0x9F along with the UTF-8 character it is
+  part of (the bytes `devkitw` filters from git's message, above), in the
+  work-tree text they print (such as the pinned version, the link, file names,
+  POM text) and in the ref names `pre-push` prints (the refs it says it pushes
+  besides HEAD). The stale-base notice prints no ref name the filter would
+  change: it names such a base `origin/HEAD`, advising
+  `refs/remotes/origin/HEAD`, which resolves to the tip it checked, and such a
+  branch "the checked-out branch". Its advice names every other base by its
+  full ref too (`refs/remotes/origin/main`), which no tag can shadow.
 - `pre-commit` runs `make lint-repo` with `MAKEFLAGS`, `MFLAGS`,
   `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so a commit from inside
   a make recipe cannot let a failing stage pass.

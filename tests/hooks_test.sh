@@ -94,6 +94,20 @@ gate() { # gate [VAR=value...]
 g() { git -C "$clone" "$@"; }
 logged() { [[ "$(<"$HOOK_LOG")" == "$1" ]]; }
 quiet() { [[ $rc == 0 && -z $out && -z $err ]]; }
+non_utf8_refused() { # true, with a SKIP line, when this file system refuses a name that is not UTF-8 (APFS): non_utf8_refused "ref name" | "file name"
+  if ! (: >"$work/$(printf 't\233')") 2>/dev/null; then
+    echo "SKIP a $1 that is not UTF-8 (this file system refuses such names)" >&2
+    return 0
+  fi
+  rm -f "$work/$(printf 't\233')"
+  return 1
+}
+failing_sed() { # failing_sed DIR: a sed in DIR that fails on an argument holding the byte 0x9F, else runs the real one
+  mkdir -p "$1"
+  # shellcheck disable=SC2016 # expanded when the shim runs, not here
+  printf '#!/bin/bash\nfor a; do [[ "$a" != *"$(printf "\\237")"* ]] || exit 1; done\nexec %q "$@"\n' "$(command -v sed)" >"$1/sed"
+  chmod +x "$1/sed"
+}
 prints_nothing() { local s; s=$("$@") && [[ -z $s ]]; } # the command must succeed and print nothing: a failing status is not clean
 stamped() { [[ -x $1 && ! -L $1 ]] && grep -qxF "$stamp" "$1"; }
 foreign() { # foreign HOOK: a hook of the user's own, which logs its stdin
@@ -325,6 +339,26 @@ case_pre_push_warns() { # a ref that is not HEAD, a dirty tree
   say git push -q origin other
   [[ $rc == 0 && $out == *"WARNING: pushing refs/heads/other, which is not HEAD."* &&
     $out == *"WARNING: the work tree is dirty"* ]] && logged $'lint-repo index=unset dir=unset\ntest index=unset dir=unset'
+}
+case_pre_push_not_head_inert() { # the not-HEAD warning shows a C1 byte in a pushed ref name as ?, in C and UTF-8 locales
+  local loc c1 u1 c
+  c1=$(printf '\233') u1=$(printf '\302\233')
+  for loc in C C.UTF-8; do
+    for c in "$c1" "$u1"; do
+      # A bare 0x9B in a ref name: a loose ref is a file, and APFS refuses non-UTF-8 names, so it is skipped, visibly, there.
+      if [[ $c == "$c1" ]]; then
+        ! non_utf8_refused "ref name" || continue
+      fi
+      fresh
+      install
+      g commit -q --no-verify --allow-empty -m other
+      g tag "t${c}g"
+      g reset -q --hard HEAD~1
+      say env LC_ALL=$loc git push -q origin "refs/tags/t${c}g"
+      [[ $rc == 0 && $out == *"WARNING: pushing refs/tags/t?g, which is not HEAD."* && $out != *"$c1"* ]] && logged "$both" || return 1
+    done
+  done
+  return 0
 }
 case_pre_push_status_fails() { # git status fails, so the tree may be dirty
   fresh
@@ -691,10 +725,13 @@ case_stale_base() {
   behind
   say git switch -c feature
   [[ $rc == 0 && $out == *"WARNING: feature does not contain origin/main"* &&
-    $out == *"rebase it: git rebase origin/main."* && $out != *"minutes ago"* ]] || return 1
+    $out == *"rebase it: git rebase refs/remotes/origin/main."* && $out != *"minutes ago"* ]] || return 1
   say git switch main
   [[ $rc == 0 && $out == *"WARNING: main does not contain origin/main"* &&
-    $out == *"git pull --ff-only"* ]]
+    $out == *"git pull --ff-only"* && $out == *"--ff-only refs/remotes/origin/main)"* ]] || return 1
+  say git switch -c "fe$(printf '\303\237')at"
+  [[ $rc == 0 && $out == *"WARNING: the checked-out branch does not contain origin/main ("* &&
+    $out == *"git rebase refs/remotes/origin/main."* ]]
 }
 case_stale_base_silent() { # on a current base, and on a detached HEAD
   fresh
@@ -707,6 +744,102 @@ case_stale_base_silent() { # on a current base, and on a detached HEAD
   say git switch -c current origin/main
   [[ $rc == 0 && $out != *WARNING* ]]
 }
+case_stale_base_inert() { # a base name holding a C1 byte is named origin/HEAD in both warnings, a branch name holding one (or made only of such bytes) "the checked-out branch" in the stale-base warning, the advice names refs/remotes/origin/HEAD, the comparison and the reflog path keep the raw names, and a base that is a tree prints nothing, in C and UTF-8 locales
+  local loc c1 u1 c tip probe
+  c1=$(printf '\233') u1=$(printf '\302\233')
+  for loc in C C.UTF-8; do
+    for c in "$c1" "$u1"; do
+      # A bare 0x9B in a ref name: a loose ref is a file, and APFS refuses non-UTF-8 names, so it is skipped, visibly, there.
+      if [[ $c == "$c1" ]]; then
+        ! non_utf8_refused "ref name" || continue
+      fi
+      fresh
+      install
+      behind
+      g update-ref "refs/remotes/origin/tr${c}unk" "$(g rev-parse origin/main)"
+      g symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/tr${c}unk"
+      g update-ref -d refs/remotes/origin/main
+      g update-ref "refs/heads/fe${c}at" HEAD
+      tip=$(g rev-parse "refs/remotes/origin/tr${c}unk")
+      say env LC_ALL=$loc git switch "fe${c}at"
+      [[ $rc == 0 && $out == *"WARNING: the checked-out branch does not contain origin/HEAD ("* &&
+        $out == *"on an older default branch than"* && $out == *"git rebase refs/remotes/origin/HEAD."* ]] || return 1
+      # git's own "Switched to branch" line carries the raw name: check the notice only.
+      [[ "WARNING${out#*WARNING}" != *"$c1"* ]] || return 1
+      # A branch made only of such bytes is named too.
+      g update-ref "refs/heads/${c}${c}" HEAD
+      say env LC_ALL=$loc git switch "${c}${c}"
+      [[ $rc == 0 && $out == *"WARNING: the checked-out branch does not contain origin/HEAD ("* &&
+        "WARNING${out#*WARNING}" != *"$c1"* ]] || return 1
+      # The default branch is compared by its raw name.
+      g update-ref "refs/heads/tr${c}unk" HEAD
+      say env LC_ALL=$loc git switch "tr${c}unk"
+      [[ $rc == 0 && $out == *"--ff-only refs/remotes/origin/HEAD)"* && "WARNING${out#*WARNING}" != *"$c1"* ]] || return 1
+      # A branch named like the filtered name is not the default branch.
+      g update-ref refs/heads/trunk HEAD
+      say env LC_ALL=$loc git switch trunk
+      [[ $rc == 0 && $out == *"git rebase refs/remotes/origin/HEAD."* && $out != *"--ff-only"* &&
+        "WARNING${out#*WARNING}" != *"$c1"* ]] || return 1
+      # The reflog path keeps the raw name: only that reflog is evidence of a fetch.
+      g update-ref refs/heads/up "$tip"
+      rm -f "$clone/.git/FETCH_HEAD" "$clone/.git/logs/refs/remotes/origin/HEAD"
+      mkdir -p "$clone/.git/logs/refs/remotes/origin"
+      : >"$clone/.git/logs/refs/remotes/origin/tr${c}unk"
+      say env LC_ALL=$loc git switch up
+      [[ $rc == 0 && $out != *fetched* ]] || return 1
+      # The age warning names the base too.
+      rm -rf "$clone/.git/logs/refs/remotes/origin"
+      say env LC_ALL=$loc git switch main
+      [[ $rc == 0 && $out == *"WARNING: origin/HEAD has never been fetched"* &&
+        $out == *"its newest default branch may"* && "WARNING${out#*WARNING}" != *"$c1"* ]] || return 1
+      # A base that is a tree, not a commit, is no base: the tip lookup's stderr stays off the terminal. Last, as it
+      # replaces the base the steps above use.
+      g update-ref "refs/remotes/origin/tr${c}unk" "$(g rev-parse 'HEAD^{tree}')"
+      probe=$(g rev-parse --verify --quiet "refs/remotes/origin/tr${c}unk^{commit}" 2>&1 >/dev/null)
+      [[ $probe == *"$c1"* ]] || return 1
+      say env LC_ALL=$loc git switch -c tree-base
+      [[ $rc == 0 && $out != *"$c1"* && $out != *"expected commit"* && $out != *WARNING* ]] || return 1
+    done
+  done
+  return 0
+}
+case_stale_base_kept_names() { # a base whose name holds no filtered byte (é) is printed raw, in the advice as refs/remotes/origin/tr<name>; ß and Ā, at the edges of 0x80-0x9F, are named origin/HEAD
+  local loc n
+  for loc in C C.UTF-8; do
+    for n in $'\303\251' $'\303\237' $'\304\200'; do
+      fresh
+      install
+      behind
+      g update-ref "refs/remotes/origin/tr$n" "$(g rev-parse origin/main)"
+      g symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/tr$n"
+      g update-ref -d refs/remotes/origin/main
+      g update-ref refs/heads/feat HEAD
+      say env LC_ALL=$loc git switch feat
+      if [[ $n == $'\303\251' ]]; then
+        [[ $rc == 0 && $out == *"WARNING: feat does not contain origin/tr$n ("* &&
+          $out == *"git rebase refs/remotes/origin/tr$n."* ]] || return 1
+      else
+        [[ $rc == 0 && $out == *"WARNING: feat does not contain origin/HEAD ("* &&
+          $out == *"git rebase refs/remotes/origin/HEAD."* ]] || return 1
+      fi
+    done
+  done
+  return 0
+}
+case_stale_base_inert_fails() { # a failing filter names the base from origin/HEAD origin/HEAD, leaves the fallback its name, and names the branch "the checked-out branch"; the advice names refs/remotes/origin/main for the fallback and refs/remotes/origin/HEAD for a base from origin/HEAD
+  local shim=$work/case/sedshim
+  fresh
+  install
+  behind
+  failing_sed "$shim"
+  g symbolic-ref --delete refs/remotes/origin/HEAD
+  say env PATH="$shim:$PATH" git switch -c f1
+  [[ $rc == 0 && $out == *"WARNING: the checked-out branch does not contain origin/main ("* &&
+    $out == *"git rebase refs/remotes/origin/main."* && $out != *origin/HEAD* ]] || return 1
+  g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  say env PATH="$shim:$PATH" git switch -c f2
+  [[ $rc == 0 && $out == *"does not contain origin/HEAD ("* && $out == *"git rebase refs/remotes/origin/HEAD."* ]]
+}
 case_stale_base_origin_head() {
   fresh
   install
@@ -715,9 +848,9 @@ case_stale_base_origin_head() {
   g update-ref -d refs/remotes/origin/main
   say git switch -c feature
   [[ $rc == 0 && $out == *"WARNING: feature does not contain origin/trunk"* &&
-    $out == *"git rebase origin/trunk."* ]]
+    $out == *"git rebase refs/remotes/origin/trunk."* ]]
 }
-case_stale_base_tag_named() { # a local tag origin/main does not make origin/HEAD's target unreadable
+case_stale_base_tag_named() { # a local tag origin/main does not make origin/HEAD's target unreadable, and the advice names the full ref it cannot shadow
   fresh
   install
   behind
@@ -1386,10 +1519,7 @@ case_gate_pom_reactor() { # what the walk lists, and what it notes
 case_gate_inert_fails() { # a failing inert still leaves a note, so the record is refused
   local shim=$work/case/sedshim
   pomproj pom.xml '<project><modules><module>${m}</module></modules></project>'
-  mkdir -p "$shim"
-  # shellcheck disable=SC2016 # expanded when the shim runs, not here
-  printf '#!/bin/bash\nfor a; do [[ "$a" != *"$(printf "\\237")"* ]] || exit 1; done\nexec %q "$@"\n' "$(command -v sed)" >"$shim/sed"
-  chmod +x "$shim/sed"
+  failing_sed "$shim"
   nr '?' PATH="$shim:$PATH"
 }
 # shellcheck disable=SC2016 # the ${...} are literal Maven expressions
@@ -1413,13 +1543,10 @@ case_gate_inert() { # ASCII controls and C1 bytes in POM text and in file names 
       norecord "$pytest_pre t?/conftest.py $pytest_post" LC_ALL=$loc || return 1
     done
     # A bare 0x9B in a name: APFS refuses non-UTF-8 names, so it is skipped, visibly, there.
-    if (: >"$work/$(printf 't\233')") 2>/dev/null; then
-      rm -f "$work/$(printf 't\233')"
+    if ! non_utf8_refused "file name"; then
       pomproj pyproject.toml '[project]'
       ignored "t${c1}/conftest.py"
       norecord "$pytest_pre t?/conftest.py $pytest_post" LC_ALL=$loc || return 1
-    else
-      echo "SKIP a file name that is not UTF-8 (this file system refuses such names)" >&2
     fi
   done
   # A file name inside an ignored .mvn/maven.config directory is printed as ?, with core.quotePath=false (which prints the name raw).
@@ -1645,13 +1772,10 @@ case_pre_push_inert() { # the hook's warnings show a C1 byte in a file name as ?
     ignored "t${u1}/conftest.py"
     prewarns "t?/conftest.py" LC_ALL=$loc || return 1
     # A bare 0x9B in a name: APFS refuses non-UTF-8 names, so it is skipped, visibly, there.
-    if (: >"$work/$(printf 't\233')") 2>/dev/null; then
-      rm -f "$work/$(printf 't\233')"
+    if ! non_utf8_refused "file name"; then
       pomproj pyproject.toml '[project]'
       ignored "t${c1}/conftest.py"
       prewarns "t?/conftest.py" LC_ALL=$loc || return 1
-    else
-      echo "SKIP a file name that is not UTF-8 (this file system refuses such names)" >&2
     fi
   done
   # A file name inside an ignored .mvn/maven.config directory is printed as ?, with core.quotePath=false (which prints the name raw).
@@ -1974,6 +2098,12 @@ case_hooks_script_functions() { # make hooks renders and make check-hooks compar
     run make -s -f "$root/make/common.mk" check-hooks
     quiet
   fi
+}
+case_notice_inert_parity() { # the stale-base notice's inert is pin-notice.sh's, indentation aside
+  local a b
+  a=$(sed -n '/^ *inert() {/,/^ *}/p' "$root/scripts/hooks/pin-notice.sh" | sed 's/^[[:space:]]*//')
+  b=$(sed -n '/^ *inert() {/,/^ *}/p' "$root/scripts/hooks/stale-base-notice.sh" | sed 's/^[[:space:]]*//')
+  [[ -n $a && $(grep -c '^inert() {$' <<<"$a") == 1 && $(grep -c '^inert() {$' <<<"$b") == 1 && $a == "$b" ]]
 }
 case_jvm_screen_parity() { # the hook stays self-contained, so the two copies must not drift
   local removal names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan) a b alt
@@ -2556,6 +2686,7 @@ t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
 t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically" case_jvm_screen_parity
+t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
 t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate removes an inherited shell function, exported or from BASH_ENV, that hides an untracked file, and no stage sees one; it records nothing under BASH_ENV or a function that stays" case_gate_functions
 t "pre-push removes an inherited shell function, exported or from BASH_ENV, before it skips, before its own top-level lookup and before its stages, gates and warns under one that stays, fails closed (as pre-commit does) under one that stays and fails the top-level lookup, and still skips under an empty BASH_ENV" case_pre_push_functions
@@ -2565,6 +2696,7 @@ t "pre-push warns on a settings.xml activeProfile it does not define and on igno
 t "pre-push warns on POM profiles activated by an environment variable or an untracked file, in modules and parents too, a module named with a \\ too, a relativePath with a \\ and a trailing separator too, and still gates" case_pre_push_poms
 t "pre-push warns on ignored files pytest reads, not on a venv's or a nested repository's, and still gates" case_pre_push_ignored_pytest
 t "pre-push shows a C1 byte in an ignored pytest file name or an ignored .mvn/ file name as ?, in C and UTF-8 locales" case_pre_push_inert
+t "pre-push shows a C1 byte in a pushed ref name in the not-HEAD warning as ?, in C and UTF-8 locales" case_pre_push_not_head_inert
 t "pre-push: outer make flags do not reach the stages" case_pre_push_outer_flags
 t "a failing gate part fails the hook, a failing notice never does" case_part_status
 t "a copy does nothing outside a devkit project" case_outside_project
@@ -2572,10 +2704,13 @@ t "the pin notice speaks on a mismatch" case_pin_mismatch
 t "the pin notice drops control characters and C1 bytes, in C and UTF-8 locales" case_pin_inert
 t "the pin notice is silent when matched and on a file checkout" case_pin_silent
 t "the pin notice ignores a devkit.toml symlink" case_pin_symlinked_toml
-t "stale base: warns when the base tip is missing from HEAD" case_stale_base
+t "stale base: warns when the base tip is missing from HEAD, and names a branch whose name the filter would change \"the checked-out branch\"" case_stale_base
 t "stale base: silent on a current base and a detached HEAD" case_stale_base_silent
+t "stale base: a base name holding a C1 byte is named origin/HEAD in both warnings, a branch name holding one (a branch made only of such bytes too) \"the checked-out branch\" in the stale-base warning, the advice names refs/remotes/origin/HEAD, the comparison and the reflog path keep the raw names, and a base that is a tree prints nothing, in C and UTF-8 locales" case_stale_base_inert
+t "stale base: a base name holding é is printed as is (the advice names refs/remotes/origin/tr<name>), one holding ß or Ā (at the edges of 0x80-0x9F) is named origin/HEAD, in C and UTF-8 locales" case_stale_base_kept_names
+t "stale base: under a failing filter, a base from origin/HEAD is named origin/HEAD and the origin/main fallback keeps its name, the branch is named \"the checked-out branch\", and the advice names refs/remotes/origin/HEAD and refs/remotes/origin/main" case_stale_base_inert_fails
 t "stale base: uses origin/HEAD's target" case_stale_base_origin_head
-t "stale base: a local tag named origin/main does not silence it" case_stale_base_tag_named
+t "stale base: a local tag named origin/main does not silence it, and the advice names the full ref" case_stale_base_tag_named
 t "stale base: a local tag named main leaves the default branch its name" case_stale_base_branch_tag_named
 t "stale base: warns when no fetch is recent" case_stale_fetch
 t "stale base: a failing find does not make the fetch count as fresh" case_stale_fetch_find_fails

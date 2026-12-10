@@ -270,9 +270,10 @@ ignored_pytest() {
 # such a byte for a C1 control, and [:cntrl:] passes it in C and UTF-8 locales
 # alike. tr and sed rather than a pattern, because bash 3.2's extglob misses
 # matches past offset 0. Runs under LC_ALL=C, so the caller's locale changes
-# nothing. Duplicated in scripts/gate.sh; scripts/hooks/pin-notice.sh
-# holds a variant that drops, scripts/lib/inert.sh one that keeps line ends, and
-# the README's tagging snippet one that drops all but line ends.
+# nothing. Duplicated in scripts/gate.sh; scripts/hooks/pin-notice.sh and
+# scripts/hooks/stale-base-notice.sh hold a variant that drops,
+# scripts/lib/inert.sh one that keeps line ends, and the README's tagging
+# snippet one that drops all but line ends.
 inert() {
     local cb=$'[\200-\277]' lb=$'[\300-\377]' c1=$'[\200-\237]'
     printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' '?' |
@@ -786,7 +787,7 @@ elif [[ "$pushed" -eq 0 ]]; then
 fi
 
 if [[ -n "$not_head" ]]; then
-    echo "WARNING: pushing$not_head, which is not HEAD. The gate checks the work"
+    echo "WARNING: pushing$(inert "$not_head"), which is not HEAD. The gate checks the work"
     echo "         tree at HEAD, so its verdict is not about what you push."
 fi
 if ! tree_status=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=all --ignore-submodules=none 2>&1); then

@@ -459,10 +459,14 @@ warns until then. The refreshed hooks, like `make gate`, also follow a
 in a separator or has non-ASCII whitespace at its edges, reading each as Maven
 does, and scan the pom it reaches for ambient profiles, so `make gate` can now
 decline to record a HEAD it recorded before; fix what its note names.
-Work-tree text and ref names the hooks, `make gate`, `make tag`, `make branch`
-and `make rebase` print have each byte 0x80-0x9F, with the UTF-8 character it is
-part of, dropped or replaced by `?`, whatever the locale: the bytes the
-wrapper's fetch failure line filters.
+Work-tree text and the ref names read from git that the hooks, `make gate`,
+`make tag`, `make branch` and `make rebase` print have each byte 0x80-0x9F, with
+the UTF-8 character it is part of, dropped or replaced by `?`, whatever the
+locale: the bytes the wrapper's fetch failure line filters. The stale-base
+notice prints no ref name holding them: it names such a base `origin/HEAD`
+(advising `refs/remotes/origin/HEAD`) and such a branch "the checked-out
+branch". Its advice now names every base by its full ref, such as
+`refs/remotes/origin/main`, which a tag fetched from the remote cannot shadow.
 
 `make tag` now refuses a tree that `git status` cannot read all of: anything
 it prints on stderr (an unreadable directory, a failing clean filter, an

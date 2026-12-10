@@ -290,8 +290,9 @@ ignored_pytest() {
 # alike. tr and sed rather than a pattern, because bash 3.2's extglob misses
 # matches past offset 0. Runs under LC_ALL=C, so the caller's locale changes
 # nothing. Duplicated in scripts/hooks/pre-push.sh; scripts/hooks/pin-notice.sh
-# holds a variant that drops, scripts/lib/inert.sh one that keeps line ends, and
-# the README's tagging snippet one that drops all but line ends.
+# and scripts/hooks/stale-base-notice.sh hold a variant that drops,
+# scripts/lib/inert.sh one that keeps line ends, and the README's tagging
+# snippet one that drops all but line ends.
 inert() {
     local cb=$'[\200-\277]' lb=$'[\300-\377]' c1=$'[\200-\237]'
     printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' '?' |
