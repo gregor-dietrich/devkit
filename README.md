@@ -688,10 +688,26 @@ New rules:
   name for Checkstyle, whose parse then fails in most positions. A known limit
   remains, as before this release: where the parse does not fail, the name
   compiles as itself and the only report is `MethodName`'s.
-- `MatchXpath.SpotBugsSuppressWarnings`: SpotBugs' deprecated
-  `edu.umd.cs.findbugs.annotations.SuppressWarnings` used by its qualified name,
-  also with a comment or a line break inside it, and a source placed in that
-  package. Its import was banned already.
+- `MatchXpath.SpotBugsSuppressWarnings`: an annotation SpotBugs honours as its
+  own suppression by the end of its name: any `SuppressWarnings` but
+  `java.lang`'s used by a qualified name, also with a comment or a line break
+  inside it (SpotBugs' deprecated
+  `edu.umd.cs.findbugs.annotations.SuppressWarnings`, a dependency's), any name
+  that only ends in `SuppressWarnings` or `SuppressFBWarnings`
+  (`MySuppressWarnings`), and a source placed in
+  `edu.umd.cs.findbugs.annotations`. Use `@SuppressFBWarnings` with a bug type.
+- `MatchXpath.GeneratedAnnotation`: an annotation whose name contains
+  `Generated` anywhere but directly on a field, or on a local variable other
+  than a resource or a pattern variable, so `jakarta.annotation.Generated` and
+  `@GeneratedValue` on a getter as well. JaCoCo leaves the code that one with
+  CLASS or RUNTIME retention marks out of the coverage minimum, so removing
+  one may fail `make test` and `make coverage` next. An entity that uses JPA
+  property access (`@Id` on the getter) cannot just drop a mapping annotation
+  there, such as JPA's `@GeneratedValue` or Hibernate's `@Generated`: move
+  the entity to field access, its mapping annotations onto the fields, or
+  exempt that node in `checkstyle-xpath-suppressions.xml`.
+- `MatchXpath.SuppressLint`: `@SuppressLint`, which Error Prone reads as
+  `@SuppressWarnings`.
 - `RegexpMultiline.LogPlaceholder`: a conversion other than `%s`, `%n` and
   `%%` in the template literal of a `*f` call or of `logf` on `LOG` or
   Quarkus' `Log` (`%d`, `%,d`, `%.2f`, `%x`, `%S`, `%tY`). JBoss Logging
@@ -708,6 +724,16 @@ New rules:
 whitespace around the dot. A file whose name only ends in `module-info.java`
 (`Xmodule-info.java`) is now checked like any other; only `module-info.java`
 itself is skipped.
+
+`IllegalImport.SpotBugsSuppressWarnings` now reports the import of any
+`SuppressWarnings` but `java.lang`'s, where it reported SpotBugs' deprecated
+one only, so a suppression entry keyed on that id now exempts every such import
+in the files it names: narrow it or drop it.
+`MatchXpath.SuppressWarningsLiteral` now also reports `@SuppressWarnings("")`.
+A generated source directory Checkstyle reads, such as
+`target/generated-sources/annotations`, may now fail `make lint`, `test`,
+`coverage` and `install`, as generated code commonly carries a `*Generated*`
+annotation; excluding it is the project's (docs/contract.md, Parent POM).
 
 `RegexpSinglelineJava.LogMessageFormat`, `RegexpSinglelineJava.LocalDateNow` and
 `RegexpSinglelineJava.LocalDateTimeNow` now also report a method reference

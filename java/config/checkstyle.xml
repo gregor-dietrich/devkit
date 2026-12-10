@@ -26,7 +26,16 @@
     <property name="severity" value="error" />
 
     <property name="fileExtensions" value="java, properties, xml" />
-    <!-- Excludes all 'module-info.java' files; a file whose name only ends in it is checked -->
+    <!-- Excludes all 'module-info.java' files; a file whose name only ends in it is checked.
+         No rule reads it. Measured (#329): an annotation on the module declaration silences
+         nothing in the module's classes: @SuppressWarnings there (NullAway, an Error Prone
+         check, a javac lint, "all") and @SuppressFBWarnings leave javac, Error Prone, NullAway
+         and SpotBugs reporting, JSpecify's @NullUnmarked does not target a module, and a
+         dependency's that does left NullAway reporting. javac honours @SuppressWarnings there
+         only for a warning on the module declaration itself, such as requires-automatic, by its
+         own key ("all" does not reach it): a single-site suppression like any other. Not
+         measured: a class written in a file of this name in a package directory, which plain
+         javac compiles (#374). -->
     <!-- See https://checkstyle.org/config_filefilters.html -->
     <module name="BeforeExecutionExclusionFileFilter">
         <property name="fileNamePattern" value="[\\/]module-info\.java$" />
@@ -174,11 +183,20 @@
     <module name="TreeWalker">
         <!-- Blanket escape hatches are banned rather than reviewed case by case: each switches a
              whole gate off for a class or a stretch of code, and the gate then reports a
-             conformance it never checked. A narrow, justified exemption belongs in the
-             suppression files, where it is reviewable. These rules read the syntax tree, so a
-             comment, a line break or a qualified name inside the annotation does not get past
-             them, and a comment that mentions one is not reported. Each matches an annotation by
-             the last part of its name, or a declaration by its name. -->
+             conformance it never checked. A narrow, justified exemption belongs in the suppression
+             files, where it is reviewable. These rules read the syntax tree, so a comment, a line
+             break or a qualified name inside the annotation does not get past them, and a comment
+             that mentions one is not reported. Each matches an annotation by the last part of its
+             name as the source writes it (for SuppressWarnings also by its qualifier), or a
+             declaration by its name. Known limits: an annotation a tool honours under a name no
+             rule lists gets past them (a method annotation named Initializer for NullAway is to be
+             measured, #373). Accepted: javac writes a repeated annotation to the class file as its
+             container, so a dependency's repeatable annotation whose container is named after a
+             tool gets past the rule for that name, which reads the name the source writes (for
+             NullUnmarked, to be measured, #375). It takes an annotation type built for it in a
+             dependency: the project's sources cannot declare one (ToolNamedAnnotation), Checkstyle
+             reads only those, and devkit does not vet the project's dependency graph
+             (docs/contract.md). -->
         <!-- PMD.UnusedImports is the name UnnecessaryImport had before PMD 7, and
              PMD.DuplicatedCode names CPD's duplication finding -->
         <module name="MatchXpath">
@@ -211,16 +229,13 @@
              annotation of this name without a value is reported too, whatever else it sets:
              SpotBugs honours one from any package, and without a value it silences every detector.
              java.lang's, which SpotBugs never sees, is reported alike, as the name does not tell
-             them apart. A comment inside the parentheses is fine. Known limits: an annotation
-             another tool honours under a name they do not list gets past them, such as a
-             project-declared android.annotation.SuppressLint, or a dependency's annotation whose
-             name only ends in SuppressWarnings or SuppressFBWarnings. And a value is checked for
-             its form only: on a dependency's annotation of this name, one that SpotBugs reads as a
-             prefix of bug types gets past them as well. -->
+             them apart. A comment inside the parentheses is fine. An empty string names no check,
+             and on a dependency's annotation of this name SpotBugs would read it as a prefix of
+             every bug type, so it is reported too. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.SuppressWarningsLiteral" />
             <property name="query"
-                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//EXPR[not(count(*[not(self::BLOCK_COMMENT_BEGIN or self::SINGLE_LINE_COMMENT)])=1 and STRING_LITERAL[not(contains(@text,'\'))])] | //ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings'] and not(EXPR or ANNOTATION_ARRAY_INIT/EXPR or ANNOTATION_MEMBER_VALUE_PAIR[IDENT[@text='value'] and (EXPR or ANNOTATION_ARRAY_INIT/EXPR)])]" />
+                value="//ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings']]//EXPR[not(count(*[not(self::BLOCK_COMMENT_BEGIN or self::SINGLE_LINE_COMMENT)])=1 and STRING_LITERAL[not(contains(@text,'\')) and @text != ''])] | //ANNOTATION[(IDENT | DOT/IDENT[last()])[@text='SuppressWarnings'] and not(EXPR or ANNOTATION_ARRAY_INIT/EXPR or ANNOTATION_MEMBER_VALUE_PAIR[IDENT[@text='value'] and (EXPR or ANNOTATION_ARRAY_INIT/EXPR)])]" />
             <message key="matchxpath.match"
                 value="Name the suppressed checks as plain string literals without escapes, e.g. @SuppressWarnings(&quot;PMD.RuleName&quot;)." />
         </module>
@@ -238,17 +253,30 @@
             <message key="matchxpath.match"
                 value="Name bug types in full as plain string literals, e.g. @SuppressFBWarnings(value = &quot;EI_EXPOSE_REP2&quot;, justification = &quot;…&quot;)." />
         </module>
-        <!-- SpotBugs' deprecated SuppressWarnings defaults to no bug pattern, so a bare one
-             silences every detector. IllegalImport.SpotBugsSuppressWarnings bans its import and
-             FullyQualifiedName its qualified use as written; this rule reports the qualified use
-             with a comment or a line break inside the name as well, and a source placed in its
-             package, where the simple name means it without an import. -->
+        <!-- SpotBugs treats an annotation as its own suppression by the end of its name: any
+             SuppressWarnings other than java.lang's (its deprecated one or a dependency's), and any
+             name that only ends in SuppressWarnings or SuppressFBWarnings; without a bug pattern it
+             silences every detector. IllegalImport.SpotBugsSuppressWarnings bans the import; this
+             rule reports the qualified use, with a comment or a line break inside the name as well,
+             the suffixed names, and a source placed in edu.umd.cs.findbugs.annotations, where the
+             simple name means SpotBugs' own without an import. Known limit, tracked in #372: a
+             dependency's SuppressWarnings reached by its simple name without an import (a member
+             type inherited from a dependency's class or interface, or a class of the source's own
+             package) gets past it, as Checkstyle does not resolve types. Its value is checked for
+             its form only: SuppressWarningsLiteral reports it empty, bare or not a literal, but a
+             category or a prefix of bug types ("SECURITY", "D") silences a family of detectors. A
+             wildcard import cannot bring one in: java.lang's is imported on demand too, so the name
+             would not compile. Accepted, unmeasured: one qualified as java.lang while a
+             dependency's type named java obscures the package, which takes a type built for it in a
+             dependency, as the route the TreeWalker comment accepts does. Measured (#329): SpotBugs
+             honoured a dependency's NoSuppressFBWarnings, MySuppressWarnings and SuppressWarnings
+             with a bug type, and the SuppressWarnings also with "". -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.SpotBugsSuppressWarnings" />
             <property name="query"
-                value="//ANNOTATION/DOT[IDENT[last()][@text='SuppressWarnings'] and .//IDENT[@text='findbugs']] | //PACKAGE_DEF/DOT[IDENT[last()][@text='annotations'] and DOT[IDENT[last()][@text='findbugs'] and DOT[IDENT[last()][@text='cs'] and DOT[IDENT[1][@text='edu'] and IDENT[2][@text='umd']]]]]" />
+                value="//ANNOTATION/DOT[IDENT[last()][@text='SuppressWarnings'] and not(DOT[IDENT[1][@text='java'] and IDENT[2][@text='lang']])] | //ANNOTATION/(IDENT | DOT/IDENT[last()])[matches(@text, 'Suppress(FB)?Warnings$') and not(@text = ('SuppressWarnings', 'SuppressFBWarnings'))] | //PACKAGE_DEF/DOT[IDENT[last()][@text='annotations'] and DOT[IDENT[last()][@text='findbugs'] and DOT[IDENT[last()][@text='cs'] and DOT[IDENT[1][@text='edu'] and IDENT[2][@text='umd']]]]]" />
             <message key="matchxpath.match"
-                value="Do not use the deprecated SpotBugs SuppressWarnings or place sources in its package edu.umd.cs.findbugs.annotations — use @SuppressFBWarnings with a bug type." />
+                value="Do not use an annotation named *SuppressWarnings or *SuppressFBWarnings other than java.lang''s SuppressWarnings, and SuppressFBWarnings itself, or place sources in edu.umd.cs.findbugs.annotations — SpotBugs honours it as its own suppression; use @SuppressFBWarnings with a bug type." />
         </module>
         <!-- NullAway recognises @NullUnmarked by its simple name and treats the annotated code as
              unannotated, which switches it off there; JSpecify's or a project-declared one
@@ -260,18 +288,57 @@
             <message key="matchxpath.match"
                 value="Do not switch NullAway off — state the nullness with @Nullable instead." />
         </module>
+        <!-- Error Prone and NullAway honour android.annotation.SuppressLint as they do
+             @SuppressWarnings, and a project can declare it, so it would get past the bans on
+             SuppressWarnings values. Measured (#329): @SuppressLint("NullAway") silenced
+             NullAway. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.SuppressLint" />
+            <property name="query"
+                value="//ANNOTATION/(IDENT | DOT/IDENT[last()])[@text='SuppressLint']" />
+            <message key="matchxpath.match"
+                value="Do not use @SuppressLint — Error Prone reads it as @SuppressWarnings; suppress the single check with java.lang''s @SuppressWarnings." />
+        </module>
         <!-- Tools that go by the simple name of an annotation retained in the class file: JaCoCo
              leaves out of the coverage check every class and method carrying one whose name
              contains Generated, and SpotBugs treats any name ending in SuppressWarnings or
              SuppressFBWarnings as its own suppression, without a bug pattern as one for every
-             detector. A project-declared annotation of such a name would get past the rules
-             above. -->
+             detector. SpotBugsSuppressWarnings and GeneratedAnnotation report most uses of such a
+             name, but a project-declared SuppressWarnings used by its simple name in its own
+             package reads as java.lang's, and any of them can be the container of a repeatable
+             annotation, so declaring one is banned. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.ToolNamedAnnotation" />
             <property name="query"
                 value="//ANNOTATION_DEF/IDENT[matches(@text, 'Generated|Suppress(FB)?Warnings$')]" />
             <message key="matchxpath.match"
                 value="Do not declare an annotation named *Generated*, *SuppressWarnings or *SuppressFBWarnings — JaCoCo or SpotBugs would exempt the code it marks." />
+        </module>
+        <!-- JaCoCo leaves out of the coverage check every class and method carrying an annotation
+             retained in the class file whose name contains Generated, a dependency's (Lombok's, a
+             library's) as well as a project-declared one, which ToolNamedAnnotation bans. Reported
+             wherever it stands but in the modifiers of a field or a local variable (a resource's or
+             a pattern variable's is reported), which JaCoCo does not read, so JPA's @GeneratedValue
+             on a field is fine. Accepted: where a project passes -XepDisableWarningsInGeneratedCode
+             through error-prone.extra.args, Error Prone also reads a Generated on a field or a
+             local variable and drops its warnings in the initializer; the flag is the project's own
+             setting (a pom property, or -D, #362), which can already switch every warning off, and
+             reporting the name there would ban Hibernate's @Generated on a field. A method's
+             annotation can stand outside its modifiers, after the type parameters (<T> @Generated
+             int m()), so the rule fails closed rather than list the positions JaCoCo reads.
+             Whatever its retention: the SOURCE-retention ones (jakarta.annotation's,
+             javax.annotation's and javax.annotation.processing's) reach no coverage, but Error
+             Prone's -XepDisableWarningsInGeneratedCode and NullAway's TreatGeneratedAsUnannotated
+             read them, and a project can pass either through error-prone.extra.args. Measured
+             (#329): a dependency's Generated with CLASS or RUNTIME retention on a method or a class
+             passed the coverage minimum the same code failed. Excluding generated sources from
+             Checkstyle is the project's (docs/contract.md, Parent POM). -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.GeneratedAnnotation" />
+            <property name="query"
+                value="//ANNOTATION[not(parent::MODIFIERS[parent::VARIABLE_DEF])]/(IDENT | DOT/IDENT[last()])[contains(@text, 'Generated')]" />
+            <message key="matchxpath.match"
+                value="Do not mark hand-written code with an annotation named *Generated* — tools such as JaCoCo leave code marked as generated out of their checks; remove it, move a mapping annotation such as @GeneratedValue to the field, or exclude a generated source directory from Checkstyle." />
         </module>
         <!-- NullAway honours any annotation named Nullable or CheckForNull, and one declared in the
              same package needs no import, so IllegalImport.Nullable does not see it -->
@@ -335,15 +402,18 @@
             <message key="import.illegal"
                 value="Use jakarta.annotation.Nullable instead." />
         </module>
-        <!-- SpotBugs' deprecated SuppressWarnings defaults to no bug pattern, so a bare one
-             silences every detector; javac -Werror lets it through next to @Deprecated -->
+        <!-- SpotBugs honours an annotation named SuppressWarnings from any package as its own
+             suppression, its deprecated one and a dependency's alike, and without a bug pattern
+             it silences every detector; javac -Werror lets a dependency's through, and SpotBugs'
+             deprecated one next to @Deprecated -->
         <module name="IllegalImport">
             <property name="id" value="IllegalImport.SpotBugsSuppressWarnings" />
+            <property name="regexp" value="true" />
             <property name="illegalPkgs" value="" />
             <property name="illegalClasses"
-                value="edu.umd.cs.findbugs.annotations.SuppressWarnings" />
+                value="^(?!java\.lang\.SuppressWarnings$).+\.SuppressWarnings$" />
             <message key="import.illegal"
-                value="Use @SuppressFBWarnings with a bug type instead." />
+                value="Use @SuppressFBWarnings with a bug type, or java.lang''s @SuppressWarnings, instead." />
         </module>
         <module name="IllegalImport">
             <property name="id" value="IllegalImport.Sun" />

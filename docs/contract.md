@@ -1697,7 +1697,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `devkit.maven.range` | `[3.9.9,)`; the enforcer's Maven range for a bare or IDE build, which the pinned Maven under make meets at the default; an override is the project's call, lowering it at its own risk (Maven 3.9.8 built Quarkus projects that failed at runtime), and must still admit the pinned Maven |
   | `nullaway.annotated.packages` | `${project.groupId}`; package names, comma-separated, without whitespace; must name a package holding a module's main sources, or `parent_check` fails ([Parent POM](#parent-pom)) |
   | `nullaway.excluded.field.annotations` | `io.quarkus.test.InjectMock,io.quarkus.test.junit.mockito.InjectSpy,io.quarkus.test.common.http.TestHTTPResource`; comma-separated, without whitespace (`parent_check` fails otherwise), added to NullAway's own `ExcludedFieldAnnotations`, which an override keeps; an override replaces this whole value, these three included, so a project adding a name repeats them |
-  | `error-prone.extra.args` | empty; appended to the Error Prone argument, e.g. `-XepExcludedPaths:.*/generated-sources/.*` |
+  | `error-prone.extra.args` | empty; appended to the Error Prone argument, e.g. `-XepExcludedPaths:.*/target/generated-sources/.*` |
 
 - PMD does not read `pmd.extraAssertMethodNames` itself: at `initialize` the
   parent's maven-resources-plugin execution `pmd-ruleset` copies
