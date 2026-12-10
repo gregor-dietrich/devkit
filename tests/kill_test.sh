@@ -3,7 +3,11 @@
 # command line naming a project, and kill.sh with PROJECT_ROOT at a temp
 # project.
 # Only the project's own JVM may die, and one it cannot signal must be
-# reported, not passed over. Prints PASS/FAIL per process.
+# reported, not passed over: a sibling checkout named like the project plus a
+# space ("proj copy") survives, a launcher-shaped JVM (a bash named java,
+# run from outside every project, naming the project in a -D argument) is
+# told apart the same way, and a failing pgrep fails the run, signalling
+# nothing and still running the compose step. Prints PASS/FAIL per process.
 set -euo pipefail
 
 kill_sh=$(cd "$(dirname "$0")/.." && pwd)/scripts/java/kill.sh
@@ -11,10 +15,17 @@ work=$(mktemp -d)
 pids=()
 trap 'kill "${pids[@]}" 2> /dev/null || :; rm -rf "$work"' EXIT
 mkdir -p "$work/proj/maven/bin" "$work/other/maven/bin" "$work/proj2/maven/bin"
+# A sibling checkout whose path is the project's plus a space (a copy of it).
+mkdir -p "$work/proj copy/maven/bin"
 # A path holding the project root right after a non-boundary character, and the
 # other form of a symlinked project.
 mkdir -p "$work/x$work/proj/maven/bin" "$work/d=$work/proj/maven/bin" "$work/d:$work/proj/maven/bin"
 ln -s "$work/proj" "$work/link"
+# The launcher stand-ins: bash named java, in a directory of no project (not
+# python3: a macOS framework Python re-execs Python.app, which ps shows as
+# "Python"). The loop keeps bash itself the process.
+mkdir "$work/launcher"
+ln -s "$(command -v bash)" "$work/launcher/java"
 proj_phys=$(cd "$work/proj" && pwd -P)
 fails=0
 
@@ -25,24 +36,39 @@ fails=0
 # stand-in that put the whole command line into argv[0] (exec -a) would show
 # on macOS as a command named after the project directory, which no real JVM
 # does.
-for d in proj other proj2 "x$work/proj" "d=$work/proj" "d:$work/proj"; do ln -s "$(command -v sleep)" "$work/$d/maven/bin/java"; done
+for d in proj other proj2 "proj copy" "x$work/proj" "d=$work/proj" "d:$work/proj"; do ln -s "$(command -v sleep)" "$work/$d/maven/bin/java"; done
 
 labels=()
-spawn() { # spawn LABEL PROJECT-DIR [non-jvm]: a JVM stand-in (or sleep) naming PROJECT-DIR, once it runs
+idle='while :; do sleep 1; done'
+await_exec() { # await_exec PID LABEL: until the forked bash has exec'd the stand-in, at most 5 s
   local comm _
-  if [[ ${3:-} == non-jvm ]]; then
+  for _ in {1..50}; do
+    comm=$(ps -ww -o comm= -p "$1" || :)
+    [[ -z $comm || ${comm##*/} == bash ]] || return 0
+    sleep 0.1
+  done
+  echo "FAIL $2 (the stand-in never started)"
+  fails=$((fails + 1))
+}
+standin() { # standin LABEL SCRIPT ARG...: a launcher-shaped JVM (bash named java) running SCRIPT, with ARGs on its command line
+  local label=$1 script=$2
+  shift 2
+  "$work/launcher/java" -c "$script" "$@" &
+  pids+=($!) labels+=("$label")
+  disown "$!" # no "Killed" job message for a stand-in SIGKILL ends
+  await_exec "$!" "$label"
+}
+spawn() { # spawn LABEL PROJECT-DIR [non-jvm|launcher]: a JVM stand-in (or sleep) naming PROJECT-DIR, once it runs
+  if [[ ${3:-${SPAWN_KIND:-}} == non-jvm ]]; then
     bash -c 'exec -a "sleep $1/maven" "$0" 300' "$(command -v sleep)" "$2" &
+  elif [[ ${3:-${SPAWN_KIND:-}} == launcher ]]; then
+    "$work/launcher/java" -c "$idle" "-Dmaven.multiModuleProjectDirectory=$2" \
+      org.codehaus.plexus.classworlds.launcher.Launcher &
   else
     "$2/maven/bin/java" 300 &
   fi
   pids+=($!) labels+=("$1")
-  for _ in {1..50}; do # until the forked bash has exec'd the stand-in, at most 5 s
-    comm=$(ps -ww -o comm= -p "$!" || :)
-    [[ -z $comm || ${comm##*/} == bash ]] || return 0
-    sleep 0.1
-  done
-  echo "FAIL $1 (the stand-in never started)"
-  fails=$((fails + 1))
+  await_exec "$!" "$1"
 }
 
 spawn "this project's JVM is killed" "$work/proj"
@@ -70,15 +96,22 @@ for i in "${!pids[@]}"; do
 done
 
 # More runs, each with a stand-in of its own: the last one spawned is the one reported.
+run_kill() { # run_kill ALIVE ROOT RUN-FROM [VAR=value...]: kill.sh (under timeout $KILL_TIMEOUT if set), then report the last stand-in
+  local alive=$1 root=$2 from=$3 rc=0
+  shift 3
+  (cd "$from" && env "$@" PROJECT_ROOT="$root" ${KILL_TIMEOUT:+timeout "$KILL_TIMEOUT"} "$kill_sh") > "$work/kill.log" 2>&1 || rc=$?
+  if [[ $rc != 0 ]]; then
+    echo "FAIL ${labels[-1]} (kill.sh exit $rc)"
+    cat "$work/kill.log"
+    fails=$((fails + 1))
+  fi
+  report "$((${#pids[@]} - 1))" "$alive"
+}
 kill_run() { # kill_run LABEL ALIVE PROJECT-DIR ROOT RUN-FROM [VAR=value...]
   local label=$1 alive=$2 dir=$3 root=$4 from=$5
   shift 5
   spawn "$label" "$dir"
-  (cd "$from" && env "$@" PROJECT_ROOT="$root" "$kill_sh") > "$work/kill.log" 2>&1 || {
-    cat "$work/kill.log"
-    fails=$((fails + 1))
-  }
-  report "$((${#pids[@]} - 1))" "$alive"
+  run_kill "$alive" "$root" "$from" "$@"
 }
 kill_run "a JVM naming the logical form of the project is killed" no "$work/link" "$proj_phys" "$work/link"
 kill_run "a JVM naming the physical form of the project is killed" no "$proj_phys" "$work/link" "$work"
@@ -86,9 +119,29 @@ kill_run "a JVM of an unrelated working directory survives" yes "$work/other" "$
 kill_run "a JVM is killed under a narrow COLUMNS" no "$work/proj" "$work/proj" "$work" COLUMNS=12
 kill_run "a JVM naming the project after = is killed" no "$work/d=$work/proj" "$work/proj" "$work"
 kill_run "a JVM naming the project after : is killed" no "$work/d:$work/proj" "$work/proj" "$work"
+kill_run "a JVM of a sibling named like the project plus a space survives" yes "$work/proj copy" "$work/proj" "$work"
+SPAWN_KIND=launcher kill_run "a launcher-shaped JVM of the project is killed beside a sibling named like it plus a space" no "$work/proj" "$work/proj" "$work"
+SPAWN_KIND=launcher kill_run "a launcher-shaped JVM naming the project plus a space survives" yes "$work/proj copy" "$work/proj" "$work"
 cd "$work/other" # so the next stand-in's command line names its path as ./maven/...
 kill_run "a relative PROJECT_ROOT stops no JVM naming a relative path" yes . . "$work/proj"
 cd - > /dev/null
+
+# Guards names_root's cost: one argument of ~100 KB of jar paths naming the
+# project's siblings only ("proj2", "proj copy") after the root-shaped text. A
+# scan that rescans from the start of the argument per occurrence (a prefix
+# strip) is quadratic in its offset and takes minutes; the run must end within
+# 8 s with the stand-in alive.
+jars=$(printf '/home/u/.m2/maven/lib%05d.jar:' {1..1650})
+standin "a JVM with a 100 KB argument naming only siblings survives, and kill.sh is fast" "$idle" \
+  "$jars:$work/proj2/a.jar:$jars:$work/proj copy/b.jar"
+KILL_TIMEOUT=8 run_kill yes "$work/proj" "$work"
+
+# A sibling's occurrence ("proj copy/a.jar") first, the project's after it
+# ("<root> org.codehaus..."), and no "<root>/": the scan must go on past the
+# occurrence the sibling explains.
+standin "a launcher-shaped JVM naming a sibling and then the project is killed" "$idle" \
+  "$work/proj copy/a.jar" "-Dmaven.multiModuleProjectDirectory=$work/proj" org.codehaus.plexus.classworlds.launcher.Launcher
+run_kill no "$work/proj" "$work"
 
 # A JVM kill.sh cannot signal, as the kernel refuses (EPERM) another user's
 # process: bash imports an exported function, and a function named kill
@@ -117,5 +170,66 @@ else
   cat "$work/kill.log"
   fails=$((fails + 1))
 fi
+
+# A failing pgrep (status 2, not "no match"): nothing is signalled, the error
+# is reported, and the compose step still runs.
+mkdir "$work/stub"
+printf '#!/bin/sh\nexit 2\n' > "$work/stub/pgrep"
+chmod +x "$work/stub/pgrep"
+spawn "a failing pgrep leaves this project's JVM alone" "$work/proj"
+rc=0
+PATH=$work/stub:$PATH PROJECT_ROOT=$work/proj "$kill_sh" > "$work/kill.log" 2>&1 || rc=$?
+if [[ $rc == 1 ]] && grep -qF "ERROR: cannot list this project's processes: pgrep failed." "$work/kill.log" &&
+  grep -q "No compose file" "$work/kill.log" && ! grep -qE "No Quarkus/Maven|stopped|Stopping" "$work/kill.log" &&
+  kill -0 "${pids[-1]}"; then
+  echo "PASS ${labels[-1]}, and the compose step still runs"
+else
+  echo "FAIL ${labels[-1]} (exit $rc)"
+  cat "$work/kill.log"
+  fails=$((fails + 1))
+fi
+
+# pgrep's "no match" (status 1, no output) is not a failure.
+printf '#!/bin/sh\nexit 1\n' > "$work/stub/pgrep"
+rc=0
+PATH=$work/stub:$PATH PROJECT_ROOT=$work/proj "$kill_sh" > "$work/kill.log" 2>&1 || rc=$?
+if [[ $rc == 0 ]] && grep -qF "No Quarkus/Maven processes of this project found." "$work/kill.log" &&
+  grep -q "No compose file" "$work/kill.log"; then
+  echo "PASS a pgrep without a match is no failure, and the compose step runs"
+else
+  echo "FAIL a pgrep without a match (exit $rc)"
+  cat "$work/kill.log"
+  fails=$((fails + 1))
+fi
+
+# A pgrep that works for its first LIMIT calls and fails after that, so that
+# the refresh after SIGTERM (LIMIT 1) or inside the SIGKILL wait loop (LIMIT 2)
+# fails: no "stopped", the error, the compose step, exit 1.
+real_pgrep=$(command -v pgrep)
+flaky_pgrep() { # flaky_pgrep LIMIT
+  # shellcheck disable=SC2016 # the stub's own expansions
+  printf '#!/bin/sh\nn=$(cat "%s" 2> /dev/null || echo 0)\nn=$((n + 1))\necho "$n" > "%s"\n[ "$n" -le %s ] && exec "%s" "$@"\nexit 2\n' \
+    "$work/count" "$work/count" "$1" "$real_pgrep" > "$work/stub/pgrep"
+  rm -f "$work/count"
+}
+flaky_run() { # flaky_run LABEL LIMIT PATTERN: kill.sh over the flaky pgrep; the stand-in is the last one
+  local label=$1 rc=0
+  flaky_pgrep "$2"
+  PATH=$work/stub:$PATH PROJECT_ROOT=$work/proj "$kill_sh" > "$work/kill.log" 2>&1 || rc=$?
+  if [[ $rc == 1 ]] && grep -qF "ERROR: cannot list this project's processes: pgrep failed." "$work/kill.log" &&
+    grep -qE "$3" "$work/kill.log" && ! grep -q "Quarkus/Maven processes stopped" "$work/kill.log" &&
+    grep -q "No compose file" "$work/kill.log" && ! kill -0 "${pids[-1]}" 2> /dev/null; then
+    echo "PASS $label"
+  else
+    echo "FAIL $label (exit $rc)"
+    cat "$work/kill.log"
+    fails=$((fails + 1))
+  fi
+}
+spawn "a pgrep failing after SIGTERM fails the run, not stopped" "$work/proj"
+flaky_run "${labels[-1]}" 1 "Stopping"
+standin "a pgrep failing in the SIGKILL wait loop fails the run after the SIGKILL" \
+  'trap "" TERM; while :; do sleep 1; done' "-Dmaven.multiModuleProjectDirectory=$work/proj" "$work/proj/target/classes" org.codehaus.plexus.classworlds.launcher.Launcher
+flaky_run "${labels[-1]}" 2 "Force killing"
 
 [[ $fails == 0 ]]

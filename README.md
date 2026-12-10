@@ -669,6 +669,15 @@ A project's plugin-level `maven-enforcer-plugin` configuration no longer
 reaches devkit's `environment` and `coverage-data` executions, nor the new
 `cpd-tokens`; a project that relied on that redeclares the execution by id.
 
+`make coverage` (Java) now fails when it cannot search the project tree for
+test reports (`node_modules` and `.git` aside), as a directory below the root
+that you cannot read (a container's bind-mounted data directory, say) could
+hide failing tests, and when a module's JaCoCo report exists but cannot be read
+or reached. Move such a directory out of the project tree or make it readable.
+`make kill` (Java) now fails, still running its compose step, when `pgrep`
+fails, and no longer stops the JVMs of a sibling checkout whose path is this
+one's plus a space (`app copy`).
+
 ### Upgrading from v0.11.x
 
 The Quarkus parent now pins Quarkus 3.40.2 (LTS) rather than 3.40.1.2. Its

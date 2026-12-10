@@ -5,12 +5,22 @@
 # call it directly): per case, small CSV fixtures made in a temp dir, a
 # monolith (module ".") and a multi-module build, and the whole report
 # compared with the expected one; then scripts/java/failed_tests.py over small
-# test reports. No Maven, no network. Prints PASS/FAIL per case.
+# test reports; then scripts/java/coverage.sh itself, through a fake Maven in
+# devkit's tools cache (a seeded XDG_CACHE_HOME, a failing curl stub first on
+# PATH, as tests/java_clean_test.sh does) that writes the case's reports: a
+# module without a CSV, a module whose report directory is not searchable, a
+# find that fails on a CSV, an unreadable directory elsewhere in the tree, and
+# a find that fails on the test reports (the unreadable-directory cases skip as
+# root). No real Maven, no network. Prints PASS/FAIL per case.
 set -euo pipefail
 
-script=$(cd "$(dirname "$0")/.." && pwd)/scripts/java/coverage.py
+root=$(cd "$(dirname "$0")/.." && pwd)
+script=$root/scripts/java/coverage.py
+# shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
+. "$root/scripts/lib/tree.sh"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# No -- for chmod: macOS's rejects it; || : keeps set -e from ending the trap before rm.
+trap 'chmod -R u+rwx "${work:?}" 2>/dev/null || :; rm -rf -- "${work:?}"' EXIT # cases leave directories unreadable
 fails=0
 csv=target/site/jacoco/jacoco.csv
 header=GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED
@@ -186,6 +196,151 @@ if [[ $rc == 1 && $out == "Usage: coverage.py"* ]]; then
 else
   echo "FAIL a missing CSV argument is a usage error: exit $rc, got: $out"
   fails=$((fails + 1))
+fi
+
+# coverage.sh through a fake Maven: its mvn runs the case's $MVN_SETUP script in the project root
+# (the case's reports), and a curl that fails keeps a drift of the cache layout from the pin off
+# the network.
+export XDG_CACHE_HOME=$work/cache
+maven=$(maven_version "$root")
+mvn_bin=$XDG_CACHE_HOME/devkit/tools/maven-$maven/apache-maven-$maven/bin
+mkdir -p "$work/bin" "$mvn_bin"
+# shellcheck disable=SC2016 # $MVN_SETUP is for the fake mvn to expand
+printf '#!/bin/bash\n. "$MVN_SETUP"\n' >"$mvn_bin/mvn"
+printf '#!/bin/sh\nexit 22\n' >"$work/bin/curl"
+chmod +x "$mvn_bin/mvn" "$work/bin/curl"
+real_find=$(command -v find)
+# find stubs that fail with no output, on the test reports' find (-prune) or on a CSV's, else the real one
+mkdir -p "$work/findstub-prune" "$work/findstub-csv"
+printf '#!/bin/sh\ncase " $* " in *" -prune "*) exit 2 ;; esac\nexec %q "$@"\n' "$real_find" >"$work/findstub-prune/find"
+# shellcheck disable=SC2016 # $1 and $@ are for the stub to expand
+printf '#!/bin/sh\ncase "$1" in *jacoco.csv) exit 2 ;; esac\nexec %q "$@"\n' "$real_find" >"$work/findstub-csv/find"
+# ... or only on module b's CSV, so module a's report keeps the run going
+mkdir -p "$work/findstub-csvb"
+# shellcheck disable=SC2016 # $1 and $@ are for the stub to expand
+printf '#!/bin/sh\ncase "$1" in b/target/site/jacoco/jacoco.csv) echo "find: stub failure" >&2; exit 2 ;; esac\nexec %q "$@"\n' "$real_find" >"$work/findstub-csvb/find"
+chmod +x "$work/findstub-prune/find" "$work/findstub-csv/find" "$work/findstub-csvb/find"
+# csvfile DIR: a valid JaCoCo CSV of module DIR; failreport DIR: a failing test report of DIR
+cat >"$work/lib.sh" <<LIB
+csvfile() { mkdir -p "\$1/target/site/jacoco"; printf '%s\\n' '$header' 'p,com.a,Foo,4,16,1,3,2,8,1,3,0,2' >"\$1/target/site/jacoco/jacoco.csv"; }
+failreport() { mkdir -p "\$1/target/surefire-reports"; printf '<testsuite name="x.Fail" failures="1" errors="0"/>' >"\$1/target/surefire-reports/TEST-x.Fail.xml"; }
+LIB
+
+# seam LABEL MODULES STUBDIR PRESETUP: a fresh project (pom.xml inheriting devkit's parent,
+# devkit.toml pinned to its version) with MODULES, PRESETUP (shell, run in it before the build)
+# and the case's mvn setup on stdin; coverage.sh's status in seam_rc and its output in seam_out
+seam() {
+  local proj=$work/$1 modules=$2 stub=$3 presetup=$4 version
+  version=$(parent_version "$root")
+  mkdir -p "$proj"
+  {
+    printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><parent><groupId>de.vptr.devkit</groupId>'
+    printf '<artifactId>devkit-parent</artifactId><version>%s</version>' "$version"
+    printf '<relativePath>.devkit/java/parent/pom.xml</relativePath></parent>'
+    printf '<groupId>my.app</groupId><artifactId>my-app</artifactId></project>\n'
+  } >"$proj/pom.xml"
+  printf '[devkit]\nversion = "v%s"\n' "$version" >"$proj/devkit.toml"
+  { echo ". '$work/lib.sh'"; cat; } >"$work/$1.setup"
+  (cd "$proj" && eval "$presetup")
+  seam_rc=0
+  seam_out=$(cd "$proj" && env -u ONLY -u REVISION LC_ALL=C PATH="${stub:+$work/$stub:}$work/bin:$PATH" JAVA_VERSION=25 MVN_SETUP="$work/$1.setup" \
+    DEVKIT="$root" PROJECT_ROOT="$proj" MODULES="$modules" "$root/scripts/java/coverage.sh" 2>&1) || seam_rc=$?
+}
+
+# seam_expect LABEL WANT-STATUS TEXT...: the last seam exited WANT-STATUS with each TEXT in its output
+seam_expect() {
+  local label=$1 status=$2 text ok=true
+  shift 2
+  for text in "$@"; do
+    [[ $seam_out == *"$text"* ]] || { ok=false; echo "  missing: $text"; }
+  done
+  if [[ $seam_rc == "$status" && $ok == true ]]; then
+    echo "PASS $label"
+  else
+    echo "FAIL $label: exit $seam_rc, want $status in:"
+    printf '%s\n' "$seam_out"
+    fails=$((fails + 1))
+  fi
+}
+
+seam sound "a b" "" : <<'SETUP'
+csvfile a
+csvfile b
+SETUP
+seam_expect "coverage.sh: two modules with a CSV each pass" 0 "Coverage report generated at .coverage.md."
+seam nocsv "a b" "" : <<'SETUP'
+csvfile a
+mkdir -p b/target
+SETUP
+seam_expect "coverage.sh: a module that wrote no CSV next to one that did only warns" 0 \
+  "WARNING: module b wrote no coverage report this run; it is left out." "Coverage report generated at .coverage.md."
+
+seam csvfind "a b" findstub-csv : <<'SETUP'
+csvfile a
+csvfile b
+SETUP
+seam_expect "coverage.sh: a find that fails on a module's CSV fails the run, naming the module" 1 \
+  "ERROR: module a's coverage report a/target/site/jacoco/jacoco.csv cannot be read (find status 2)." \
+  "ERROR: module b's coverage report b/target/site/jacoco/jacoco.csv cannot be read (find status 2)."
+if [[ $seam_out != *"no module wrote a coverage report"* ]]; then
+  echo "PASS coverage.sh: a run where every module's report failed does not also say no module wrote one"
+else
+  echo "FAIL coverage.sh: a run where every module's report failed also says no module wrote one:"
+  printf '%s\n' "$seam_out"
+  fails=$((fails + 1))
+fi
+seam csvfindb "a b" findstub-csvb : <<'SETUP'
+csvfile a
+csvfile b
+SETUP
+seam_expect "coverage.sh: a find that fails on one module's CSV fails the run although another module's report was generated" 1 \
+  "ERROR: module b's coverage report b/target/site/jacoco/jacoco.csv cannot be read (find status 2)." \
+  "Coverage report generated at .coverage.md."
+seam findprune "a b" findstub-prune : <<'SETUP'
+csvfile a
+csvfile b
+failreport a
+SETUP
+seam_expect "coverage.sh: a find that fails with no output on the test reports fails the run, not as no failing tests" 1 \
+  "ERROR: find could not search the whole project for test reports (status 2); see its messages above. Failing tests below a directory it could not read are not reported." \
+  "Coverage report generated at .coverage.md."
+
+if [[ $(id -u) != 0 ]]; then
+  seam unsearchable "a b" "" : <<'SETUP'
+csvfile a
+csvfile b
+chmod 000 b/target/site/jacoco
+SETUP
+  seam_expect "coverage.sh: a module whose report directory is not searchable fails the run, naming the module" 1 \
+    "ERROR: module b's coverage report cannot be reached: b/target/site/jacoco is not searchable." \
+    "Coverage report generated at .coverage.md."
+  seam unreadablecsv "a b" "" : <<'SETUP'
+csvfile a
+csvfile b
+chmod 000 b/target/site/jacoco/jacoco.csv
+SETUP
+  seam_expect "coverage.sh: a report that exists but cannot be read fails the run, naming the module, without a traceback" 1 \
+    "ERROR: module b's coverage report b/target/site/jacoco/jacoco.csv cannot be read." \
+    "Coverage report generated at .coverage.md."
+  [[ $seam_out != *Traceback* ]] || { echo "FAIL coverage.sh: an unreadable report raised a traceback"; fails=$((fails + 1)); }
+  seam symlink "a b" "" : <<SETUP
+csvfile a
+mkdir -p b
+csvfile '$work/locked/real'
+ln -s '$work/locked/real/target' b/target
+chmod 000 '$work/locked'
+SETUP
+  seam_expect "coverage.sh: a report behind a symbolic link whose target cannot be reached fails the run, naming the module" 1 \
+    "ERROR: module b's coverage report cannot be reached: b/target is a symbolic link whose target cannot be reached." \
+    "Coverage report generated at .coverage.md."
+  seam unreadable "" "" 'mkdir data && chmod 000 data' <<'SETUP'
+csvfile .
+failreport .
+SETUP
+  seam_expect "coverage.sh: an unreadable directory elsewhere in the tree fails the run with find's message and still names the failing test class" 1 \
+    "./data" "Permission denied" "ERROR: find could not search the whole project for test reports (status 1)" "ERROR: failing tests: x.Fail"
+else
+  echo "SKIP coverage.sh: the unreadable-directory cases (running as root)"
 fi
 
 [[ $fails == 0 ]]

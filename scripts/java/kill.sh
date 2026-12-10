@@ -16,18 +16,46 @@ for root in "$PROJECT_ROOT" "$(pwd -P)" "$inherited_pwd"; do
     roots+=("$root")
 done
 
+# names_root ARGS ROOT: status 0 when ARGS, a command line joined with spaces and padded with one
+# at each end, names ROOT or a path inside it after a space, = or : (else 1). ROOT followed by a
+# slash does. ROOT followed by a space ends an argument only when no existing path "ROOT <name>"
+# explains the space: for each such occurrence, in order, "<name>" is the rest of the path component
+# after the space, or any prefix of it that ends just before a space. Other occurrences (ROOT
+# followed by anything else) are skipped. Each occurrence is cut off with a suffix removal: a prefix
+# strip rescans from the start and is quadratic in the offset of a late match. [[ -e ]] needs search
+# permission on ROOT's parent only.
+names_root() {
+    local rest=$1 root=$2 pre comp
+    [[ $rest == *[\ =:]"$root"/* ]] && return 0
+    while [[ $rest == *[\ =:]"$root"" "* ]]; do
+        pre=${rest%%[\ =:]"$root"" "*}
+        rest=${rest:${#pre}+1+${#root}}
+        comp=${rest#" "}
+        comp=${comp%%/*}
+        while [[ ! -e "$root $comp" ]]; do
+            [[ $comp == *" "* ]] || return 0
+            comp=${comp% *}
+        done
+    done
+    return 1
+}
+
 # pids of this project's Quarkus and Maven processes: JVMs whose command line names the project
 # directory or a path inside it (-Dmaven.multiModuleProjectDirectory, target/ jars, ...) after a
-# word, = or : boundary, in any of $roots. JVMs only, so an editor or shell with the project open
-# survives. ps -ww: ps may cut its column to a terminal width (procps only when COLUMNS is set).
+# word, = or : boundary, in any of $roots. ps joins arguments with spaces, so the root followed by a
+# space counts as the end of an argument only when no existing path `<root> <name>` (a copy of the
+# checkout) explains it. JVMs only, so an editor or shell with the project open survives. ps -ww: ps
+# may cut its column to a terminal width (procps only when COLUMNS is set). A failing pgrep fails the
+# caller, as its status 1 alone means no match.
 project_pids() {
-    local pid comm args root
-    for pid in $(pgrep -f 'quarkus|maven' || :); do
+    local pid comm args root list
+    list=$(pgrep -f 'quarkus|maven') || [[ $? == 1 ]] || return 1
+    for pid in $list; do
         comm=$(ps -ww -o comm= -p "$pid" || :)
         [[ ${comm##*/} == java ]] || continue
         args=" $(ps -ww -o args= -p "$pid" || :) "
         for root in "${roots[@]}"; do
-            if [[ $args == *[\ =:]"$root"[/\ ]* ]]; then
+            if names_root "$args" "$root"; then
                 echo "$pid"
                 break
             fi
@@ -37,21 +65,32 @@ project_pids() {
 }
 
 failed=false
-pids=$(project_pids)
-if [[ -n $pids ]]; then
+# refresh: pids = this project's processes. A failure is reported and fails the run, and leaves pids
+# empty: callers tell it from "none left" by $failed (nothing else has set it by then).
+refresh() {
+    pids=$(project_pids) || {
+        echo "ERROR: cannot list this project's processes: pgrep failed." >&2
+        failed=true
+        pids=
+        return 1
+    }
+}
+
+if ! refresh; then
+    : # reported; nothing is signalled
+elif [[ -n $pids ]]; then
     echo "Stopping this project's Quarkus/Maven processes..."
     # shellcheck disable=SC2086 # one argument per pid
     kill $pids 2> /dev/null || :
     sleep 2
-    pids=$(project_pids)
-    if [[ -n $pids ]]; then
+    if refresh && [[ -n $pids ]]; then
         echo "Force killing the remaining ones..."
         # shellcheck disable=SC2086
         kill -9 $pids 2> /dev/null || :
         # SIGKILL lands once a thread leaves uninterruptible I/O; give it a few seconds.
         for _ in 1 2 3 4 5; do
             sleep 1
-            pids=$(project_pids)
+            refresh || break
             [[ -n $pids ]] || break
         done
     fi
@@ -61,7 +100,7 @@ if [[ -n $pids ]]; then
         ps -o user=,pid=,args= -p "${pids//$'\n'/,}" >&2 || :
         echo "Please stop them as the user that owns them." >&2
         failed=true
-    else
+    elif [[ $failed == false ]]; then
         echo "Quarkus/Maven processes stopped."
     fi
 else

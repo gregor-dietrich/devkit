@@ -420,11 +420,15 @@ include .devkit/make/python-uv.mk
   classes, even when Maven passes, on a failing or erroring test that a
   surefire or failsafe report this run wrote below the project root
   (`target/*-reports/TEST-*.xml`, the default report directories) records, or
-  on such a report it cannot read. It removes `.coverage.md` first and builds
-  it only from the `jacoco.csv` each selected module wrote this run: an
-  earlier run's is ignored, with a warning per module without one, and the
-  target fails when none wrote one. When Maven failed, it still reports the
-  modules Maven reached, says so, and exits with Maven's status.
+  on such a report it cannot read. It also fails when it cannot search the
+  tree below the project root for those reports (a directory it cannot read;
+  it skips `node_modules` and `.git`), showing find's message. It removes
+  `.coverage.md` first and builds it only from the `jacoco.csv` each selected
+  module wrote this run: an earlier run's is ignored, with a warning per
+  module without one, and a module whose report exists but cannot be read or
+  reached fails the target, naming it; the target also fails when none wrote
+  one. When Maven failed, it still reports the modules Maven reached, says so,
+  and exits with Maven's status.
 - A Maven project's `make audit` runs OWASP dependency-check's `aggregate`
   goal once over the whole project, writing one report,
   `target/dependency-check-report.html` at the root. The goal runs at the
