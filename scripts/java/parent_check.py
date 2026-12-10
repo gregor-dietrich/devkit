@@ -5,16 +5,30 @@ scripts/lib/get_maven.sh runs this before every Maven build: Maven reads the par
 through the .devkit link, and anything that makes it look a de.vptr.devkit parent up in a
 remote repository instead must fail here first. Every failure is one ERROR line on stderr;
 exit 14. The root pom must inherit one of devkit's parent POMs; every other project pom that
-inherits one gets the same relativePath, version and groupId rules. What else it refuses
-is listed in docs/contract.md ("Parent POM").
+inherits one gets the same relativePath, version and groupId rules. A pom is read as Maven reads
+it: a namespace prefix is part of the tag's name, a DOCTYPE is refused (Maven applies none of its
+entities or attribute defaults), and so is a <module> or <relativePath> climbing above /.
+project_poms walks every <parent> edge Maven reads locally, and every one whose range it cannot
+compare, those that leave the project and those that come back into it included, and gives each pom
+walked the parent-read rules: its <parent> goes into one map of the paths a parent is asked at, a
+"cannot tell" range is checked for both of Maven's outcomes, and a <parent> that asks for a pom that
+the project holds, and that Maven does not read there (so it looks it up in a repository, whose copy
+parent_check cannot read), is refused (check_parent_reads). Only the project's own poms get the
+content rules; a pom on a chain that passed through one outside the project may not inherit a devkit
+parent. What else it refuses is listed in docs/contract.md ("Parent POM").
 """
 
+import contextlib
 import functools
+import html.entities
 import os
 import re
+import stat
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
+import xml.parsers.expat
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
@@ -46,30 +60,112 @@ NULLAWAY_PACKAGES = "nullaway.annotated.packages"
 NULLAWAY_EXCLUDED = "nullaway.excluded.field.annotations"
 # A package prefix: anything else (".", "/etc") names no directory below the sources, never an absolute path.
 PACKAGE_PREFIX = re.compile(r"[\w$]+(?:\.[\w$]+)*")
+# What is wrong with whitespace in a NullAway value, after the message's subject.
+WHITESPACE = (
+    "which holds whitespace: Error Prone splits its argument on spaces and reads the rest as its own flags, and an "
+    "entry holding any other blank names nothing; list its entries separated by commas only."
+)
 # Sources that hold no class NullAway checks.
 IGNORED_JAVA = ("module-info.java", "package-info.java")
 # A package-info.java or module-info.java annotation that makes NullAway check code outside the annotated packages.
 NULL_MARKED = re.compile(r"@(?:org\.jspecify\.annotations\.)?NullMarked\b")
 # A Java block or line comment.
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
-# A version Maven compares as a literal: no property, range or list.
-PLAIN_VERSION = re.compile(r"[^$\[\](),]+")
+# A version of dotted integers, and one interval of a version range: its brackets, bounds and the comma between them.
+DOTTED = re.compile(r"\d+(?:\.\d+)*")
+# ASCII only: \s must not match what Java's trim keeps (a U+00A0 stays in a bound, which dotted() cannot read).
+INTERVAL = re.compile(r"([\[(])\s*([^,\[\]()\s]*)\s*(?:(,)\s*([^,\[\]()\s]*)\s*)?([\])])", re.ASCII)
 # The whitespace XML allows and Java's trim removes; Maven keeps any other (a U+00A0 stays in a <relativePath>).
 XML_SPACE = " \t\n\r"
 # The elements holding a pom's modules and properties: its own and its profiles', not those of a plugin's configuration.
-MODULES = ("{*}modules/{*}module", "{*}profiles/{*}profile/{*}modules/{*}module")
-PROPERTIES = ("{*}properties/*", "{*}profiles/{*}profile/{*}properties/*")
+MODULES = ("modules/module", "profiles/profile/modules/module")
+PROPERTIES = ("properties/*", "profiles/profile/properties/*")
+# The HTML entities Maven's reader (plexus-utils' MXParser) resolves besides the five XML predefines, which expat has:
+# declared to expat as a foreign DTD, each as the character reference it stands for.
+HTML_ENTITIES = "".join(
+    f'<!ENTITY {name} "&#{code};">'
+    for name, code in html.entities.name2codepoint.items()
+    if name not in ("amp", "lt", "gt", "quot")
+).encode()
+# expat's code for an entity used in a standalone="yes" pom, whose declarations live in the foreign DTD.
+EXPAT_ENTITY_IN_PE = xml.parsers.expat.errors.codes[xml.parsers.expat.errors.XML_ERROR_ENTITY_DECLARED_IN_PE]
 EXIT_FAILED = 14
 
 
 class Failure(Exception):
-    """A check that failed; its message is the ERROR line."""
+    """A check that failed; its message is the ERROR line: what is wrong, then the way out for a pom the consumer owns,
+    which a pom on a chain outside the project replaces (chain_failures)."""
+
+    def __init__(self, wrong: str, fix: str = "") -> None:
+        super().__init__(wrong + fix)
+        self.wrong = wrong
+
+
+class Origin(NamedTuple):
+    """Where a chain began: the project pom whose <parent> first left the project, the groupId:artifactId:version that
+    <parent> asks for, and the first pom outside the project its <relativePath> reaches."""
+
+    project: Path
+    gav: str
+    first: Path
+
+
+class Skipped(NamedTuple):
+    """Why Maven does not read a pom as the parent asked for; unclear: parent_check cannot tell whether it does;
+    mismatch: the groupId or artifactId differs as written, which no version of the pom's can clear."""
+
+    reason: str
+    unclear: bool = False
+    mismatch: bool = False
+
+
+class Read(NamedTuple):
+    """One non-devkit <parent> of a pom walked, what its <relativePath> reaches and whether that lies in the project."""
+
+    location: Path
+    origin: Origin | None
+    asked: tuple[str | None, ...]
+    gav: str
+    relative: str
+    file: Path | None
+    reached: ET.Element | None
+    skipped: Skipped | None
+    in_project: bool
+
+
+@contextlib.contextmanager
+def chain_failures(origin: Origin, pom: Path) -> Iterator[None]:
+    """Give a Failure raised while reading pom, on the chain that origin began, what a consumer needs: whose
+    <relativePath> leads there and the one way out, which is the origin project pom's: the pom itself may not be
+    theirs."""
+    try:
+        yield
+    except Failure as exc:
+        later = "" if pom == origin.first else f", and a <relativePath> on the chain reaches {shown(pom)}"
+        raise Failure(
+            f"{shown(origin.project)}'s <relativePath> for its parent {origin.gav} reaches {shown(origin.first)}, "
+            f"outside the project{later}: {exc.wrong}; fix that pom, or point {shown(origin.project)}'s <relativePath> "
+            "at a pom in the project."
+        ) from exc
+
+
+def guard(origin: Origin | None, pom: Path) -> contextlib.AbstractContextManager[None]:
+    """chain_failures for a pom on a chain, nothing for a project pom, whose failures name the way out themselves."""
+    return contextlib.nullcontext() if origin is None else chain_failures(origin, pom)
+
+
+def described(location: Path, origin: Origin | None, real: Path | None = None) -> str:
+    """The pom's path, with the pom file it is (real) and the project pom whose <relativePath> starts its chain for a
+    pom on a chain."""
+    notes = ([] if real is None else [f"the pom file {shown(real)}"]) + (
+        [] if origin is None else [f"on the chain from {shown(origin.project)}'s <relativePath>"]
+    )
+    return f"{shown(location)} ({', '.join(notes)})" if notes else shown(location)
 
 
 def text(element: ET.Element, path: str) -> str | None:
-    """The trimmed text at a '/'-separated child path, in any or no XML namespace."""
-    found = element.findtext("/".join(f"{{*}}{tag}" for tag in path.split("/")))
-    return (found or "").strip(XML_SPACE) or None
+    """raw()'s text, None for an empty element too."""
+    return raw(element, path) or None
 
 
 def coordinates(pom: ET.Element) -> tuple[str | None, str | None, str | None]:
@@ -86,10 +182,6 @@ def elements(pom: ET.Element, paths: tuple[str, ...]) -> list[ET.Element]:
     return [found for path in paths for found in pom.iterfind(path)]
 
 
-def local_name(element: ET.Element) -> str:
-    return element.tag.rsplit("}", 1)[-1]
-
-
 def shown(path: Path) -> str:
     return str(path.relative_to(REPO_ROOT)) if path.is_relative_to(REPO_ROOT) else str(path)
 
@@ -104,80 +196,258 @@ def resolved(path: Path) -> Path:
 
 @functools.cache
 def load(path: Path) -> ET.Element:
+    """The pom's root element, its tags as written: expat without namespace processing, so a prefix stays part of the
+    name as in Maven (`x:relativePath` is no `<relativePath>`) and `xmlns` is a plain attribute. A DOCTYPE is refused:
+    Maven applies none of its entities or attribute defaults, ElementTree does. The HTML entities Maven's reader
+    resolves are declared to expat (HTML_ENTITIES) and an undefined one is refused; a `standalone="yes"` pom that uses
+    one is refused too, an over-refusal. Known difference: expat drops an undefined entity in an attribute value without
+    a call, where Maven fails to parse the pom, so it runs nothing and looks nothing up."""
+
+    def refuse(*_: object) -> NoReturn:
+        raise Failure(
+            f"{shown(path)} declares a DOCTYPE, whose entities and attribute defaults Maven does not apply",
+            "; remove it.",
+        )
+
+    def undefined(name: str, _: bool) -> NoReturn:
+        raise Failure(f"cannot read {shown(path)}: the entity &{name}; is undefined")
+
+    def declare(context: str | None, _base: str | None, _system_id: str | None, _public_id: str | None) -> int:
+        parser.ExternalEntityParserCreate(context).Parse(HTML_ENTITIES, True)
+        return 1
+
+    builder = ET.TreeBuilder()
+    parser = xml.parsers.expat.ParserCreate()
+    parser.buffer_text = True
+    parser.StartElementHandler = builder.start
+    parser.EndElementHandler = builder.end
+    parser.CharacterDataHandler = builder.data
+    parser.StartDoctypeDeclHandler = refuse
+    parser.UseForeignDTD(True)
+    parser.SetParamEntityParsing(xml.parsers.expat.XML_PARAM_ENTITY_PARSING_ALWAYS)
+    parser.ExternalEntityRefHandler = declare
+    parser.SkippedEntityHandler = undefined
     try:
-        return ET.parse(path).getroot()
-    except (OSError, ET.ParseError) as exc:
+        parser.Parse(path.read_bytes(), True)
+        return builder.close()
+    # LookupError: an unknown encoding=; ValueError: one expat cannot decode (multi-byte, such as Shift_JIS)
+    except (OSError, xml.parsers.expat.ExpatError, LookupError, ValueError) as exc:
+        # expat reports the entity of a standalone="yes" pom as declared in a parameter entity
+        if isinstance(exc, xml.parsers.expat.ExpatError) and exc.code == EXPAT_ENTITY_IN_PE:
+            raise Failure(
+                f'cannot read {shown(path)}: it declares standalone="yes" and uses an entity, which parent_check '
+                "cannot resolve there (Maven does)",
+                '; drop standalone="yes" or write the character itself.',
+            ) from exc
         raise Failure(f"cannot read {shown(path)}: {exc}") from exc
+
+
+def is_file(name: str) -> bool:
+    """Whether the text names a regular file as the OS reads it, a '.' segment after a file included (ENOTDIR); any
+    other OSError is the caller's."""
+    try:
+        return stat.S_ISREG(os.stat(name).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def pom_file(directory: Path, written: str) -> Path | None:
     """The pom a <module> or <relativePath> text names from the pom's directory, or None.
 
     Maven turns a backslash into a slash and appends the text to the directory, even an absolute one; a directory
-    means its pom.xml. The file must exist physically (the OS follows symlinks), but Maven continues from the lexically
-    normalised path, which is what this returns. A text holding ${ names no file: Maven does not expand a
-    <relativePath>, and project_poms refuses such a <module> first.
+    means its pom.xml. The file must exist physically (the OS follows symlinks), tested on the joined text as Java's
+    File does, a trailing / dropped and a . kept (pathlib would drop it: p/pom.xml/. reaches no pom), as
+    scripts/gate.sh's resolve_pom; Maven continues from the lexically normalised path, which is what this returns. A
+    text holding ${ is read literally: Maven does not expand a <relativePath>, and project_poms refuses such a
+    <module> first. A text whose .. segments climb above / is a Failure: Maven resolves a <relativePath> there as the
+    file system does, but keeps the extra .. in a <module>'s path, so the pom is met at a second path, and either
+    depends on the checkout's depth. So is a text the file system encoding cannot encode.
     """
-    if "${" in written:
-        return None
-    joined = directory / written.replace("\\", "/").lstrip("/")
+    text_path = written.replace("\\", "/").lstrip("/")
+    depth = len(directory.parts) - 1
+    for segment in text_path.split("/"):
+        depth += -1 if segment == ".." else segment not in ("", ".")
+        if depth < 0:
+            raise Failure(
+                f"the path {written} from {shown(directory)} climbs above /, which depends on the checkout's depth",
+                "; remove the extra '..' segments.",
+            )
+    joined = f"{directory}/{text_path}".rstrip("/")
     try:
-        file = joined if joined.is_file() else joined / "pom.xml"
-        return Path(os.path.normpath(file)) if file.is_file() else None
-    except OSError as exc:
-        raise Failure(f"cannot read {shown(joined)}: {exc}") from exc
+        file = joined if is_file(joined) else f"{joined}/pom.xml"
+        return Path(os.path.normpath(file)) if is_file(file) else None
+    except (OSError, ValueError) as exc:  # ValueError: a name the file system encoding cannot encode
+        raise Failure(f"cannot read {shown(Path(joined))}: {exc}") from exc
+
+
+def raw(element: ET.Element, path: str) -> str | None:
+    """The trimmed text at a '/'-separated child path, its tags as written (a prefixed tag is another tag); '' for a
+    present but empty element, None for an absent one."""
+    found = element.find(path)
+    return None if found is None else (found.text or "").strip(XML_SPACE)
+
+
+def dotted(version: str) -> tuple[int, ...] | None:
+    """A version of dotted integers as a tuple with its trailing zeros dropped (1.0 is 1), else None."""
+    if not DOTTED.fullmatch(version):
+        return None
+    try:
+        numbers = [int(part) for part in version.split(".")]
+    except ValueError:  # past Python's limit on digits in an int
+        return None
+    while numbers and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def in_range(spec: str, version: str) -> bool | None:
+    """Whether the version range spec, one interval ([1,2), (,2], [1,)) or [v], contains the version; None where
+    parent_check cannot tell: several intervals, or a bound or the version that is no dotted integers."""
+    if (found := INTERVAL.fullmatch(spec)) is None:
+        return None
+    opening, low, comma, high, closing = found.groups()
+    wanted, lower, upper = dotted(version), dotted(low), dotted(high or "")
+    if wanted is None or (low and lower is None) or (high and upper is None):
+        return None
+    if not comma:
+        return None if opening + closing != "[]" or lower is None else lower == wanted
+    return (not low or wanted > lower or (opening == "[" and wanted == lower)) and (
+        not high or wanted < upper or (closing == "]" and wanted == upper)
+    )
+
+
+def relative_path(parent: ET.Element) -> str:
+    """The text of a <parent>'s <relativePath>, ../pom.xml when it has none."""
+    element = parent.find("relativePath")
+    return "../pom.xml" if element is None else (element.text or "").strip(XML_SPACE)
+
+
+def inside(file: Path) -> bool:
+    """Whether the pom file, as the file system resolves it, lies in the project."""
+    return resolved(file).is_relative_to(REPO_ROOT)
+
+
+def parent_file(path: Path, pom: ET.Element) -> Path | None:
+    """The pom file the pom's <parent><relativePath> reaches, in the project or not, whatever it holds.
+
+    Returns the lexical location Maven continues from. None for devkit's own parents (checked elsewhere), an empty
+    relativePath and a path that leads nowhere.
+    """
+    parent = pom.find("parent")
+    if parent is None or text(parent, "groupId") == DEVKIT_GROUP:
+        return None
+    relative = relative_path(parent)
+    return pom_file(path.parent, relative) if relative else None
+
+
+def held(pom: ET.Element, tag: str) -> str | None:
+    """The pom's own groupId or version as written, an empty one included, else its <parent>'s."""
+    return found if (found := raw(pom, tag)) is not None else raw(pom, f"parent/{tag}")
+
+
+def own_names(pom: ET.Element) -> tuple[str | None, str | None]:
+    """The groupId (held) and artifactId a pom is compared by, as written."""
+    return held(pom, "groupId"), raw(pom, "artifactId")
+
+
+def skipped_because(parent: ET.Element, candidate: ET.Element) -> Skipped | None:
+    """Why Maven does not read the candidate pom as what the <parent> asks for, None when it does.
+
+    Maven compares the asked groupId, artifactId and version with the candidate's own, as written: an empty <groupId/>
+    or <version/> counts as written, and only an absent one is the candidate's <parent>'s. The version must be equal as
+    text (so ${revision} asked of a candidate holding ${revision} is read locally), or a range that contains the
+    candidate's. Where parent_check cannot compare a range, the Skipped is unclear: whether Maven reads the pom there is
+    unknown, so both outcomes are checked (project_poms follows it and enters it in the map of paths a parent is asked
+    at; check_parent_reads refuses it where a project pom holds the coordinates or the pom itself lies in the project).
+    """
+
+    def shown_as(value: str | None) -> str:
+        return "absent" if value is None else value or "empty"
+
+    asked = {tag: raw(parent, tag) for tag in ("groupId", "artifactId", "version")}
+    group, artifact = own_names(candidate)
+    own = {"groupId": group, "artifactId": artifact, "version": held(candidate, "version")}
+    names = (asked["groupId"], asked["artifactId"])
+    if None in names or names != (group, artifact):
+        return Skipped(
+            f"Maven does not read it there (it is {shown_as(own['groupId'])}:{shown_as(own['artifactId'])}, "
+            f"not the asked {shown_as(asked['groupId'])}:{shown_as(asked['artifactId'])})",
+            mismatch=True,
+        )
+    wanted, version = asked["version"], own["version"]
+    if wanted is None or version is None or wanted == version:  # Maven compares no version that either side lacks
+        return None
+    if wanted.startswith(("[", "(")):
+        contained = in_range(wanted, version)
+        if contained is None:
+            return Skipped(
+                f"parent_check cannot tell whether Maven reads it there (it compares no range like {wanted} with "
+                f"the version {shown_as(version)})",
+                unclear=True,
+            )
+        if contained:
+            return None
+        return Skipped(f"Maven does not read it there (its version {version} is outside {wanted})")
+    return Skipped(
+        f"Maven does not read it there (its version is {shown_as(version)}, not the asked {shown_as(wanted)})"
+    )
 
 
 def parent_pom(path: Path, pom: ET.Element) -> Path | None:
-    """The in-project pom the pom's <parent><relativePath> reaches, if it has the parent's coordinates and version.
-
-    Returns the lexical location Maven continues from. None for devkit's own parents (checked elsewhere), an empty
-    relativePath, a path that leads nowhere or out of the project, a pom with other coordinates, and a version that
-    differs from the one asked for (a literal against a literal: a property or a range may still match).
-    """
-    parent = pom.find("{*}parent")
-    if parent is None or text(parent, "groupId") == DEVKIT_GROUP:
+    """The pom in the project that Maven reads as the pom's parent, or None: parent_file's, when it lies in the project
+    and skipped_because finds no reason for Maven to look the parent up in a repository instead. What Maven skips is
+    not followed (check_parent_reads refuses it where it matters). An unclear Skipped counts as not read here, unlike in
+    project_poms: that is safe because check() runs check_parent_reads, which refuses every in-project unclear read,
+    before check_nullaway, the caller."""
+    file = parent_file(path, pom)
+    parent = pom.find("parent")
+    if file is None or parent is None or not inside(file):
         return None
-    element = parent.find("{*}relativePath")
-    relative = "../pom.xml" if element is None else (element.text or "").strip(XML_SPACE)
-    file = pom_file(path.parent, relative) if relative else None
-    if file is None or not resolved(file).is_relative_to(REPO_ROOT):
-        return None
-    wanted = (text(parent, "groupId"), text(parent, "artifactId"))
-    group, artifact, version = coordinates(load(file))
-    versions = (text(parent, "version"), version)
-    literals = all(v is not None and PLAIN_VERSION.fullmatch(v) for v in versions)
-    differs = literals and versions[0] != versions[1]
-    return file if None not in wanted and (group, artifact) == wanted and not differs else None
+    return file if skipped_because(parent, load(file)) is None else None
 
 
-def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
-    """The poms the checks cover, as (location, element): each lexical location a pom is reached at, root first.
+def project_poms(root_pom: Path) -> tuple[list[tuple[Path, ET.Element]], list[Read]]:
+    """The project's poms, as (location, element), each lexical location a pom is reached at, root first; and the
+    non-devkit <parent> of every pom walked (Read), for check_parent_reads.
 
-    A <module> (profiles included) makes a reactor member, whose <modules> are followed in turn. A
-    <parent><relativePath> (default ../pom.xml) reaches a pom with the parent's groupId and artifactId (and its version,
-    where both are literals), never one of devkit's parents: it is listed and its own parent followed, but its
-    <modules> are not, as Maven does not build them. The walk itself refuses three things: a <module> holding ${, which
-    Maven expands and parent_check does not; one pom file named twice as a module, through a symlink; and one parent, as
-    a child's <parent> writes its groupId, artifactId and version, at two paths, which Maven reads locally by the first
-    only.
+    A project pom is the root, a <module> (profiles included) of one, whose <modules> are followed in turn, and a pom
+    that a project pom's <parent><relativePath> (default ../pom.xml) reaches and Maven reads as the parent (the same
+    groupId and artifactId, and the same version as text or within the asked range, never one of devkit's parents; one
+    reached with a range skipped_because cannot compare counts as read here, and check_parent_reads refuses it where a
+    project pom holds the coordinates), as long as no pom outside the project lies between: its own parent is followed,
+    its <modules> are not, as Maven does not build them. A pom Maven skips is not followed (one whose range
+    parent_check cannot compare is); check_parent_reads refuses it where it matters.
+
+    A chain pom is any pom, in the project or not, that Maven reads as a parent, or reaches with a range parent_check
+    cannot compare, along a chain that has passed through one outside the project (its Origin). It is walked, and
+    returned in no list of poms, so the content rules skip it, but it gets the parent-read rules like every pom walked:
+    its <parent> goes into the map below, and it may not inherit a devkit parent, which parent_check cannot tell from
+    the project's copy.
+
+    The walk refuses a <module> holding ${, which Maven expands and parent_check does not; one pom file named twice as
+    a module, through a symlink; and one parent, as a child's <parent> writes its groupId, artifactId and version, at
+    two paths (in the project or not), which Maven reads locally by the first only, if at all. pom_file and load
+    refuse what they cannot read as Maven does, with a way out the origin project pom owns where the pom is a chain
+    pom.
 
     scripts/gate.sh's reactor_poms walks these edges and the <modules> of every pom it reaches, for the push gate's POM
     scope, without the coordinate filter, from physical paths (so a lexical path through a link may reach a pom it does
     not).
     """
     poms: list[tuple[Path, ET.Element]] = []
+    reads: list[Read] = []
     listed: set[Path] = set()
     members: dict[Path, Path] = {}
-    parents: dict[tuple[str | None, ...], tuple[Path, Path]] = {}
-    pending, queued = [(root_pom, True)], {(root_pom, True)}
+    parents: dict[tuple[str | None, ...], tuple[Path, Path, Origin | None, bool]] = {}
+    pending: list[tuple[Path, bool, Origin | None]] = [(root_pom, True, None)]
+    queued = {(root_pom, True, False)}
     while pending:
-        location, member = pending.pop(0)
+        location, member, origin = pending.pop(0)
         element = load(location)
-        if location not in listed:
+        if origin is None and location not in listed:
             listed.add(location)
             poms.append((location, element))
-        targets = []
+        targets: list[tuple[Path | None, bool, Origin | None]] = []
         if member:
             key = resolved(location)
             if (first := members.setdefault(key, location)) != location:
@@ -193,25 +463,138 @@ def project_poms(root_pom: Path) -> list[tuple[Path, ET.Element]]:
                     "but parent_check does not, so no pom below it would be checked; name the module's directory "
                     "literally."
                 )
-            targets += [(pom_file(location.parent, w), True) for w in written]
-        if (up := parent_pom(location, element)) is not None:
-            asked = tuple(text(element, f"parent/{tag}") for tag in ("groupId", "artifactId", "version"))
-            first_up, first_child = parents.setdefault(asked, (up, location))
-            if first_up != up:
-                gav = ":".join(part or "?" for part in asked)
-                alias = f" (the pom file {shown(real)})" if (real := resolved(location)) != location else ""
-                raise Failure(
-                    f"{shown(location)}{alias} reaches the parent {gav} at {shown(up)}, and {shown(first_child)} at "
-                    f"{shown(first_up)}: when both are built, Maven reads it locally by the first of these paths only "
-                    f"and looks it up in a repository for the other; point every <relativePath> asking for {gav} at "
-                    "one file, by its real path."
+            targets += [(pom_file(location.parent, w), True, None) for w in written]
+        if (parent := element.find("parent")) is not None and text(parent, "groupId") == DEVKIT_GROUP:
+            if origin is not None:
+                raise inherits_devkit(origin, location)
+        elif parent is not None:
+            asked = tuple(text(parent, tag) for tag in ("groupId", "artifactId", "version"))
+            gav = ":".join(part or "?" for part in asked)
+            relative = relative_path(parent)
+            with guard(origin, location):
+                file = parent_file(location, element)
+                in_project = file is not None and inside(file)
+            # the first pom outside the project that a project pom's <relativePath> reaches begins a chain
+            chain = Origin(location, gav, file) if origin is None and file is not None and not in_project else origin
+            reached = None
+            if file is not None:
+                with guard(chain, file):
+                    reached = load(file)
+            skipped = skipped_because(parent, reached) if reached is not None else None
+            if None not in asked[:2]:
+                reads.append(Read(location, origin, asked, gav, relative, file, reached, skipped, in_project))
+            if file is not None and (skipped is None or skipped.unclear):
+                unclear = skipped is not None
+                first_up, first_child, first_origin, first_unclear = parents.setdefault(
+                    asked, (file, location, origin, unclear)
                 )
-            targets.append((up, False))
-        for target, member in targets:
-            if target is not None and (target, member) not in queued:
-                queued.add((target, member))
-                pending.append((target, member))
-    return poms
+                if first_up != file:
+                    only = "of these paths only, if at all," if unclear or first_unclear else "of these paths only"
+                    real = resolved(location)
+                    raise Failure(
+                        f"{described(location, origin, real if real != location else None)} reaches the parent {gav} "
+                        f"at {shown(file)}, and {described(first_child, first_origin)} at {shown(first_up)}: when both "
+                        "are built, Maven "
+                        f"reads it locally by the first {only} and looks it up in a repository for the "
+                        f"other; point every <relativePath> asking for {gav} at one file, by its real path."
+                    )
+                targets.append((file, False, chain))
+        for target, target_member, target_chain in targets:
+            if target is not None and (entry := (target, target_member, target_chain is not None)) not in queued:
+                queued.add(entry)
+                pending.append((target, target_member, target_chain))
+    return poms, reads
+
+
+def inherits_devkit(origin: Origin, pom: Path) -> Failure:
+    """The refusal of a chain pom whose <parent> names devkit's: Maven, if it reads the pom at all, reads devkit's
+    parent from the copy beside it, which parent_check cannot tell from the project's, and a chain that comes back
+    into the project is refused too, even where the pom it comes back to reads devkit's parent from the project's own
+    .devkit: an over-refusal."""
+    inheritor = "which" if pom == origin.first else f"and {shown(pom)}, which a <relativePath> on the chain reaches,"
+    return Failure(
+        f"{shown(origin.project)}'s <relativePath> for its parent {origin.gav} reaches {shown(origin.first)}, "
+        "outside the project, "
+        f"{inheritor} inherits a devkit parent: parent_check reads no pom outside the project for the rules on a "
+        "project pom's content and cannot tell which devkit copy Maven reads through one, so it refuses every such "
+        "chain, one that comes back into the project included; inherit devkit's parent through the project's own "
+        ".devkit/java/parent/pom.xml, with no pom outside the project in between."
+    )
+
+
+def holds(pom: ET.Element, group: str | None, artifact: str | None) -> bool:
+    """Whether the pom is the one that the groupId and artifactId name: its own artifactId, and its groupId as
+    coordinates() reads it, or an empty <groupId/>, which Maven reads as another group and so skips the pom.
+
+    A groupId or artifactId written with ${ is compared by Maven as text, so the pom is skipped, and it may stand for
+    anything: it holds when the other coordinate matches (literally; a groupId that is empty or holds ${ as well
+    counts as matching).
+    """
+    own_group, own_artifact = coordinates(pom)[0] or "", text(pom, "artifactId") or ""
+    group_matches = own_group == group or "${" in own_group or raw(pom, "groupId") == ""
+    return (own_artifact == artifact or "${" in own_artifact) and group_matches
+
+
+def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -> None:
+    """Refuse a pom walked, project or chain, whose non-devkit <parent> Maven may look up in a repository.
+
+    A <parent> whose <relativePath> reaches a pom with the asked groupId and artifactId, at a version that
+    skipped_because cannot compare with the asked range, is checked for both of Maven's outcomes: the pom is followed
+    as if Maven reads it there (project_poms), and it is refused like a pom Maven skips where a project pom holds the
+    coordinates (the pom itself, if it lies in the project), since Maven may then look a copy up in a repository.
+
+    Otherwise the pom asks for a groupId and artifactId that a project pom holds, or that the <parent>'s path reaches
+    (in the project), and Maven skips that pom (skipped_because, or a path that reaches another pom, nothing or an empty
+    <relativePath>): it looks the parent up in a repository, and that copy, which parent_check cannot read, can inherit
+    a devkit parent and look it up remotely. A path leading out of the project reaches a pom whose coordinates are
+    compared all the same, and one Maven does not read there is refused like a path reaching another pom. A parent
+    whose groupId and artifactId no project pom holds passes: a foreign parent.
+    """
+    for read in reads:
+        location, origin, asked, gav, relative, file, reached, skipped, in_project = read
+        if file is not None and skipped is None:
+            continue
+        target, outside = (file, None) if file is not None and in_project else (None, file)
+        unclear = skipped is not None and skipped.unclear
+        holders = ([(target, reached)] if target is not None and reached is not None else []) + [
+            (p, e) for p, e in poms if p != location
+        ]
+        candidate, holder = next(((p, e) for p, e in holders if holds(e, *asked[:2])), (None, None))
+        if candidate is None or holder is None:
+            continue
+        if candidate == file:  # the pom the <relativePath> reaches, in the project, holds the coordinates
+            reason = skipped.reason
+        elif target is not None:
+            reason = (
+                f"Maven does not read it there (its <relativePath> reaches {shown(target)}, with other coordinates)"
+            )
+        elif outside is not None and skipped is not None:
+            reason = f"{skipped.reason}; its <relativePath> reaches {shown(outside)}, outside the project"
+        else:
+            where = f"'{relative}' reaches no pom" if relative else "is empty"
+            reason = f"Maven does not read it there (its <relativePath> {where})"
+        if candidate != file:
+            point = f"point the <relativePath> at {shown(candidate)}"
+            if own_names(holder) != asked[:2]:  # Maven skips that pom too, whatever version it is asked for
+                way_out = f"{point} and write its groupId and artifactId literally."
+            elif raw(holder, "version") == "":
+                way_out = f"{point}, give it a version and ask for it as a literal."
+            else:
+                way_out = f"{point} and ask for the version it declares as a literal."
+        elif skipped.mismatch:  # Maven compares no version until the groupId and artifactId match
+            way_out = f"write the groupId and artifactId of {shown(candidate)} literally."
+        elif raw(reached, "version") == "":
+            way_out = f"give {shown(candidate)} a version and ask for it as a literal."
+        else:
+            way_out = "ask for the version it declares as a literal."
+        if origin is not None:  # the consumer may not own the chain pom: its project pom has a way out too
+            project = shown(origin.project)
+            way_out = f"{way_out.removesuffix('.')}; or point {project}'s <relativePath> at a pom in the project."
+        looked_up = "if Maven skips it, a copy" if unclear else "a copy"
+        raise Failure(
+            f"{described(location, origin)} asks for the parent {gav}, which {shown(candidate)} holds in the project, "
+            f"but {reason}: {looked_up} Maven looks up in a repository can look a devkit parent up remotely; {way_out}"
+        )
 
 
 def holds_class(name: str) -> bool:
@@ -222,7 +605,10 @@ def holds_class(name: str) -> bool:
 def has_java(directory: Path) -> bool:
     # os.walk follows no symlinked subdirectory: sources reachable only through one are not seen, an accepted gap,
     # as following links could walk without bound.
-    return any(holds_class(name) for _, _, names in os.walk(directory) for name in names)
+    try:
+        return any(holds_class(name) for _, _, names in os.walk(directory) for name in names)
+    except ValueError:  # a name the file system encoding cannot encode names no directory this process can see
+        return False
 
 
 def null_marked(sources: Path) -> bool:
@@ -251,7 +637,7 @@ def null_marked(sources: Path) -> bool:
 
 def property_of(pom: ET.Element, name: str) -> str | None:
     """The trimmed text of the pom's own last <properties><name>, as Maven reads it; '' if empty, None if absent."""
-    found = pom.findall(f"{{*}}properties/{{*}}{name}")
+    found = pom.findall(f"properties/{name}")
     return None if not found else (found[-1].text or "").strip(XML_SPACE)
 
 
@@ -290,25 +676,28 @@ def shipped_parents() -> list[Parent]:
         if shipped and (text(pom, "version") is not None or text(pom, "groupId") is None):
             defect = "declares no <groupId> of its own" if text(pom, "groupId") is None else "declares a <version> of its own"
             raise Failure(f"devkit {pinned_version()}'s {entry} {defect}: a defective devkit release; pin another one.")
-        shipped.append(Parent(entry, pom, f"{text(pom, 'groupId')}:{text(pom, 'artifactId')}"))
+        shipped.append(Parent(entry, pom, f"{text(pom, 'groupId') or '?'}:{text(pom, 'artifactId') or '?'}"))
     return shipped
 
 
 def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) -> None:
     """The append and sinks rules for one pom: what a merge with devkit's parent would drop.
 
-    Each message is what is wrong, then, where there is one, the consumer's way out; advice=False leaves the way out off, for
-    a parent devkit ships, where the only fix is another release.
+    Every entry of a repeated sinks property must keep the parent's value: Maven uses the last, and the check does not
+    rely on which one wins.
+
+    Each message is what is wrong, then, where there is one, the consumer's way out; advice=False leaves the way out
+    off, for a parent devkit ships, where the only fix is another release.
     """
 
     def fail(wrong: str, way_out: str = "") -> NoReturn:
         raise Failure(wrong + way_out if advice else wrong.rstrip("."))
 
-    for plugin in pom.iterfind(".//{*}plugin"):
+    for plugin in pom.iterfind(".//plugin"):
         artifact = text(plugin, "artifactId")
         names, dropped = APPEND_LISTS.get(artifact, ((), ""))
         for name in names:
-            for element in plugin.iterfind(f".//{{*}}{name}"):
+            for element in plugin.iterfind(f".//{name}"):
                 if element.get("combine.self") == "override":
                     fail(
                         f'{shown(path)} sets {artifact} <{name}> with combine.self="override"; '
@@ -322,7 +711,7 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
                     )
         if artifact != "spotbugs-maven-plugin":
             continue
-        for element in plugin.iterfind(".//{*}configuration"):
+        for element in plugin.iterfind(".//configuration"):
             if element.get("combine.self") == "override":
                 fail(
                     f'{shown(path)} sets spotbugs-maven-plugin <configuration> with combine.self="override"; '
@@ -330,21 +719,22 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
                     "baseline)",
                     ", so drop the override.",
                 )
-        for element in plugin.iterfind(".//{*}systemPropertyVariables"):
-            entry = element.find(f"{{*}}{SINKS_KEY}")
-            if entry is None and element.get("combine.self") == "override":
+        for element in plugin.iterfind(".//systemPropertyVariables"):
+            entries = element.findall(SINKS_KEY)
+            if not entries and element.get("combine.self") == "override":
                 fail(
                     f'{shown(path)} sets spotbugs-maven-plugin <systemPropertyVariables> with combine.self="override" '
                     f"and without <{SINKS_KEY}>, which drops find-sec-bugs' JBoss Logging sinks",
                     f"; drop the override, or keep {sinks} in the ':'-joined value of <{SINKS_KEY}>.",
                 )
-            if entry is not None and sinks not in (entry.text or "").strip(XML_SPACE).split(":"):
-                fail(
-                    f"{shown(path)} sets spotbugs-maven-plugin <{SINKS_KEY}> without the parent's {sinks}; "
-                    "it replaces the parent's value and drops find-sec-bugs' JBoss Logging sinks",
-                    ", so keep that entry in the ':'-joined value.",
-                )
-        for element in plugin.iterfind(".//{*}jvmArgs"):
+            for entry in entries:
+                if sinks not in (entry.text or "").strip(XML_SPACE).split(":"):
+                    fail(
+                        f"{shown(path)} sets spotbugs-maven-plugin <{SINKS_KEY}> without the parent's {sinks}; "
+                        "it replaces the parent's value and drops find-sec-bugs' JBoss Logging sinks",
+                        ", so keep that entry in the ':'-joined value.",
+                    )
+        for element in plugin.iterfind(".//jvmArgs"):
             if any(token.startswith(f"-D{SINKS_KEY}=") for token in (element.text or "").split()):
                 fail(
                     f"{shown(path)} sets -D{SINKS_KEY} in spotbugs-maven-plugin <jvmArgs>, which the parent's "
@@ -356,7 +746,7 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
 
 def inherits(pom: ET.Element, shipped: list[Parent]) -> tuple[ET.Element, Parent] | None:
     """The pom's <parent> and the devkit parent it names, if it names one."""
-    parent = pom.find("{*}parent")
+    parent = pom.find("parent")
     found = None if parent is None else f"{text(parent, 'groupId')}:{text(parent, 'artifactId')}"
     return None if parent is None else next(((parent, e) for e in shipped if e.coordinate == found), None)
 
@@ -366,8 +756,8 @@ def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -
     annotated package, or @NullMarked code.
 
     Applies to each pom under a devkit parent. Whatever its sources, whitespace in nullaway.annotated.packages or
-    nullaway.excluded.field.annotations is refused (Error Prone splits its argument on it), and so is a release
-    defining no annotated packages.
+    nullaway.excluded.field.annotations is refused (Error Prone splits its argument on it), in the pom's own profiles
+    too (a project pom it inherits through is one of the poms), and so is a release defining no annotated packages.
     """
     for path, pom in poms:
         chain, seen, step = [], set(), (path, pom)
@@ -380,6 +770,12 @@ def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -
         above = list(reversed(shipped[: shipped.index(reached) + 1]))
         group = coordinates(pom)[0]
         for name in (NULLAWAY_PACKAGES, NULLAWAY_EXCLUDED):
+            for profile in pom.iterfind("profiles/profile"):
+                held = property_of(profile, name) or ""
+                if any(c.isspace() for c in held):
+                    raise Failure(
+                        f"{shown(path)}: <{name}> is {held!r} in the profile {text(profile, 'id') or '?'}, {WHITESPACE}"
+                    )
             value = next((v for p in chain if (v := property_of(p, name)) is not None), None)
             if value is None:
                 value = next((v for e in above if (v := property_of(e.pom, name)) is not None), None)
@@ -392,11 +788,7 @@ def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -
                 continue
             value = value.replace("${project.groupId}", group or "${project.groupId}")
             if any(c.isspace() for c in value):
-                raise Failure(
-                    f"{shown(path)}: <{name}> is {value!r}, which holds whitespace: Error Prone splits its argument "
-                    "on spaces and reads the rest as its own flags, and an entry holding any other blank names "
-                    "nothing; list its entries separated by commas only."
-                )
+                raise Failure(f"{shown(path)}: <{name}> is {value!r}, {WHITESPACE}")
             if name == NULLAWAY_PACKAGES:
                 packages = value
         sources = path.parent / "src" / "main" / "java"
@@ -437,7 +829,8 @@ def check() -> str:
         )
     shipped = shipped_parents()
     base = shipped[0]
-    poms = project_poms(REPO_ROOT / "pom.xml")
+    poms, reads = project_poms(REPO_ROOT / "pom.xml")
+    check_parent_reads(poms, reads)
 
     def check_parent(path: Path, pom: ET.Element, parent: ET.Element, entry: Parent) -> str:
         """The rules for a pom that inherits one of devkit's parents; return the pin."""
@@ -452,10 +845,10 @@ def check() -> str:
                 "pom only by its real path (list it, or point the <relativePath> at it, by that path), or make its "
                 "directory a real one."
             )
-        relative_path = text(parent, "relativePath")
-        if relative_path != required:
+        written = text(parent, "relativePath")
+        if written != required:
             raise Failure(
-                f"{shown(path)}'s <parent><relativePath> must be {required}, not {relative_path or 'empty or absent'}; "
+                f"{shown(path)}'s <parent><relativePath> must be {required}, not {written or 'empty or absent'}; "
                 f"any other path makes Maven look {entry.coordinate} up in remote repositories."
             )
         pin = pinned_version()
@@ -463,8 +856,8 @@ def check() -> str:
         found = text(parent, "version")
         if found != expected:
             raise Failure(
-                f"{shown(path)} inherits {entry.coordinate} {found}, but devkit.toml pins {pin}; "
-                f"set <parent><version>{expected}</version>."
+                f"{shown(path)} inherits {entry.coordinate} {found or 'with no <version>'}, "
+                f"but devkit.toml pins {pin}; set <parent><version>{expected}</version>."
             )
         if text(pom, "groupId") is None:
             code = "the project's" if path.parent == REPO_ROOT else "its"
@@ -477,13 +870,13 @@ def check() -> str:
     def check_release(pin: str) -> None:
         """Each shipped parent carries the pinned version and inherits the one before it."""
         expected = pin.removeprefix("v")
-        if text(base.pom, "version") != expected:
+        if (found := text(base.pom, "version")) != expected:
             raise Failure(
-                f"devkit {pin}'s parent POM declares version {text(base.pom, 'version')}: the pinned tag does "
-                "not match its parent POM, which makes it a defective devkit release; pin another one."
+                f"devkit {pin}'s parent POM declares {f'version {found}' if found else 'no <version>'}: the pinned "
+                "tag does not match its parent POM, which makes it a defective devkit release; pin another one."
             )
         for above, entry in zip(shipped, shipped[1:]):
-            parent = entry.pom.find("{*}parent")
+            parent = entry.pom.find("parent")
             wanted = os.path.relpath(DEVKIT / above.path, (DEVKIT / entry.path).parent)
             if parent is None or (
                 f"{text(parent, 'groupId')}:{text(parent, 'artifactId')}",
@@ -496,10 +889,10 @@ def check() -> str:
                 )
 
     for path, pom in poms:
-        parent = pom.find("{*}parent")
+        parent = pom.find("parent")
         if parent is not None and text(parent, "groupId") == DEVKIT_GROUP and inherits(pom, shipped) is None:
             raise Failure(
-                f"{shown(path)}'s <parent> names {DEVKIT_GROUP}:{text(parent, 'artifactId')}, which is none of "
+                f"{shown(path)}'s <parent> names {DEVKIT_GROUP}:{text(parent, 'artifactId') or '?'}, which is none of "
                 "devkit's parents; Maven would look it up remotely."
             )
     if (root_inherited := inherits(poms[0][1], shipped)) is None:
@@ -519,26 +912,26 @@ def check() -> str:
 
     # The chains of the parents the project inherits are prefixes of the table: the union is the longest.
     owned = {
-        local_name(p)
+        p.tag
         for entry in shipped[: deepest + 1]
-        for p in entry.pom.iterfind("{*}properties/*")
-        if local_name(p).endswith(".version")
+        for p in entry.pom.iterfind("properties/*")
+        if p.tag.endswith(".version")
     }
     sinks = None
-    for plugin in base.pom.iterfind(".//{*}plugin"):
+    for plugin in base.pom.iterfind(".//plugin"):
         if text(plugin, "artifactId") == "spotbugs-maven-plugin":
             sinks = sinks or text(plugin, f"configuration/systemPropertyVariables/{SINKS_KEY}")
     if sinks is None:
         raise Failure(f"the parent POM has no spotbugs-maven-plugin <{SINKS_KEY}>: a defective devkit release.")
     for path, pom in poms:
         for prop in elements(pom, PROPERTIES):
-            if local_name(prop) in owned:
+            if prop.tag in owned:
                 raise Failure(
-                    f"partial migration: remove <{local_name(prop)}> from {shown(path)}; the parent owns it."
+                    f"partial migration: remove <{prop.tag}> from {shown(path)}; the parent owns it."
                 )
-            if local_name(prop) in HOOKS:
+            if prop.tag in HOOKS:
                 raise Failure(
-                    f"<{local_name(prop)}> in {shown(path)} is a hook of devkit's derived parents, "
+                    f"<{prop.tag}> in {shown(path)} is a hook of devkit's derived parents, "
                     "not an override point; remove it."
                 )
         check_lists(path, pom, sinks)

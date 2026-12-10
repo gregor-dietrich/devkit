@@ -511,10 +511,10 @@ path without one.
   both listings are built, possibly after a remote lookup. List it once, by
   its real path;
 - one parent that two poms' `<parent>` elements write with the same groupId,
-  artifactId and version and reach by two paths (through a symlink, or as
-  two files): when both are built, Maven reads it locally by the first path
-  only and looks it up in a repository for the other. Point every
-  `<relativePath>` asking for it at one file, by its real path;
+  artifactId and version and reach by two paths (through a symlink, or as two
+  files, in the project or outside it): when both are built, Maven reads it
+  locally by the first path only and looks it up in a repository for the other.
+  Point every `<relativePath>` asking for it at one file, by its real path;
 - a broken rule in a pom `parent_check` did not read: one only a
   `<parent><relativePath>` reaches, such as an intermediate parent that no
   `<modules>` lists, or one a `<module>` names with a backslash, which Maven
@@ -535,10 +535,72 @@ path without one.
   code anyway. Only `src/main/java` is read;
 - whitespace in `nullaway.annotated.packages` or
   `nullaway.excluded.field.annotations`, which Error Prone read as flags of
-  its own. Separate the names by commas only;
+  its own, in a pom's value or a profile's (active or not, the message naming
+  the profile). Separate the names by commas only;
 - a `<module>` holding a property (`${…}`), which Maven expands but
   `parent_check` skipped, with every pom below it. Name the module's
-  directory literally.
+  directory literally;
+- a project pom with a DOCTYPE: Maven applies none of its entities or
+  attribute defaults, but the XML reader `parent_check` used did, so the two
+  read different poms. Remove the DOCTYPE. A namespace prefix is now read as
+  Maven reads it, part of the tag's name, so a devkit `<parent>` whose
+  `<x:relativePath>` is prefixed fails as having none: write the pom's tags
+  unprefixed. HTML entities such as `&nbsp;` are read as Maven reads them;
+- a `<module>` or `<relativePath>` whose `..` segments climb above `/`, which
+  Maven reads at a second path (a module) or by the file system's rule (a
+  relativePath), so what it reads depends on the checkout's depth. Remove the
+  extra `..` segments;
+- a `<systemPropertyVariables>` that sets the sinks property
+  `findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector` more
+  than once, where any entry drops the parent's value: Maven uses the last,
+  and the check does not rely on which one wins. Keep the parent's entry in
+  every one, or remove the duplicate;
+- a project pom whose non-devkit `<parent>` names a groupId and artifactId that
+  another project pom holds, where Maven does not read that pom as the parent: a
+  version that differs, is a property or is empty, an empty `<groupId/>`, an
+  excluded version range, or an empty, wrong or unreachable `<relativePath>` (a
+  wrong one outside the project included). Maven looks the parent up in a
+  repository instead, and that copy can look a devkit parent up remotely. Point
+  the `<relativePath>` at the project's pom and ask for the version it declares,
+  as a literal (`${revision}` asked of `${revision}` is fine); if Maven skips
+  that pom because its own groupId is empty or its groupId or artifactId holds
+  `${`, write them literally, and give it a version if its `<version/>` is
+  empty. A parent a project takes from a repository on purpose, though a pom of
+  the project has its coordinates, is refused too: rename the project's pom or
+  the coordinates;
+- a `<parent>` asking for a version range the check cannot compare (several
+  intervals, a bound or a parent version that is not dotted integers, such as
+  `1.0-SNAPSHOT`, or holds a number of over 4300 digits, or a non-breaking space
+  in it) of the pom its `<relativePath>` reaches with the asked groupId and
+  artifactId, where a project pom holds those coordinates, as the pom it reaches
+  does in the project: whether Maven reads that pom is unknown, and if it skips
+  it, it looks a copy up in a repository. Ask for the literal version, or give
+  the pom a version where its `<version/>` is empty. Such a pom is also walked
+  as read, in the project or outside it, so the rules on reading a parent (two
+  paths, a devkit parent above it) apply to it and its chain, an over-refusal
+  where Maven skips it;
+- a project pom whose non-devkit `<parent>` Maven reads from a pom outside the
+  project (a `<relativePath>` leaving it, also through a link inside it), or
+  reaches with a range the check cannot compare, when that pom, or any pom
+  further up its chain of parents, in the project or not, inherits one of
+  devkit's parents: `parent_check` cannot tell which devkit copy Maven reads
+  through it, and one that lacks the `.devkit` path makes Maven look the parent
+  up remotely. A chain that comes back into the project is refused too, even
+  where the pom it comes back to reads devkit's parent from the project's own
+  `.devkit`, as the root does (an over-refusal). Inherit devkit's parent through
+  the project's own `.devkit/java/parent/pom.xml`, with no pom outside the
+  project in between. Every pom along such a chain is now read, and so is any
+  pom a `<relativePath>` leaving the project or on a chain reaches, even one
+  Maven does not read there: one that cannot be read or parsed (a DOCTYPE,
+  malformed XML) fails, and so does a chain pom whose own `<parent>` breaks a
+  rule above on reading a parent. The message names the project pom it starts
+  from: fix the pom it names, or point that project pom's `<relativePath>` at a
+  pom in the project;
+- a `<parent>` asking for a groupId and artifactId that a project pom writes
+  with `${` (a property, `${project.parent.groupId}`): Maven compares the text,
+  skips the pom and looks the parent up in a repository. Such a pom now counts
+  as holding any parent whose other coordinate matches, so the rule above
+  refuses such a `<parent>`. Write the pom's groupId and artifactId literally.
 
 `parent_check` now trims a pom's text as Maven does, removing only spaces,
 tabs and line breaks, so a non-breaking space in a devkit `<parent>` (before

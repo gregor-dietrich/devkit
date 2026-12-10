@@ -199,8 +199,10 @@
 #          directory, on six layouts (a real module directory, four behind
 #          a symlinked directory, and a parent behind a symlinked
 #          relativePath), and Maven's model to read the local parent of
-#          seven layouts of one parent at one path or two where parent_check
-#          passes them, and not where it refuses them, naming the parent. Expect
+#          thirty-two layouts of one parent at one path or two, inside the
+#          project or outside it, or one that Maven skips, where
+#          parent_check passes them, and not where it refuses them, each
+#          naming the poms its failure involves. Expect
 #          test and coverage of a java-multimodule copy without core's tests
 #          to fail naming core, and test with ONLY=core, under each of the
 #          four switches enforcer.skip, .fail, .skipRules and .rules, and with
@@ -2858,30 +2860,112 @@ local_pom() {
 # pom_in DIR: stdin is DIR's pom.xml.
 pom_in() { mkdir -p "$1" && cat >"$1/pom.xml"; }
 
-# parent_read_agreement: the pinned Maven itself, offline with an empty local repository, reads a parent in the
-# project by the first path asked under the parent's coordinates as the child writes them (groupId, artifactId and
-# version) and looks it up in a repository for the same coordinates at another path, which is parent_check's rule.
-# On these seven layouts Maven and parent_check agree: where Maven's model reads every parent locally (no
-# "Non-resolvable parent POM"; it gets to the reactor) parent_check exits 0, and where it does not parent_check
-# exits 14 and prints "reaches the parent". The layouts: a module's parent reached by two paths one through a
-# symlink, with a module of one of them listed before and after (w1, w1swap), a parent reached at one depth by two
-# paths one through a link (palias), two files holding one parent's coordinates (twocopies), the same range asked of
-# two such files (vrpass), and one parent asked as 1 and as [1,2), by a link to the file (vrref) and by a second
-# file (vrmix). Uses $work/java-multimodule/.devkit, which the fixture loop links earlier.
+# has_all TEXT STRING...: TEXT holds every STRING.
+has_all() {
+  local string
+  for string in "${@:2}"; do [[ $1 == *"$string"* ]] || return; done
+}
+
+# parent_read_agreement: the pinned Maven itself, offline with an empty local repository, reads a parent by the first
+# path asked under the parent's coordinates as the child writes them (groupId, artifactId and version) and looks it up
+# in a repository for the same coordinates at another path, which is parent_check's rule. On these thirty-two layouts
+# Maven and parent_check agree: where Maven's model reads every parent locally (no "Non-resolvable parent POM"; it gets
+# to the reactor) parent_check exits 0, and where it does not parent_check exits 14. Per layout, wants holds the parts
+# of Maven's "Non-resolvable parent POM" lines that name the pom whose parent it looks up ("... for <pom>", after the
+# asked range where there is one) and, where Maven gets past that pom, the parent it then looks up ("<gav> (absent)"),
+# and keys those of parent_check's ERROR line that name the poms and the rule: a pom that "reaches the parent" (a parent
+# reached by two paths), one that "asks for the parent" and cannot read it there (a parent Maven skips, or one whose
+# range it cannot compare), or one whose <relativePath> "reaches" an outside pom, its chain inheriting a devkit
+# parent. The layouts: a module's parent reached by two paths one through a symlink, with a module of one of them listed
+# before and after (w1, w1swap), a parent reached at one depth by two paths one through a link (palias), two files
+# holding one parent's coordinates (twocopies), the same range asked of two such files (vrpass), and one parent asked as
+# 1 and as [1,2), by a link to the file (vrref) and by a second file (vrmix). Then, with Maven looking the parent up in
+# a repository: an empty relativePath beside the parent listed as a module (b1), a relativePath to a pom with other
+# coordinates (b2), a parent whose <version/> is empty (b3b), one asked by a relativePath reaching nothing before and
+# after another module reads it (b5, b5swap), a literal version that differs (litmis), a range excluding the version
+# (exrange), a parent version that is a property (propver) and a parent with an empty <groupId/> (emptygroup); and a
+# parent whose ${revision} is asked as ${revision}, which Maven reads locally (revision). Then a range whose bound holds
+# a no-break space, which Maven's trim keeps (nbsp), a parent whose <name> holds an HTML entity, which Maven resolves
+# (entity), a <relativePath> ending in /. beside the parent listed as a module (dotfile), a parent whose <groupId> or
+# <artifactId> is a property, which Maven compares as text (propgroup, propartifact), a range [1.0,2) of the version 1,
+# which Maven reads locally (zerorange), and a range [1,2) of the version 1.0-SNAPSHOT (snaprange). Last, outside the
+# project: the parent of one child in the project and of another at a copy outside it, in both module orders (outside2,
+# outside2swap), a parent outside the project that inherits devkit's parent (outsidedevkit), a range parent_check cannot
+# compare asked of such a parent (outsiderange), an outside parent whose own parent is an unlisted pom in the project
+# with an empty devkit relativePath (reenter), a parent asked at a project pom by one module and at an outside copy by
+# the outside parent of another, in both module orders (outsidetwo, outsidetwoswap), and an outside parent asking for
+# the root's coordinates with an empty relativePath (outsideholder). Uses $work/java-multimodule/.devkit, which the
+# fixture loop links earlier.
 parent_read_agreement() {
-  local dir=$work/parent-reads mvn layout name order out checked status want modules ask1 ask2 p2version
-  local up=../.devkit/java/parent/pom.xml
-  local -a listed
+  local dir=$work/parent-reads mvn layout name order out checked status modules ask1 ask2 p2version edit
+  local outside=$work/parent-reads-outside orel=../../parent-reads-outside up=../.devkit/java/parent/pom.xml
+  local bad="Non-resolvable parent POM" ask="m1/pom.xml asks for the parent devkit.fixture:p:" nbsp=$'\xc2\xa0'
+  local plain_p='<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>devkit.fixture</groupId><artifactId>p</artifactId><version>1</version><packaging>pom</packaging></project>'
+  local -a listed defs wants keys
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  for layout in "w1:a m" "w1swap:m a" "palias:m1 m2" "twocopies:m1 m2" "vrpass:m1 m2" "vrref:m1 m2" "vrmix:m1 m2"; do
-    name=${layout%%:*} order=${layout#*:} want="Non-resolvable parent POM"
-    rm -rf "$dir" "$dir.m2" && mkdir -p "$dir" "$dir.m2" &&
+  for layout in "w1:a m" "w1swap:m a" "palias:m1 m2" "twocopies:m1 m2" "vrpass:m1 m2" "vrref:m1 m2" "vrmix:m1 m2" \
+    "b1:m1 p" "b2:m1 p" "b3b:m1" "b5:m1 m2" "b5swap:m2 m1" "litmis:m1" "exrange:m1" "propver:m1" "emptygroup:m1" \
+    "revision:m1" "nbsp:m1" "entity:m1" "dotfile:m1 p" "propgroup:m1" "propartifact:m1" "zerorange:m1" "snaprange:m1" \
+    "outside2:m1 m2" "outside2swap:m2 m1" "outsidedevkit:m1" "outsiderange:m1" "reenter:m1" "outsidetwo:m1 m2" \
+    "outsidetwoswap:m2 m1" "outsideholder:m1"; do
+    name=${layout%%:*} order=${layout#*:} defs=() wants=("$bad for devkit.fixture:m1:1") keys=("$ask" "but Maven does not read it there")
+    rm -rf "$dir" "$dir.m2" "$outside" && mkdir -p "$dir" "$dir.m2" "$outside" &&
       ln -s "$work/java-multimodule/.devkit" "$dir/.devkit" || return
     read -ra listed <<<"$order"
     ask1=1 ask2=1 p2version=1
     case $name in
-      vrpass) ask1='[1,2)' ask2='[1,2)' p2version=1.5 ;;
-      vrref | vrmix) ask2='[1,2)' want= ;;
+      w1) wants=("$bad for devkit.fixture:a:1") keys=("x/alink/pom.xml (the pom file a/pom.xml) reaches the parent") ;;
+      w1swap) wants=("$bad for devkit.fixture:p:1" "$bad for devkit.fixture:a:1") keys=("x/alink/pom.xml (the pom file a/pom.xml) reaches the parent") ;;
+      palias | twocopies) wants=("$bad for devkit.fixture:m2:1") keys=("m2/pom.xml reaches the parent") ;;
+      vrpass)
+        ask1='[1,2)' ask2='[1,2)' p2version=1.5
+        wants=("$bad devkit.fixture:p:[1,2) for devkit.fixture:m2:1") keys=("m2/pom.xml reaches the parent")
+        ;;
+      vrref | vrmix) ask2='[1,2)' wants=() keys=() ;;
+      litmis) ask1=2 ;;
+      exrange) ask1='[2,3)' wants=("$bad devkit.fixture:p:[2,3) for devkit.fixture:m1:1") ;;
+      revision) ask1="\${revision}" defs=(-Drevision=1) wants=() keys=() ;;
+      nbsp)
+        ask1='[1&#160;,2)'
+        wants=("$bad devkit.fixture:p:[1$nbsp,2) for devkit.fixture:m1:1")
+        keys=("$ask" "but parent_check cannot tell whether Maven reads it there")
+        ;;
+      entity) wants=() keys=() ;;
+      snaprange)
+        ask1='[1,2)' p2version=1.0-SNAPSHOT
+        wants=("$bad devkit.fixture:p:[1,2) for devkit.fixture:m1:1")
+        keys=("$ask" "but parent_check cannot tell whether Maven reads it there")
+        ;;
+      zerorange) ask1='[1.0,2)' wants=() keys=() ;;
+      outside2) wants=("$bad for devkit.fixture:m2:1") keys=("m2/pom.xml reaches the parent") ;;
+      outside2swap) wants=("$bad for devkit.fixture:m1:1") keys=("m1/pom.xml reaches the parent") ;;
+      outsidedevkit)
+        wants=("$bad for devkit.fixture:q:1" "de.vptr.devkit:devkit-parent:pom:${tag#v} (absent)")
+        keys=("m1/pom.xml's <relativePath> for its parent devkit.fixture:q:1 reaches" "q/pom.xml, outside the project, which inherits a devkit parent")
+        ;;
+      outsiderange)
+        wants=("$bad for devkit.fixture:o:1" "de.vptr.devkit:devkit-parent:pom:${tag#v} (absent)")
+        keys=("m1/pom.xml's <relativePath> for its parent devkit.fixture:o:[1,2),[3,4) reaches" "o/pom.xml, outside the project, which inherits a devkit parent")
+        ;;
+      reenter)
+        wants=("$bad for devkit.fixture:q:1" "de.vptr.devkit:devkit-parent:pom:${tag#v} (absent)")
+        keys=("m1/pom.xml's <relativePath> for its parent devkit.fixture:o:1 reaches" "and q/pom.xml, which a <relativePath> on the chain reaches, inherits a devkit parent")
+        ;;
+      outsidetwo) wants=("$bad for devkit.fixture:o:1") keys=("o/pom.xml (on the chain from m2/pom.xml's <relativePath>) reaches the parent devkit.fixture:p:1 at" "and m1/pom.xml at p/pom.xml") ;;
+      outsidetwoswap) wants=("$bad for devkit.fixture:m1:1") keys=("o/pom.xml (on the chain from m2/pom.xml's <relativePath>) reaches the parent devkit.fixture:p:1 at" "and m1/pom.xml at p/pom.xml") ;;
+      outsideholder)
+        wants=("$bad for devkit.fixture:o:1" "devkit.fixture:root:pom:1 (absent)")
+        keys=("o/pom.xml (on the chain from m1/pom.xml's <relativePath>) asks for the parent devkit.fixture:root:1, which pom.xml holds in the project"
+          "(its <relativePath> is empty)")
+        ;;
+    esac
+    case $name in
+      b3b) edit='s|<version>1</version>|<version/>|' ;;
+      propver) edit="s|<version>1</version>|<version>\${pv}</version>|" ;;
+      emptygroup) edit='s|<groupId>devkit.fixture</groupId>|<groupId/>|' ;;
+      revision) edit="s|<version>1</version>|<version>\${revision}</version>|" ;;
+      propgroup) edit="s|<groupId>devkit.fixture</groupId>|<groupId>\${g}</groupId>|" ;;
+      propartifact) edit="s|<artifactId>p</artifactId>|<artifactId>\${a}</artifactId>|" ;;
     esac
     modules=$(printf '<module>%s</module>' "${listed[@]}")
     case $name in
@@ -2908,21 +2992,78 @@ parent_read_agreement() {
           local_pom m1 ../p/pom.xml p "$ask1" | pom_in "$dir/m1" &&
           local_pom m2 ../plink/pom.xml p "$ask2" | pom_in "$dir/m2" && ln -s p "$dir/plink" || return
         ;;
+      b1 | b2 | litmis | exrange | zerorange | nbsp | dotfile)
+        devkit_pom "$up" p '<packaging>pom</packaging>' | pom_in "$dir/p" || return
+        case $name in
+          b1) local_pom m1 '' p 1 | pom_in "$dir/m1" || return ;;
+          dotfile) local_pom m1 ../p/pom.xml/. p 1 | pom_in "$dir/m1" || return ;;
+          b2) local_pom m1 ../q/pom.xml p 1 | pom_in "$dir/m1" &&
+            devkit_pom "$up" q '<packaging>pom</packaging>' | pom_in "$dir/q" || return ;;
+          *) local_pom m1 ../p/pom.xml p "$ask1" | pom_in "$dir/m1" || return ;;
+        esac
+        ;;
+      entity)
+        devkit_pom "$up" p '<name>a&nbsp;b</name><packaging>pom</packaging>' | pom_in "$dir/p" &&
+          local_pom m1 ../p/pom.xml p 1 | pom_in "$dir/m1" || return
+        ;;
+      snaprange)
+        devkit_pom "$up" p '<packaging>pom</packaging>' | sed "s|<version>1</version>|<version>$p2version</version>|" |
+          pom_in "$dir/p" && local_pom m1 ../p/pom.xml p "$ask1" | pom_in "$dir/m1" || return
+        ;;
+      outside2 | outside2swap)
+        devkit_pom "$up" p '<packaging>pom</packaging>' | pom_in "$dir/p" &&
+          local_pom m1 ../p/pom.xml p 1 | pom_in "$dir/m1" &&
+          local_pom m2 "$orel/p/pom.xml" p 1 | pom_in "$dir/m2" && printf '%s\n' "$plain_p" | pom_in "$outside/p" || return
+        ;;
+      outsidedevkit)
+        devkit_pom .devkit/java/parent/pom.xml q '<packaging>pom</packaging>' | pom_in "$outside/q" &&
+          local_pom m1 "$orel/q/pom.xml" q 1 | pom_in "$dir/m1" || return
+        ;;
+      outsiderange)
+        devkit_pom .devkit/java/parent/pom.xml o '<packaging>pom</packaging>' | pom_in "$outside/o" &&
+          local_pom m1 "$orel/o/pom.xml" o '[1,2),[3,4)' | pom_in "$dir/m1" || return
+        ;;
+      reenter)
+        devkit_pom '' q '<packaging>pom</packaging>' | pom_in "$dir/q" &&
+          local_pom o ../../parent-reads/q/pom.xml q 1 | pom_in "$outside/o" &&
+          local_pom m1 "$orel/o/pom.xml" o 1 | pom_in "$dir/m1" || return
+        ;;
+      outsidetwo | outsidetwoswap)
+        devkit_pom "$up" p '<packaging>pom</packaging>' | pom_in "$dir/p" &&
+          local_pom m1 ../p/pom.xml p 1 | pom_in "$dir/m1" &&
+          local_pom m2 "$orel/o/pom.xml" o 1 | pom_in "$dir/m2" &&
+          local_pom o ../p/pom.xml p 1 | pom_in "$outside/o" && printf '%s\n' "$plain_p" | pom_in "$outside/p" || return
+        ;;
+      outsideholder)
+        local_pom o '' root 1 | pom_in "$outside/o" && local_pom m1 "$orel/o/pom.xml" o 1 | pom_in "$dir/m1" || return
+        ;;
+      b3b | propver | emptygroup | revision | propgroup | propartifact)
+        devkit_pom "$up" p '<properties><pv>1</pv><g>devkit.fixture</g><a>p</a></properties><packaging>pom</packaging>' |
+          sed -e "$edit" |
+          pom_in "$dir/p" && local_pom m1 ../p/pom.xml p "$ask1" | pom_in "$dir/m1" || return
+        ;;
+      b5 | b5swap)
+        devkit_pom "$up" p '<packaging>pom</packaging>' | pom_in "$dir/p" &&
+          local_pom m1 ../nowhere/pom.xml p 1 | pom_in "$dir/m1" &&
+          local_pom m2 ../p/pom.xml p 1 | pom_in "$dir/m2" || return
+        ;;
     esac
     devkit_pom "${up#../}" root "<packaging>pom</packaging><modules>$modules</modules>" >"$dir/pom.xml" || return
     printf '[devkit]\nversion = "%s"\n' "$tag" >"$dir/devkit.toml" || return
-    out=$(cd "$dir" && "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate 2>&1) || true
-    if [[ -n $want ]]; then
-      [[ $out == *"$want"* ]]
+    # Java writes stdout in the locale's charset, so under C or POSIX Maven would print nbsp's U+00A0 as '?'.
+    out=$(cd "$dir" && MAVEN_OPTS="${MAVEN_OPTS:+$MAVEN_OPTS }-Dstdout.encoding=UTF-8" "$mvn" -B -o \
+      ${defs[@]+"${defs[@]}"} -Dmaven.repo.local="$dir.m2" validate 2>&1) || true
+    if ((${#wants[@]})); then
+      has_all "$out" "${wants[@]}"
     else
-      [[ $out != *"Non-resolvable parent POM"* && $out == *"Reactor Build Order"* ]]
+      [[ $out != *"$bad"* && $out == *"Reactor Build Order"* ]]
     fi || {
       printf '%s\n%s: not the expected Maven model result\n' "$out" "$name"
       return 1
     }
     status=0
     checked=$(PROJECT_ROOT=$dir DEVKIT=$root python3 -I "$root/scripts/java/parent_check.py" 2>&1) || status=$?
-    if [[ $status != "$([[ -n $want ]] && echo 14 || echo 0)" || (-n $want && $checked != *"reaches the parent"*) ]]; then
+    if [[ $status != "$((${#wants[@]} ? 14 : 0))" ]] || ! has_all "$checked" ${keys[@]+"${keys[@]}"}; then
       printf 'Maven:\n%s\nparent_check (exit %s):\n%s\n%s: parent_check disagrees with Maven\n' \
         "$out" "$status" "$checked" "$name"
       return 1
@@ -2965,7 +3106,7 @@ java_part() {
     no_analysis_errors "$work/java-multimodule" core app
   check "parent: the pinned Maven and parent_check agree on whether devkit's parent resolves from six layouts, a real module directory, four behind a symlinked directory and a parent behind a symlinked relativePath" \
     symlinked_module_parent
-  check "parent: the pinned Maven's model and parent_check agree on whether a parent in the project is read locally, on seven layouts of one parent at one path or two" \
+  check "parent: the pinned Maven's model and parent_check agree on whether a parent is read locally, on thirty-two layouts of one parent at one path or two, in the project or outside it, or one that Maven skips, each naming the poms involved" \
     parent_read_agreement
   check "java-monolith: the parent's UTF-8 source and report encoding reach a fixture that sets neither" \
     source_encoding "$work/java-monolith"

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Tests for scripts/java/parent_check.py: per case, a temp project (pom.xml,
 # devkit.toml pinned to devkit's parent version, optionally modules and other
-# in-project poms, some behind symlinks), fresh or the previous case's with one
-# pom rewritten, checked against this checkout's java/parent/pom.xml, or
-# against a copy declaring another version, or against a fake devkit tree with
-# derived parent POMs. No Maven, no network. Prints PASS/FAIL per case.
+# poms, in the project or outside it, some behind symlinks), fresh or the
+# previous case's with one pom rewritten, checked against this checkout's
+# java/parent/pom.xml, or against a copy declaring another version, or against
+# a fake devkit tree with derived parent POMs. No Maven, no network. Prints
+# PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -58,13 +59,17 @@ fake_release() {
     '<vaadin.version>1</vaadin.version><vaadin.node.version>1</vaadin.node.version>'
 }
 
-# list_module PATH...: list the modules PATH... in one <modules> block of the root pom (their poms are written by pom_at);
-# its sed treats &, | and \ specially, so a case escapes them
+# root_append XML: XML at the end of the root pom; its sed treats &, | and \ specially, so a case escapes them
+root_append() {
+  sed "s|</project>|$1</project>|" "$proj/pom.xml" >"$proj/pom.xml.new"
+  mv "$proj/pom.xml.new" "$proj/pom.xml"
+}
+# list_module PATH...: list the modules PATH... in one <modules> block of the root pom (their poms are written by pom_at),
+# escaped as for root_append
 list_module() {
   local modules='' path
   for path in "$@"; do modules+="<module>$path</module>"; done
-  sed "s|</project>|<modules>$modules</modules></project>|" "$proj/pom.xml" >"$proj/pom.xml.new"
-  mv "$proj/pom.xml.new" "$proj/pom.xml"
+  root_append "<modules>$modules</modules>"
 }
 # pom_at DIR BODY: the pom of DIR below the project, whatever lists or inherits it
 pom_at() {
@@ -143,6 +148,9 @@ project "$(parent "$version" ../pom.xml)$own"
 expect "another relativePath fails" 14 "makes Maven look de.vptr.devkit:devkit-parent up in remote repositories"
 project "$(parent "$version" "")$own"
 expect "an empty relativePath fails" 14 "not empty or absent"
+project "<parent><groupId>de.vptr.devkit</groupId><artifactId>devkit-parent</artifactId><p:version xmlns:p=\"http://maven.apache.org/POM/4.0.0\">$version</p:version><relativePath>.devkit/java/parent/pom.xml</relativePath></parent>$own"
+expect "a prefixed <version> of the devkit parent is none to Maven, and is named so, not as None" 14 \
+  "inherits de.vptr.devkit:devkit-parent with no <version>, but devkit.toml pins v$version"
 project "$(parent 0.0.0)$own"
 expect "a parent version off the pin fails" 14 "but devkit.toml pins v$version; set <parent><version>$version</version>"
 # shellcheck disable=SC2016 # a literal Maven property
@@ -203,7 +211,7 @@ ln -s ../real/deep/mid "$proj/sub/lnk"
 expect "an unlisted parent reached through a symlinked relativePath, on devkit's parent by its real path, fails" 14 \
   "sub/lnk/pom.xml lies in or below a symlinked directory"
 parents="reaches the parent my.app:"
-first="when both are built, Maven reads it locally by the first of these paths only"
+first="when both are built, Maven reads it locally by the first of these paths only and looks it up"
 for order in "a m" "m a"; do
   project "$(parent)$own"
   # shellcheck disable=SC2086 # the order is two words
@@ -339,6 +347,10 @@ ln -s c "$proj/a/c"
 pom_at z/c "$mid"
 expect "a relativePath through a symlink loop fails, naming it, with no traceback, before the pom is read" 14 "a/c/pom.xml: "
 project "$(parent)$own"
+list_module loop
+ln -s loop "$proj/loop"
+expect "a module that is a symlink to itself fails where the file system cannot stat it, naming it" 14 "cannot read loop: "
+project "$(parent)$own"
 module "$(parent)$own"
 expect "a module inheriting devkit's parent by the root's path fails" 14 \
   "app-api/pom.xml's <parent><relativePath> must be $mpath, not .devkit/java/parent/pom.xml"
@@ -369,14 +381,266 @@ pom_at group "<groupId>my.app</groupId><artifactId>group</artifactId>$hook"
 expect "an unlisted pom a module reaches by the default ../pom.xml is checked" 14 \
   "<devkit.pmd.ruleset> in group/pom.xml $hooked"
 pom_at group/app "$(other_parent my.app group '<relativePath/>')<artifactId>app</artifactId>"
-expect "the same layout with an empty relativePath passes, as nothing is walked" 0 "$passed"
+expect "the same layout with an empty relativePath passes when nothing reaches the parent: an accepted limit" 0 "$passed"
 pom_at group/app "$(other_parent my.app other '<relativePath>..</relativePath>')<artifactId>app</artifactId>"
 expect "a relativePath to a pom with other coordinates passes" 0 "$passed"
 pom_at group/app "$(other_parent my.app group '<relativePath>../../../outside/pom.xml</relativePath>')<artifactId>app</artifactId>"
 mkdir -p "$work/outside"
 printf '<project>%s</project>\n' "<groupId>my.app</groupId><artifactId>group</artifactId>$hook" >"$work/outside/pom.xml"
-expect "a relativePath that leaves the project passes, whatever the pom there holds" 0 "$passed"
+expect "a relativePath that leaves the project for a pom Maven reads as the parent passes, its hook not walked" 0 "$passed"
 rm -rf "$work/outside"
+pom_at group/app "$(other_parent my.app group '<relativePath/>')<artifactId>app</artifactId>"
+pom_at group "<groupId>my.app</groupId><artifactId>group</artifactId>"
+list_module group
+expect "the same layout with the parent listed as a module fails, Maven looking it up in a repository" 14 \
+  "group/app/pom.xml asks for the parent my.app:group:1, which group/pom.xml holds in the project, but Maven does not read it there (its <relativePath> is empty)"
+pom_at group/app "$(other_parent my.app group '<relativePath>../../../outside/pom.xml</relativePath>')<artifactId>app</artifactId>"
+mkdir -p "$work/outside"
+printf '<project>%s</project>\n' "<groupId>my.app</groupId><artifactId>group</artifactId>" >"$work/outside/pom.xml"
+expect "a relativePath that leaves the project for a pom Maven reads as the parent passes, though a project pom holds it" 0 "$passed"
+printf '<project>%s</project>\n' "<groupId>my.app</groupId><artifactId>other</artifactId>" >"$work/outside/pom.xml"
+expect "a relativePath that leaves the project for a pom with other coordinates fails, a project pom holding the parent" 14 \
+  "but Maven does not read it there (it is my.app:other, not the asked my.app:group); its <relativePath> reaches $work/outside/pom.xml, outside the project"
+printf '<project>%s</project>\n' "<groupId>my.app</groupId><artifactId>group</artifactId><version>2</version>" >"$work/outside/pom.xml"
+expect "a relativePath that leaves the project for the parent's pom of another version fails" 14 \
+  "(its version is 2, not the asked 1); its <relativePath> reaches $work/outside/pom.xml, outside the project"
+rm -rf "$work/outside"
+# An outside parent Maven reads is followed along its own outside <parent>s: one inheriting a devkit parent is refused,
+# parent_check not knowing which devkit copy Maven reads from there.
+via_outside='<relativePath>../../outside/pom.xml</relativePath>'
+outside_pom() { # DIR BODY
+  mkdir -p "$work/$1"
+  printf '<project>%s</project>\n' "$2" >"$work/$1/pom.xml"
+}
+fixture_via_link='<relativePath>../.devkit/tests/fixtures/java-monolith/pom.xml</relativePath>'
+project "$(parent)$own"
+ln -s "$root" "$proj/.devkit"
+# shellcheck disable=SC2016 # a literal Maven property
+module "$(other_parent devkit.fixture java-monolith "$fixture_via_link" '${revision}')<artifactId>app-api</artifactId>"
+expect "a parent that is devkit's own test fixture, reached through .devkit, fails on the groupId of its parent alone" 14 \
+  "app-api/pom.xml's <relativePath> for its parent devkit.fixture:java-monolith:\${revision} reaches .devkit/tests/fixtures/java-monolith/pom.xml, outside the project, which inherits a devkit parent: "
+project "$(parent)$own"
+module "$(other_parent devkit.fixture p "$via_outside")<artifactId>app-api</artifactId>"
+outside_pom outside "$(parent 1 .devkit/java/parent/pom.xml)<groupId>devkit.fixture</groupId><artifactId>p</artifactId>"
+expect "an outside parent that inherits a devkit parent fails, naming the project pom and the outside pom once" 14 \
+  "app-api/pom.xml's <relativePath> for its parent devkit.fixture:p:1 reaches $work/outside/pom.xml, outside the project, which inherits a devkit parent: parent_check reads no pom outside the project for the rules on a project pom's content and cannot tell which devkit copy Maven reads through one, so it refuses every such chain, one that comes back into the project included; inherit devkit's parent through the project's own .devkit/java/parent/pom.xml, with no pom outside the project in between."
+outside_pom outside "$(other_parent devkit.fixture q '<relativePath>../outside2/pom.xml</relativePath>')<groupId>devkit.fixture</groupId><artifactId>p</artifactId>"
+outside_pom outside2 "<groupId>devkit.fixture</groupId><artifactId>q</artifactId><version>1</version>"
+expect "an outside parent whose own outside parent has no devkit parent passes" 0 "$passed"
+outside_pom outside2 "$(parent 1 .devkit/java/parent/pom.xml)<groupId>devkit.fixture</groupId><artifactId>q</artifactId><version>1</version>"
+expect "an outside parent whose own outside parent inherits a devkit parent fails, naming that pom" 14 \
+  "reaches $work/outside/pom.xml, outside the project, and $work/outside2/pom.xml, which a <relativePath> on the chain reaches, inherits a devkit parent"
+outside_pom outside2 "$(other_parent devkit.fixture p '<relativePath>../outside/pom.xml</relativePath>')<groupId>devkit.fixture</groupId><artifactId>q</artifactId><version>1</version>"
+expect "outside parents that inherit one another in a cycle, with no devkit parent, pass" 0 "$passed"
+printf '<!DOCTYPE project><project/>\n' >"$work/outside/pom.xml"
+way_out="fix that pom, or point app-api/pom.xml's <relativePath> at a pom in the project."
+expect "an outside parent with a DOCTYPE fails, naming the way out" 14 \
+  "$work/outside/pom.xml declares a DOCTYPE, whose entities and attribute defaults Maven does not apply; $way_out"
+printf '<project' >"$work/outside/pom.xml"
+expect "an outside parent that is malformed XML fails, naming the project pom and the way out" 14 \
+  "app-api/pom.xml's <relativePath> for its parent devkit.fixture:p:1 reaches $work/outside/pom.xml, outside the project: cannot read $work/outside/pom.xml: "
+expect "an outside parent that is malformed XML fails, naming the way out" 14 "; $way_out"
+printf '<project>&bogus;</project>\n' >"$work/outside/pom.xml"
+expect "an outside parent with an undefined entity fails, naming the way out" 14 \
+  "cannot read $work/outside/pom.xml: the entity &bogus; is undefined; $way_out"
+rm -rf "$work/outside" "$work/outside2"
+p_gav='<groupId>devkit.fixture</groupId><artifactId>p</artifactId><version>1</version>'
+q_gav='<groupId>devkit.fixture</groupId><artifactId>q</artifactId><version>1</version>'
+outside_rel() { printf '<relativePath>../%s/pom.xml</relativePath>' "$1"; }
+# via_outside_p [VERSION]: a project whose module app-api asks devkit.fixture:p at VERSION (1) from the pom outside
+via_outside_p() {
+  project "$(parent)$own"
+  module "$(other_parent devkit.fixture p "$via_outside" "${1-}")<artifactId>app-api</artifactId>"
+}
+no_tell="parent_check cannot tell whether Maven reads it there (it compares no range like [1,2),[3,4) with the version 1)"
+via_outside_p '[1,2),[3,4)'
+outside_pom outside "$(parent 1 .devkit/java/parent/pom.xml)$p_gav"
+inherits_here="outside the project, which inherits a devkit parent: parent_check reads no pom"
+expect "a range parent_check cannot compare, asked of an outside pom that inherits a devkit parent, fails on that parent" 14 "$inherits_here"
+outside_pom outside "$p_gav"
+expect "a range parent_check cannot compare, asked of an outside pom that inherits nothing, no project pom holding it, passes" 0 "$passed"
+list_module p
+pom_at p "$p_gav"
+expect "the same outside pom, its coordinates held by a project pom, fails, naming the holder" 14 \
+  "app-api/pom.xml asks for the parent devkit.fixture:p:[1,2),[3,4), which p/pom.xml holds in the project, but $no_tell; its <relativePath> reaches $work/outside/pom.xml, outside the project: if Maven skips it, a copy Maven looks up in a repository can look a devkit parent up remotely; point the <relativePath> at p/pom.xml and ask for the version it declares as a literal."
+via_outside_p
+outside_pom outside "$(other_parent devkit.fixture q "$(outside_rel outside2)" '[1,2),[3,4)')$p_gav"
+outside_pom outside2 "$q_gav"
+expect "a range parent_check cannot compare, asked by an outside pom of the next outside pom, no project pom holding it, passes" 0 "$passed"
+outside_pom outside2 "$(parent 1 .devkit/java/parent/pom.xml)$q_gav"
+expect "the same next outside pom, inheriting a devkit parent, fails on that parent, naming it" 14 \
+  "and $work/outside2/pom.xml, which a <relativePath> on the chain reaches, inherits a devkit parent: "
+# A chain hop whose range parent_check cannot compare is followed as if Maven reads it, and refused where a project pom
+# holds its coordinates, since Maven may skip it and look a copy up in a repository.
+unclear_q='[1,2),[3,4)'
+lookup_tail="Maven looks up in a repository can look a devkit parent up remotely"
+lookup="a copy $lookup_tail"
+via_outside_p
+outside_pom outside "$(other_parent devkit.fixture q "$(outside_rel outside2)" "$unclear_q")$p_gav"
+outside_pom outside2 "$q_gav"
+list_module q
+pom_at q "$q_gav"
+expect "a chain hop with a range parent_check cannot compare, its coordinates held by a project pom, fails, naming the pom it is reached from" 14 \
+  "$work/outside/pom.xml (on the chain from app-api/pom.xml's <relativePath>) asks for the parent devkit.fixture:q:$unclear_q, which q/pom.xml holds in the project, but parent_check cannot tell"
+expect "that chain hop is refused as a copy Maven may look up, with the project pom's way out too" 14 \
+  "if Maven skips it, a copy $lookup_tail; point the <relativePath> at q/pom.xml and ask for the version it declares as a literal; or point app-api/pom.xml's <relativePath> at a pom in the project."
+# The same hop back into the project, at an unlisted pom: the pom itself holds the coordinates, so the way out is its
+# version.
+via_outside_p
+outside_pom outside "$(other_parent devkit.fixture q '<relativePath>../proj/q/pom.xml</relativePath>' "$unclear_q")$p_gav"
+pom_at q "$q_gav"
+expect "an unclear range asked of an unlisted pom in the project, from an outside pom, fails, naming the pom itself" 14 \
+  "which q/pom.xml holds in the project, but parent_check cannot tell"
+expect "that refusal asks for the version as a literal, and gives the project pom's way out too" 14 \
+  "$lookup_tail; ask for the version it declares as a literal; or point app-api/pom.xml's <relativePath> at a pom in the project."
+rm -rf "$work/outside" "$work/outside2"
+# One unclear range asked at two files: Maven may read the first only and look the other up.
+project "$(parent)$own"
+list_module m1 m2
+for n in 1 2; do
+  pom_at "m$n" "$(other_parent devkit.fixture o "<relativePath>../../outside$n/pom.xml</relativePath>" "$unclear_q")<artifactId>m$n</artifactId>"
+  outside_pom "outside$n" "<groupId>devkit.fixture</groupId><artifactId>o</artifactId><version>1</version>"
+done
+expect "an unclear range asked at two files fails, Maven reading the first only, if at all" 14 \
+  "reaches the parent devkit.fixture:o:$unclear_q at"
+expect "an unclear range asked at two files names the doubt" 14 \
+  "by the first of these paths only, if at all, and looks it up"
+rm -rf "$work/outside1" "$work/outside2"
+# Only the first edge unclear: m1, walked first, asks at a file whose version the range cannot be compared with, m2 at
+# one inside it.
+project "$(parent)$own"
+list_module m1 m2
+for n in 1 2; do
+  pom_at "m$n" "$(other_parent devkit.fixture o "<relativePath>../../outside$n/pom.xml</relativePath>" '[1,2)')<artifactId>m$n</artifactId>"
+done
+outside_pom outside1 "<groupId>devkit.fixture</groupId><artifactId>o</artifactId><version>1.0-SNAPSHOT</version>"
+outside_pom outside2 "<groupId>devkit.fixture</groupId><artifactId>o</artifactId><version>1</version>"
+expect "a range unclear at the first file only and clear at the second, asked at both, names the doubt" 14 \
+  "by the first of these paths only, if at all, and looks it up"
+rm -rf "$work/outside1" "$work/outside2"
+# R2: a chain that comes back into the project is refused at the first pom of it inheriting a devkit parent, listed or not.
+via_outside_p
+pom_at q "$(parent "$version" "$mpath")$q_gav"
+outside_pom outside "$(other_parent devkit.fixture q '<relativePath>../proj/q/pom.xml</relativePath>')$p_gav"
+inherits_devkit="which a <relativePath> on the chain reaches, inherits a devkit parent: "
+expect "an outside parent whose parent is an unlisted pom in the project inheriting devkit's parent, correctly, fails, naming it" 14 \
+  "app-api/pom.xml's <relativePath> for its parent devkit.fixture:p:1 reaches $work/outside/pom.xml, outside the project, and q/pom.xml, $inherits_devkit"
+outside_pom outside "$(other_parent my.app my-app '<relativePath>../proj/pom.xml</relativePath>' "$version")$p_gav"
+expect "an outside parent whose parent is the root pom fails too, though the root reads devkit's parent from the project's own .devkit (an over-refusal)" 14 \
+  "and pom.xml, $inherits_devkit"
+outside_pom outside "$(other_parent devkit.fixture q '<relativePath>../proj/q/pom.xml</relativePath>')$p_gav"
+pom_at q "$(other_parent devkit.fixture r '<relativePath>../../outside2/pom.xml</relativePath>')$q_gav"
+outside_pom outside2 "$(parent 1 .devkit/java/parent/pom.xml)<groupId>devkit.fixture</groupId><artifactId>r</artifactId><version>1</version>"
+expect "an outside parent, a pom in the project with no devkit parent and another outside pom that inherits one fail, naming the last" 14 \
+  "outside the project, and $work/outside2/pom.xml, $inherits_devkit"
+rm -rf "$work/outside" "$work/outside2"
+# R3 and R4: the parents of the chain poms are read like those of the project's.
+for order in "m1 m2" "m2 m1"; do
+  project "$(parent)$own"
+  # shellcheck disable=SC2086 # the order is two words
+  list_module $order
+  pom_at q "$(parent "$version" "$mpath")$q_gav"
+  pom_at m1 "$(other_parent devkit.fixture q '<relativePath>../q/pom.xml</relativePath>')<artifactId>m1</artifactId>"
+  pom_at m2 "$(other_parent devkit.fixture p '<relativePath>../../outside/pom.xml</relativePath>')<artifactId>m2</artifactId>"
+  outside_pom outside "$(other_parent devkit.fixture q "$(outside_rel outside2)")$p_gav"
+  outside_pom outside2 "$q_gav"
+  expect "a parent asked at a project pom by one module and at an outside copy by the parent of another fails, modules '$order'" 14 \
+    "reaches the parent devkit.fixture:q:1 at"
+  rm -rf "$work/outside" "$work/outside2"
+done
+via_outside_root() { # RELATIVE-PATH-XML [VERSION]: the outside parent asks the root's coordinates (the root has version 1)
+  project "$(parent)$own<version>1</version>"
+  module "$(other_parent devkit.fixture p "$via_outside")<artifactId>app-api</artifactId>"
+  outside_pom outside "$(other_parent my.app my-app "$1" "${2-}")$p_gav"
+}
+holds_root="$work/outside/pom.xml (on the chain from app-api/pom.xml's <relativePath>) asks for the parent my.app:my-app:"
+via_outside_root '<relativePath/>'
+expect "an outside parent asking for the root's coordinates with an empty relativePath fails, naming the root and the project pom" 14 \
+  "${holds_root}1, which pom.xml holds in the project, but Maven does not read it there (its <relativePath> is empty): a copy Maven looks up in a repository can look a devkit parent up remotely; point the <relativePath> at pom.xml and ask for the version it declares as a literal; or point app-api/pom.xml's <relativePath> at a pom in the project."
+via_outside_root "<relativePath>../proj/pom.xml</relativePath>" 2
+expect "an outside parent asking for the root's coordinates at another version fails" 14 \
+  "${holds_root}2, which pom.xml holds in the project, but Maven does not read it there (its version is 1, not the asked 2)"
+via_outside_root "$(outside_rel nowhere)"
+expect "an outside parent asking for the root's coordinates by a path that reaches nothing fails" 14 \
+  "${holds_root}1, which pom.xml holds in the project, but Maven does not read it there (its <relativePath> '../nowhere/pom.xml' reaches no pom)"
+# R35: a chain hop Maven does not read, whose parent no project pom holds, is a foreign parent.
+via_outside_p
+outside_pom outside "$(other_parent org.example foreign "$(outside_rel outside2)")$p_gav"
+outside_pom outside2 "<groupId>org.example</groupId><artifactId>foreign</artifactId><version>2</version>"
+expect "an outside parent whose own parent Maven skips for another version, held by no project pom, passes" 0 "$passed"
+outside_pom outside "$(other_parent org.example foreign "$(outside_rel nowhere)")$p_gav"
+expect "an outside parent whose own relativePath reaches nothing, the parent held by no project pom, passes" 0 "$passed"
+# R6: a pom further up the chain that cannot be read names the project pom to change.
+via_outside_p
+outside_pom outside "$(other_parent devkit.fixture q "$(outside_rel outside2)")$p_gav"
+mkdir -p "$work/outside2"
+printf '<project' >"$work/outside2/pom.xml"
+expect "an outside parent's outside parent that is malformed XML fails, naming the project pom, the chain and the way out" 14 \
+  "app-api/pom.xml's <relativePath> for its parent devkit.fixture:p:1 reaches $work/outside/pom.xml, outside the project, and a <relativePath> on the chain reaches $work/outside2/pom.xml: cannot read $work/outside2/pom.xml: "
+expect "an outside parent's outside parent that is malformed XML fails, naming the way out" 14 "; $way_out"
+rm -rf "$work/outside" "$work/outside2"
+# Two paths to one parent, one of them outside the project, are two files whichever way: Maven reads the parent locally
+# by the first child's only.
+two_paths() { # CHILD-PATH...: modules m1, m2... each asking devkit.fixture:p:1 by its path
+  local n=0 path
+  project "$(parent)$own"
+  for path in "$@"; do
+    n=$((n + 1))
+    pom_at "m$n" "$(other_parent devkit.fixture p "<relativePath>$path</relativePath>")<artifactId>m$n</artifactId>"
+  done
+  list_module $(seq -f 'm%g' 1 $#)
+}
+pom_at_outside() { outside_pom "$1" "$p_gav"; }
+pom_at_outside outside
+pom_at_outside outside3
+two_paths ../p/pom.xml ../../outside/pom.xml
+pom_at p "$p_gav"
+expect "a parent asked at a project pom by one child and at a copy outside the project by another fails" 14 \
+  "reaches the parent devkit.fixture:p:1 at"
+two_paths ../../outside/pom.xml ../p/pom.xml
+pom_at p "$p_gav"
+expect "the same two children in the other order fail too" 14 "reaches the parent devkit.fixture:p:1 at"
+two_paths ../../outside/pom.xml ../../outside3/pom.xml
+expect "a parent asked at two different files outside the project fails" 14 "reaches the parent devkit.fixture:p:1 at"
+two_paths ../../outside/pom.xml ../../outside/pom.xml
+expect "a parent asked twice at one file outside the project passes" 0 "$passed"
+two_paths ../../outside/pom.xml
+expect "a child asking a parent at a copy outside the project alone passes" 0 "$passed"
+two_paths ../p/pom.xml
+pom_at p "$p_gav"
+expect "a child asking a parent at a project pom alone passes" 0 "$passed"
+rm -rf "$work/outside" "$work/outside3"
+# A groupId or artifactId written with ${ is compared by Maven as text, so Maven skips the pom: it holds the parent
+# whenever the other coordinate matches.
+p_by_path() { # P-BODY: a module asking devkit.fixture:p:1 at ../p/pom.xml, where p is BODY
+  project "$(parent)$own"
+  module "$(other_parent devkit.fixture p '<relativePath>../p/pom.xml</relativePath>')<artifactId>app-api</artifactId>"
+  pom_at p "$1"
+}
+write_p="; write the groupId and artifactId of p/pom.xml literally."
+p_skipped='which p/pom.xml holds in the project, but Maven does not read it there'
+# shellcheck disable=SC2016 # literal Maven properties
+{
+  p_by_path '<groupId>${g}</groupId><artifactId>p</artifactId><version>1</version><properties><g>devkit.fixture</g></properties>'
+  expect "a parent whose groupId is a property holds the asked parent and is skipped" 14 "$p_skipped (it is \${g}:p, not the asked devkit.fixture:p): $lookup$write_p"
+  p_by_path "$(other_parent org.x y '<relativePath/>')"'<groupId>${project.parent.groupId}</groupId><artifactId>p</artifactId>'
+  expect "a parent whose groupId is its parent's, written as a property, fails" 14 "$p_skipped (it is \${project.parent.groupId}:p, not the asked devkit.fixture:p): $lookup$write_p"
+  p_by_path '<groupId>devkit.fixture</groupId><artifactId>${a}</artifactId><version>1</version><properties><a>p</a></properties>'
+  expect "a parent whose artifactId is a property holds the asked parent and is skipped" 14 "$p_skipped (it is devkit.fixture:\${a}, not the asked devkit.fixture:p): $lookup$write_p"
+  p_by_path '<groupId>other</groupId><artifactId>${a}</artifactId><version>1</version><properties><a>p</a></properties>'
+  expect "a parent whose artifactId is a property but whose groupId differs holds nothing and passes" 0 "$passed"
+}
+# The way out follows the pom the path is pointed at: one Maven would skip too is asked to be written out.
+project "$(parent)$own"
+module "$(other_parent devkit.fixture p '<relativePath/>')<artifactId>app-api</artifactId>"
+list_module p
+# shellcheck disable=SC2016 # literal Maven properties
+pom_at p '<groupId>${g}</groupId><artifactId>p</artifactId><version>1</version><properties><g>devkit.fixture</g></properties>'
+expect "an empty relativePath, the holder a listed pom with a property groupId, is told to write its coordinates" 14 \
+  "point the <relativePath> at p/pom.xml and write its groupId and artifactId literally."
+pom_at p '<groupId>devkit.fixture</groupId><artifactId>p</artifactId><version/>'
+expect "an empty relativePath, the holder a listed pom with an empty version, is told to give it a version" 14 \
+  "point the <relativePath> at p/pom.xml, give it a version and ask for it as a literal."
 project "$(parent)$own"
 module "$(other_parent org.example foreign)$own"
 expect "a module whose parent is a foreign pom passes" 0 "$passed"
@@ -408,25 +672,29 @@ pom_at mid "$mid$hook"
 expect "a relativePath with backslashes is read as a separator and walked" 14 "in mid/pom.xml $hooked"
 module_on_mid "<relativePath>$proj/mid/pom.xml</relativePath>"
 pom_at mid "$mid$hook"
-expect "an absolute relativePath is appended to the module's directory, so it reaches nothing and passes" 0 "$passed"
+expect "an absolute relativePath is appended to the module's directory, so it reaches nothing, and the unlisted parent passes: an accepted limit" 0 "$passed"
 module_on_mid '<relativePath>&#160;../mid/pom.xml</relativePath>'
 pom_at mid "$mid$hook"
-expect "an in-project relativePath with a leading no-break space reaches nothing, Maven keeping it, and is not walked" 0 "$passed"
+expect "an in-project relativePath with a leading no-break space reaches nothing, Maven keeping it, and the unlisted parent passes: an accepted limit" 0 "$passed"
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
 pom_at mid "$mid<version>2</version>$hook"
-expect "a parent whose literal version differs from the one asked for is not walked" 0 "$passed"
+expect "a parent whose literal version differs from the one asked for is not read by Maven, and fails" 14 \
+  "app-api/pom.xml asks for the parent my.app:mid:1, which mid/pom.xml holds in the project, but Maven does not read it there (its version is 2, not the asked 1)"
 pom_at mid "$(other_parent my.app my-app '' 2)$mid$hook"
-expect "a candidate without a version takes its <parent>'s, and is not walked when that differs" 0 "$passed"
+expect "a candidate without a version takes its <parent>'s, and fails when that differs" 14 \
+  "mid/pom.xml holds in the project, but Maven does not read it there (its version is 2, not the asked 1)"
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>' '[1,2)'
 pom_at mid "$mid<version>1</version>$hook"
 expect "a parent version range that includes the candidate's version is walked" 14 "in mid/pom.xml $hooked"
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>' 1
+root_append '<version>1</version>'
 pom_at mid "$(other_parent my.app my-app)$mid$hook"
 expect "a candidate without a version takes its <parent>'s, and is walked when it matches" 14 "in mid/pom.xml $hooked"
 module_on_mid '<relativePath>../mid</relativePath>' 1
 pom_at mid "$mid$hook"
 expect "a relativePath naming a directory reaches its pom.xml, which is walked" 14 "in mid/pom.xml $hooked"
 module_on_mid '<relativePath>../mid/pom.xml</relativePath>' 1
+root_append '<version>1</version>'
 pom_at mid "$(other_parent my.app my-app '<relativePath>../pom.xml</relativePath>')<artifactId>mid</artifactId>$hook"
 expect "a candidate without a groupId takes its <parent>'s, and is walked when it matches" 14 "in mid/pom.xml $hooked"
 project "$(parent)$own"
@@ -435,6 +703,96 @@ pom_at mid "$mid$hook"
 expect "a <parent> without a groupId is not walked" 0 "$passed"
 pom_at mid "<artifactId>mid</artifactId>$hook"
 expect "a <parent> without a groupId does not match a candidate without one either" 0 "$passed"
+pom_at app-api "<parent><groupId>my.app</groupId><artifactId>mid</artifactId><relativePath>../mid/pom.xml</relativePath></parent><artifactId>app-api</artifactId>"
+pom_at mid "$mid<version>2</version>$hook"
+expect "a <parent> without a version is read as the pom it reaches, whatever that pom's version (Maven fails the build on it)" 14 \
+  "in mid/pom.xml $hooked"
+# A parent in the project that Maven does not read there is looked up in a repository (#319): the child is refused when
+# a pom of the project holds the parent's groupId and artifactId.
+skips='but Maven does not read it there'
+mid_gav='app-api/pom.xml asks for the parent my.app:mid:1, which mid/pom.xml holds in the project, '
+module_on_mid '<relativePath/>'
+list_module mid
+pom_at mid "$mid<version>1</version>"
+expect "an empty relativePath asking for a parent the project holds fails" 14 \
+  "$mid_gav$skips (its <relativePath> is empty)"
+module_on_mid '<relativePath>../other/pom.xml</relativePath>'
+list_module mid
+pom_at mid "$mid<version>1</version>"
+pom_at other "<groupId>my.app</groupId><artifactId>other</artifactId><version>1</version>"
+expect "a relativePath to a pom with other coordinates, the parent held elsewhere in the project, fails" 14 \
+  "$mid_gav$skips (its <relativePath> reaches other/pom.xml, with other coordinates)"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
+pom_at mid "$mid<version/>"
+expect "a parent whose <version/> is empty, not listed as a module, fails" 14 "$mid_gav$skips (its version is empty, not the asked 1): $lookup; give mid/pom.xml a version and ask for it as a literal."
+list_module mid
+expect "a parent whose <version/> is empty, listed as a module, fails too, though Maven fails loudly" 14 \
+  "$mid_gav$skips (its version is empty, not the asked 1)"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "\${v}"
+pom_at mid "$mid<version>1</version>"
+expect "a parent asked as a property, of a literal version, fails, though Maven fails loudly" 14 \
+  "$skips (its version is 1, not the asked \${v})"
+for order in "m1 m2" "m2 m1"; do
+  project "$(parent)$own"
+  # shellcheck disable=SC2086 # the order is two words
+  list_module $order
+  pom_at m1 "$(other_parent my.app mid '<relativePath>../nowhere/pom.xml</relativePath>')<artifactId>m1</artifactId>"
+  pom_at m2 "$(other_parent my.app mid '<relativePath>../mid/pom.xml</relativePath>')<artifactId>m2</artifactId>"
+  pom_at mid "$mid<version>1</version>"
+  expect "a module asking for a parent by a relativePath that reaches nothing fails, another reading it, modules '$order'" 14 \
+    "m1/pom.xml asks for the parent my.app:mid:1, which mid/pom.xml holds in the project, $skips (its <relativePath> '../nowhere/pom.xml' reaches no pom)"
+done
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' '[2,3)'
+pom_at mid "$mid<version>1</version>"
+expect "a parent version range that excludes the candidate's version fails" 14 "$skips (its version 1 is outside [2,3))"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>'
+pom_at mid "$mid<version>\${v}</version>"
+expect "a parent whose version is a property, asked as a literal, fails" 14 "$mid_gav$skips (its version is \${v}, not the asked 1)"
+pom_at mid "<groupId/><artifactId>mid</artifactId><version>1</version>"
+expect "a parent with an empty <groupId/> fails" 14 "$mid_gav$skips (it is empty:mid, not the asked my.app:mid): $lookup; write the groupId and artifactId of mid/pom.xml literally."
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "\${revision}"
+pom_at mid "$mid<version>\${revision}</version>"
+expect "\${revision} asked of a parent that holds \${revision} is read locally and passes" 0 "$passed"
+pom_at mid "$mid<version>\${revision}</version>$hook"
+expect "\${revision} asked of a parent that holds \${revision} is walked" 14 "in mid/pom.xml $hooked"
+for range in '[1.0,2)' '(,1]' '[1,)' '[,]' '(,)' '[1.0.0]'; do
+  module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$range"
+  pom_at mid "$mid<version>1</version>$hook"
+  expect "the version range $range contains a parent's version 1 and is walked" 14 "in mid/pom.xml $hooked"
+done
+for range in '(1,2)' '[1.0.1,2)' '(,1)' '[1.1]'; do
+  module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$range"
+  pom_at mid "$mid<version>1</version>"
+  expect "the version range $range excludes a parent's version 1 and fails" 14 "$skips (its version 1 is outside $range)"
+done
+for pair in '[1,2),[3,4)|1' '[1,2)|1.0-SNAPSHOT' '[1,2)|1.x' '[a,2)|1' '(1)|1' '[1,2|1' '[]|1' '[1,b)|1'; do
+  module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "${pair%|*}"
+  pom_at mid "$mid<version>${pair#*|}</version>"
+  expect "the version range ${pair%|*} of a parent's version ${pair#*|}, which parent_check cannot compare, fails" 14 \
+    "parent_check cannot tell whether Maven reads it there (it compares no range like ${pair%|*} with the version ${pair#*|}): if Maven skips it, $lookup; ask for the version it declares as a literal."
+done
+# A range with a space Java's trim keeps (U+00A0), which Maven reads as an interval that matches nothing, or a bound past
+# Python's limit on an int's digits: refused, as parent_check cannot compare it.
+nbsp='&#160;'
+nines=$(printf '9%.0s' {1..5000})
+for range in "[1${nbsp},2)" "[1&nbsp;,2)" "[${nbsp}1]" "[1,${nbsp}2)" "[1,${nines})"; do
+  module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$range"
+  pom_at mid "$mid<version>1</version>"
+  expect "the version range ${range:0:12} holding a non-ASCII space or 5000 digits is one parent_check cannot compare, and fails" 14 \
+    "parent_check cannot tell whether Maven reads it there"
+done
+# A path is tested as Java's file system does: a . after a file name reaches nothing, a trailing / is dropped.
+module_on_mid '<relativePath>../mid/pom.xml/.</relativePath>'
+list_module mid
+pom_at mid "$mid<version>1</version>"
+expect "a relativePath with a . after the pom's file name reaches nothing, the parent held in the project, and fails" 14 \
+  "$mid_gav$skips (its <relativePath> '../mid/pom.xml/.' reaches no pom)"
+for path in ../mid/pom.xml/ ../mid ../mid/. ../mid/../mid/pom.xml; do
+  module_on_mid "<relativePath>$path</relativePath>"
+  list_module mid
+  pom_at mid "$mid<version>1</version>"
+  expect "a relativePath $path reaches the parent's pom, which Maven reads, and passes" 0 "$passed"
+done
 project "$(parent)$own"
 list_module a
 pom_at a "$(other_parent my.app b '<relativePath>../b/pom.xml</relativePath>')<groupId>my.app</groupId><artifactId>a</artifactId>"
@@ -553,6 +911,10 @@ project "$(parent)$own"
 module "$(parent "$version" "../$qpath" de.vptr.devkit:devkit-nope)$own"
 expect "a module inheriting an unknown de.vptr.devkit artifact fails" 14 \
   "app-api/pom.xml's <parent> names de.vptr.devkit:devkit-nope, $unknown" "$dk"
+project "$(parent)$own"
+module "<parent><groupId>de.vptr.devkit</groupId><version>$version</version></parent>$own"
+expect "a module whose de.vptr.devkit <parent> has no artifactId fails, showing it as ?" 14 \
+  "app-api/pom.xml's <parent> names de.vptr.devkit:?, $unknown"
 project "$own"
 expect "a root without <parent> fails, naming the shipped parents" 14 \
   "does not inherit a devkit parent (de.vptr.devkit:devkit-parent, devkit-quarkus-parent or devkit-vaadin-parent)" "$dk"
@@ -793,6 +1155,113 @@ proj="$work/bs\\x" expect "a project path with '\\' fails, as the Java build wou
 project "$(parent)$own<profiles><profile><id>p</id>$hook</profile></profiles>"
 expect "a root profile setting devkit.pmd.ruleset fails" 14 \
   "<devkit.pmd.ruleset> in pom.xml is a hook of devkit's derived parents, not an override point; remove it." "$dk"
+# raw_pom PRELUDE BODY: the project's root pom with PRELUDE (an XML declaration or DOCTYPE) before <project>
+raw_pom() {
+  project "$2"
+  printf '%s<project xmlns="http://maven.apache.org/POM/4.0.0">%s</project>\n' "$1" "$2" >"$proj/pom.xml"
+}
+doctype="declares a DOCTYPE, whose entities and attribute defaults Maven does not apply; remove it."
+raw_pom '<!DOCTYPE project [<!ENTITY e "x">]>' "$(parent)$own"
+expect "a DOCTYPE with an entity fails" 14 "pom.xml $doctype"
+raw_pom '<!DOCTYPE project [<!ATTLIST compilerArgs combine.children CDATA "append">]>' "$(parent)$own$(compiler_args '')"
+expect "a DOCTYPE defaulting combine.children, which Maven does not apply, fails" 14 "pom.xml $doctype"
+raw_pom '<!DOCTYPE project>' "$(parent)$own"
+expect "a bare DOCTYPE fails" 14 "pom.xml $doctype"
+project "$(parent)$own"
+list_module app-api
+mkdir -p "$proj/app-api"
+printf '<!DOCTYPE project>\n<project>%s%s</project>\n' "$(parent "$version" "$mpath")" "$own" >"$proj/app-api/pom.xml"
+expect "a DOCTYPE in a module's pom fails" 14 "app-api/pom.xml $doctype"
+# The HTML entities Maven's reader resolves are resolved, an undefined one is refused.
+project "$(parent)$own<name>a&nbsp;b &eacute; &apos;</name>"
+expect "an HTML entity in a project pom's text passes" 0 "$passed"
+project "$(parent)$own"
+printf '<?xml version="1.0" encoding="ISO-8859-1"?><project>%s%s<name>&eacute;\xe9</name></project>\n' "$(parent)" "$own" >"$proj/pom.xml"
+expect "an HTML entity in an ISO-8859-1 pom passes" 0 "$passed"
+project "$(parent)$own<name>&bogus;</name>"
+expect "an undefined entity in a project pom's text fails, naming it" 14 "cannot read pom.xml: the entity &bogus; is undefined"
+raw_pom '<?xml version="1.0" standalone="yes"?>' "$(parent)$own<name>&nbsp;</name>"
+expect "an HTML entity in a standalone=\"yes\" pom fails (an over-refusal), saying so" 14 \
+  'cannot read pom.xml: it declares standalone="yes" and uses an entity, which parent_check cannot resolve there (Maven does); drop standalone="yes" or write the character itself.'
+raw_pom '<?xml version="1.0" standalone="yes"?>' "$(parent)$own"
+expect "a standalone=\"yes\" pom without an entity passes" 0 "$passed"
+# prefixed ELEMENT [NAMESPACE]: stdin with <ELEMENT> and </ELEMENT> prefixed x: (declaring NAMESPACE on the opening tag)
+prefixed() { sed "s|<$1\\([ >]\\)|<x:$1 xmlns:x=\"${2-urn:x}\"\\1|; s|</$1>|</x:$1>|"; }
+for uri in urn:x http://maven.apache.org/POM/4.0.0; do
+  project "$(parent | prefixed relativePath "$uri")$own"
+  expect "a prefixed <relativePath> ($uri) on devkit's parent is no <relativePath>, as Maven rejects it, and fails" 14 \
+    "pom.xml's <parent><relativePath> must be .devkit/java/parent/pom.xml, not empty or absent"
+done
+project "$(parent)$own<properties><x:checkstyle.version xmlns:x=\"urn:x\">1.0</x:checkstyle.version></properties>"
+expect "a prefixed tool version is no <checkstyle.version> property, as Maven reads it, and passes" 0 "$passed"
+project "$(parent)$own$(compiler_args '' | prefixed compilerArgs)"
+expect "a prefixed <compilerArgs> is no <compilerArgs> of Maven's and passes" 0 "$passed"
+project "$(parent)$own$(sysprops '' "<x:$key xmlns:x=\"urn:x\">own.txt</x:$key>")"
+expect "a prefixed sinks entry is no sinks entry of Maven's and passes" 0 "$passed"
+project "$(parent)$own$(sysprops ' combine.self="override"' "<x:$key xmlns:x=\"urn:x\">$sinks</x:$key>")"
+expect "a prefixed sinks entry beside an override that drops the real one fails" 14 \
+  "with combine.self=\"override\" and without <$key>"
+project "$(parent)$own<x:a/>"
+expect "an undeclared prefix parses and passes" 0 "$passed"
+project "$(parent)$own"
+printf '<pom:project xmlns:pom="http://maven.apache.org/POM/4.0.0">%s%s</pom:project>\n' "$(parent | sed 's|<\([a-z]\)|<pom:\1|g; s|</\([a-z]\)|</pom:\1|g')" "$own" >"$proj/pom.xml"
+expect "a fully prefixed pom, which Maven fails on, is refused" 14 "does not inherit a devkit parent"
+project "$(parent)$own"
+printf '<?xml version="1.0" encoding="x-nope"?><project/>\n' >"$proj/pom.xml"
+expect "an unknown encoding fails as a pom that cannot be read" 14 "cannot read pom.xml: "
+: >"$proj/pom.xml"
+expect "an empty pom.xml fails as a pom that cannot be read" 14 "cannot read pom.xml: "
+printf '<?xml version="1.0" encoding="Shift_JIS"?><project/>\n' >"$proj/pom.xml"
+expect "a multi-byte encoding fails as a pom that cannot be read, with no traceback" 14 "cannot read pom.xml: "
+climb=$(printf '../%.0s' {1..80})
+project "$(parent)$own"
+list_module "${climb}x"
+expect "a module climbing above / fails, as Maven keeps the extra .. in its path" 14 \
+  "climbs above /, which depends on the checkout's depth; remove the extra '..' segments."
+project "$(parent)$own"
+list_module "app-api/${climb}x"
+expect "a module climbing above / after descending fails" 14 "climbs above /"
+module_on_mid "<relativePath>${climb}x/pom.xml</relativePath>"
+expect "a relativePath climbing above / fails, as it reads the target of the checkout's depth" 14 \
+  "the path ${climb}x/pom.xml from app-api climbs above /"
+module_on_mid "<relativePath>../../../x/pom.xml</relativePath>"
+expect "a relativePath that leaves the project without climbing above / passes" 0 "$passed"
+# shellcheck disable=SC2016 # a literal Maven property
+module_on_mid '<relativePath>../${x}/pom.xml</relativePath>'
+mkdir -p "$proj/\${x}"
+# shellcheck disable=SC2016 # a literal Maven property
+pom_at '${x}' "$mid$hook"
+# shellcheck disable=SC2016 # a literal Maven property
+expect "a relativePath holding \${ names the directory literally, as Maven does not expand it, and is walked" 14 \
+  'in ${x}/pom.xml '"$hooked"
+# profile_packages PROFILE-ID NAME VALUE: a root with a profile PROFILE-ID setting the NullAway property NAME to VALUE
+profile_packages() {
+  project "$(parent)$own<profiles><profile><id>$1</id><properties><$2>$3</$2></properties></profile></profiles>"
+}
+profile_packages p1 nullaway.annotated.packages 'a b'
+expect "whitespace in a profile's annotated packages fails, naming the profile" 14 \
+  "pom.xml: <nullaway.annotated.packages> is 'a b' in the profile p1, $whitespace"
+profile_packages p2 nullaway.excluded.field.annotations 'a.B c.D'
+expect "whitespace in a profile's excluded field annotations fails, naming the profile" 14 \
+  "pom.xml: <nullaway.excluded.field.annotations> is 'a.B c.D' in the profile p2, $whitespace"
+project "$(parent)$own<profiles><profile><properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties></profile></profiles>"
+expect "whitespace in a profile without an <id> fails, naming it '?'" 14 \
+  "pom.xml: <nullaway.annotated.packages> is 'a b' in the profile ?, $whitespace"
+profile_packages p3 nullaway.annotated.packages 'com.example,other'
+expect "a profile's annotated packages without whitespace pass" 0 "$passed"
+project "$(parent)$own"
+module "$(parent "$version" "$mpath")$own<profiles><profile><id>q</id><properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties></profile></profiles>"
+expect "whitespace in a module's profile is refused too" 14 "app-api/pom.xml: <nullaway.annotated.packages> is 'a b' in the profile q"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' 1
+pom_at mid "$(parent "$version" "$mpath")$mid<version>1</version><profiles><profile><id>q</id><properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties></profile></profiles>"
+expect "whitespace in the profile of a parent no <modules> lists, which a module inherits through, is refused" 14 \
+  "mid/pom.xml: <nullaway.annotated.packages> is 'a b' in the profile q"
+in_module "$(sysprops '' "<$key>own.txt</$key><$key>$sinks</$key>")"
+expect "a duplicate sinks entry, the first dropping the parent's value, fails" 14 "without the parent's $sinks"
+in_module "$(sysprops '' "<$key>$sinks</$key><$key>own.txt</$key>")"
+expect "a duplicate sinks entry, the last dropping the parent's value, fails" 14 "without the parent's $sinks"
+in_module "$(sysprops '' "<$key>$sinks</$key><$key>$sinks:own.txt</$key>")"
+expect "a duplicate sinks entry, each keeping the parent's value, passes" 0 "$passed"
 project "$(parent)$own"
 rm "$proj/pom.xml"
 expect "a missing pom.xml fails" 14 "cannot read pom.xml"

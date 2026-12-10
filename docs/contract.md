@@ -1219,56 +1219,150 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   metadata passes 1 MiB, and a pin with an artifact no entry serves lands under
   "Could not check". One run's answers can come from several entries, and a
   mirror that caches metadata can delay an outdated line, or print a false
-  "ahead" line, by its cache lifetime. By default, a download and every
-  `make check` ask devkit's host first, Google's mirror only when that fails as
-  above, and Central last. `DEVKIT_MAVEN_MIRROR` steers only these two: Maven's
-  own resolution of plugins and dependencies follows Maven's settings
+  "ahead" line, by its cache lifetime. It reads a project's poms more loosely
+  than Maven does; its report is advisory, so a misread shows only as a wrong
+  or missing line. By default, a download and every `make check` ask devkit's
+  host first, Google's mirror only when that fails in the ways listed above, and
+  Central last. `DEVKIT_MAVEN_MIRROR` steers only these two: Maven's own
+  resolution of plugins and dependencies follows Maven's settings
   (`~/.m2/settings.xml`, `-s` or `-gs` in `.mvn/maven.config`). Authenticated
   mirrors and air-gapped seeding are unsupported (#134). The pinned-Maven
   download is capped at 100M per download on any curl; a larger one fails like
   any failed download. The pin and the cache path stay. A cache entry without a
   launcher fails with the command that removes it, for a retry. A project's
-  `mvnw` is optional, of any distribution type, for an IDE or
-  a bare build. `get_maven.sh` first adjusts `MAVEN_OPTS` for the JDK Maven runs
-  on (`$JAVA_HOME/bin/java`, else `java` on `PATH`; the probe follows the
-  caller's `JAVA_HOME`, so one set in `/etc/mavenrc` or `~/.mavenrc` is not
-  seen), then runs `python3_floor`, which exits 13 below python3 3.11, then
+  `mvnw` is optional, of any distribution type, for an IDE or a bare build.
+  `get_maven.sh` first adjusts `MAVEN_OPTS` for the JDK Maven runs on
+  (`$JAVA_HOME/bin/java`, else `java` on `PATH`; the probe follows the caller's
+  `JAVA_HOME`, so one set in `/etc/mavenrc` or `~/.mavenrc` is not seen), then
+  runs `python3_floor`, which exits 13 below python3 3.11, then
   `scripts/java/parent_check.py`, and only then the download, so a bad python3
-  or parent fails offline. It reads the project poms: the root pom, the
-  poms its `<modules>` name (profiles included), and theirs, recursively,
-  and, from every project pom, the pom inside the project its
-  `<parent><relativePath>` reaches (by default `../pom.xml`, a directory
-  meaning its `pom.xml`, an empty one none) when that pom has the parent's
-  groupId and artifactId and, where both are literals, its version, but never
-  one of devkit's own. As in Maven, the `<modules>` of a pom reached only as
-  a parent are not read. It trims a text as Maven does, removing only the
-  whitespace XML allows (space, tab, line break), takes the last of a
-  duplicated `<properties>` entry, as Maven does, and reads a path as Maven
-  does: `\` as `/`, an absolute one below the pom's directory, and from every
-  location the pom is reached at, not where a symlink leads. A DOCTYPE, a
-  namespace prefix and a path climbing above `/` are read differently from
-  Maven (#316). A parent whose file lies outside the project, even when
-  reached through a link inside it, is not read, so its own `<parent>` is not
-  checked. Profiles count whether they are active or not. It fails, with one
-  `ERROR` line (a character that is not printable shown escaped) and exit
-  status 14, when
+  or parent fails offline. It reads the project poms: the root pom, the poms its
+  `<modules>` name (profiles included), and theirs, recursively, and, from every
+  project pom, the pom in the project, not outside it, that its
+  `<parent><relativePath>` reaches (by default `../pom.xml`, a directory meaning
+  its `pom.xml`, an empty one none) when Maven reads that pom as the parent: the
+  same groupId and artifactId as the `<parent>` asks for, each as written (an
+  empty `<groupId/>` is not the asked one, only an absent one is the pom's own
+  `<parent>`'s), and the same version as text (so `${revision}` asked of
+  `${revision}` is read), or the asked version a range containing it, which is
+  compared as dotted integers, trailing zeros ignored, for one interval or
+  `[v]`, and for nothing else (a range it cannot compare counts as read, and is
+  refused below where a project pom holds the parent); but never one of devkit's
+  own. As in Maven, the `<modules>` of a pom reached only as a parent are not
+  read. A pom Maven reads as the parent from a file outside the project, or
+  reaches there with a range the check cannot compare, even when reached
+  through a link inside it, is read too, and so is every pom its own `<parent>`
+  reaches in turn, as Maven reads it (such a range counting as read), in the
+  project or not, until a path reaches nothing, Maven does not read the pom
+  there, or the pom was met before on a chain. Such a chain pom gets the rules
+  below on how a parent is read (two paths, a parent the project holds that
+  Maven skips, a range the check cannot compare, a path climbing above `/`), but
+  none of those on a project pom's content, and it may not inherit one of
+  devkit's parents. In compared coordinates, a pom whose groupId or artifactId
+  is written with `${` is not the one asked for, as Maven compares the text, but
+  counts as holding the parent when the other coordinate matches. An in-project
+  parent that no `<modules>` entry and no working `<relativePath>` reaches is
+  not recognised as in-project: Maven reads it from a repository, and that copy,
+  which `parent_check` cannot read, can inherit a devkit parent and look it up
+  remotely. This is an accepted risk: finding such a pom takes a scan of the
+  whole tree, which would also refuse the poms Maven never reads as a parent:
+  those under `src/it`, `target/` or test resources, and vendored copies of
+  other projects. It trims a text as Maven does, removing only the whitespace
+  XML allows (space, tab, line break), takes the last of a duplicated
+  `<properties>` entry, as Maven does, and reads a path as Maven does: `\` as
+  `/`, an absolute one below the pom's directory, and from every location the
+  pom is reached at, not where a symlink leads. A path is tested as Java's file
+  system does, so a `.` segment after a file name reaches nothing and a trailing
+  `/` is dropped. It reads a tag as Maven does, a namespace prefix kept as part
+  of the name (`x:relativePath` is no `<relativePath>`), resolves the HTML
+  entities (`&nbsp;`, `&eacute;`) that Maven's reader resolves, refuses an
+  undefined one in text (one in an attribute value is dropped, where Maven fails
+  to parse the pom) and a `standalone="yes"` pom that uses one (an
+  over-refusal), refuses a DOCTYPE, whose entities and attribute defaults Maven
+  does not apply, and refuses a path climbing above `/`. A `<relativePath>`
+  holding `${` is read literally, as Maven does. Profiles count whether they are
+  active or not. It fails, with one `ERROR` line (a character that is not
+  printable shown escaped) and exit status 14, when
   - a project pom, `devkit.toml`, one of devkit's parent files, or a
     `package-info.java` or `module-info.java` the NullAway rule below reads
-    cannot be read or parsed, or a path to one cannot be resolved;
+    cannot be read or parsed (malformed, an undefined entity in text, an
+    encoding the XML reader cannot decode, such as Shift_JIS, which Maven reads:
+    an over-refusal), or a path to one cannot be resolved or encoded; or a chain
+    pom, or a pom a `<relativePath>` leaving the project or on a chain reaches,
+    even one Maven does not read there, cannot be read or parsed, or the path a
+    chain pom's `<relativePath>` names cannot be resolved or encoded: the
+    `<parent>` that leads there cannot be checked. The message names the project
+    pom whose `<relativePath>` leads there; the project may not own that pom:
+    fix it, or point that project pom's `<relativePath>` at a pom in the
+    project;
   - the root pom, or a pom file a `<modules>` names, is named again by a
     `<modules>`, at another location, through a symlink: when both are built,
     Maven fails on it, possibly after looking a devkit parent up remotely.
     List the module once, by its real path, and drop the listing through the
     link;
-  - the `<parent>` of two project poms writes one groupId, artifactId and
-    version (as text, so `1` and `[1,2)` differ) and reaches it at two
-    different paths (through a symlink, or as two files): when both are
-    built, Maven reads it locally by the first path only and looks it up in
-    a repository for the other. Point every `<relativePath>` asking for it at
-    one file, by its real path;
+  - the `<parent>` of two poms the check walks, project or chain poms, writes
+    one groupId, artifactId and version (as text, so `1` and `[1,2)` differ) and
+    reaches it at two different paths (through a symlink, or as two files, in
+    the project or outside it): when both are built, Maven reads it locally by
+    the first path only and looks it up in a repository for the other. Point
+    every `<relativePath>` asking for it at one file, by its real path;
   - a `<module>` of the root pom, or of a pom a `<modules>` names, holds `${`:
     Maven expands it from the pom's properties, but the check does not, so it
     would check no pom below it. Name the module's directory literally;
+  - the non-devkit `<parent>` of a project pom or a chain pom names a groupId
+    and artifactId that another project pom holds (one a `<modules>` names or a
+    pom reached as a parent, or the file its own `<relativePath>` reaches; a pom
+    whose groupId or artifactId is written with `${` counts as holding any
+    parent whose other coordinate matches), but Maven does not read that pom as
+    the parent: the version differs (as text, or outside the asked range), is a
+    property, or is empty, the groupId is empty, or the `<relativePath>` is
+    empty, reaches a pom with other coordinates (in the project or outside it)
+    or reaches nothing. Maven then looks the parent up in a repository, and that
+    copy can look a devkit parent up remotely. Point the `<relativePath>` at the
+    project's pom and ask for the version it declares, as a literal. Where Maven
+    skips that pom because its own groupId is empty or its groupId or artifactId
+    is written with `${`, write them literally; where its `<version/>` is empty,
+    give it a version and ask for it as a literal. A project that takes an
+    intermediate parent from a repository on purpose is refused too, while a
+    repository parent no project pom holds passes;
+  - the `<parent>` of a project pom or a chain pom asks for a range the check
+    cannot compare with the version of the pom its `<relativePath>` reaches,
+    which has the asked groupId and artifactId, where a project pom holds those
+    coordinates (the pom it reaches, if it lies in the project): a range other
+    than one interval of dotted integers, one asked of a parent version that is
+    not dotted integers (such as `1.0-SNAPSHOT`), one where a bound or the
+    parent version holds a number of over 4300 digits, which Python does not
+    convert, or one holding whitespace other than space, tab or line break (a
+    non-breaking space, which Maven keeps). Whether Maven reads that pom is
+    unknown, and if it skips it, it looks a copy up in a repository. Ask for the
+    version it declares, as a literal, or, where its `<version/>` is empty, give
+    it a version. Such a pom also counts as read: the check walks it, so the
+    rules on reading a parent apply to it and its chain (two paths, a devkit
+    parent above it, in the project or outside it), an over-refusal where Maven
+    skips the pom;
+  - a project pom, a chain pom, or a pom a `<relativePath>` leaving the project
+    or on a chain reaches declares a DOCTYPE, whose entities and attribute
+    defaults Maven does not apply, so the check and Maven would read different
+    poms. Remove it, or, outside the project or on a chain, fix that pom or
+    point the project pom's `<relativePath>` at a pom in the project;
+  - a project pom's non-devkit `<parent>` is read by Maven from a pom outside
+    the project, or reaches one with a range the check cannot compare, and that
+    pom, or any chain pom further up its parents, in the project or not, has a
+    `<parent>` of devkit's (`de.vptr.devkit`): the check reads no pom outside
+    the project for the rules on a project pom's content and cannot tell which
+    devkit copy Maven reads through one, and a `<relativePath>` that reaches no
+    devkit parent there makes Maven look it up remotely. A chain that comes back
+    into the project is refused too, even where the pom it comes back to reads
+    devkit's parent from the project's own `.devkit`, as the root does: an
+    over-refusal. Inherit devkit's parent through the project's own
+    `.devkit/java/parent/pom.xml`, with no pom outside the project in between;
+  - a `<module>` or `<relativePath>` of a project pom, or the `<relativePath>`
+    of a chain pom, has `..` segments that climb above `/`: Maven keeps the
+    extra `..` in a module's path, so it meets one pom at a second path, and
+    resolves a `<relativePath>` as the file system does, so what it reads
+    depends on the checkout's depth. Remove the extra `..` segments, or, for a
+    chain pom, fix it or point the project pom's `<relativePath>` at a pom in
+    the project;
   - the project's path contains `:`, on which SpotBugs splits its plugin list,
     so find-sec-bugs would silently not load;
   - the project's path contains `&`, `<` or `"`, which the resources
@@ -1326,8 +1420,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   - any project pom sets spotbugs-maven-plugin's `<systemPropertyVariables>`
     property `findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector`
     to a value that does not keep the parent's entry among its `:`-separated
-    parts, overrides `<systemPropertyVariables>` without keeping it, or sets
-    that property in `<jvmArgs>`;
+    parts (in every entry, where it repeats the property: Maven uses the
+    last, and the check does not rely on which one wins), overrides
+    `<systemPropertyVariables>` without keeping it, or sets that property in
+    `<jvmArgs>`;
   - a project pom that inherits one of devkit's parents, directly or through
     project poms, has `.java` files other than `package-info.java` and
     `module-info.java` under its `src/main/java`, but none in a package
@@ -1353,7 +1449,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     Error Prone splits on spaces, reading the rest as its own flags (one can
     switch NullAway off); an entry holding another blank names nothing. The
     value is checked after `${project.groupId}` is replaced, so whitespace in
-    another property it refers to is not seen, nor in a profile's value;
+    another property it refers to is not seen. A profile's value of either
+    property, in the pom or in a project pom it inherits through, active or
+    not, holding whitespace fails the same way, naming the profile's `<id>`;
   - no devkit parent at or above the one a pom inherits defines
     `nullaway.annotated.packages`: a defective release;
   - the append and sinks rules above fail for a derived parent itself (a
