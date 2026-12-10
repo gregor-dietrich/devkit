@@ -825,8 +825,8 @@ one is missing or stale. A hook it did not write is never overwritten.
   file defines (Maven activates a profile of that id from the project's
   POM; every `<id>` in its `<profiles>` section counts as defined, and
   without one every `<activeProfile>` counts), a `~/.m2/extensions.xml`
-  (any regular file, not a directory: Maven loads its core extensions, code
-  in its JVM, whatever `MAVEN_SKIP_RC` says) and
+  (a regular file or a link to one, not a directory: Maven loads its core
+  extensions, code in its JVM, whatever `MAVEN_SKIP_RC` says) and
   an ignored `.mvn/maven.config`, `.mvn/extensions.xml` or `.mvn/jvm.config`
   (Maven reads them whether git tracks them or not; `.mvn/wrapper/` does
   not count), a file pytest reads that git ignores (see below), and a
@@ -876,7 +876,9 @@ one is missing or stale. A hook it did not write is never overwritten.
   - a POM in scope is not tracked by git (untracked or ignored);
   - a `<module>` uses a property (`${...}`), or names an existing directory
     outside the project;
-  - `.mvn/maven.config` selects another root POM (`-f`, `--file`);
+  - `.mvn/maven.config` selects another root POM (`-f`, `--file`) or cannot
+    be read; like Maven, the scan reads that file only when it is a regular
+    file or a link to one;
   - a POM holds a processing instruction other than its XML declaration;
   - an `<activation>` names an environment variable (`env.X` or `!env.X`)
     that is set and not empty (Maven reads an empty one as unset here), a
@@ -1020,8 +1022,9 @@ one is missing or stale. A hook it did not write is never overwritten.
   `OPENJ9_JAVA_OPTIONS` or `IBM_JAVA_OPTIONS`, a mavenrc file Maven runs
   (`/usr/local/etc/mavenrc`, `/etc/mavenrc` or `~/.mavenrc`, unless
   `MAVEN_SKIP_RC` is set) and a `~/.m2/settings.xml` that defines profile
-  properties or activates a profile it does not define, or a regular file
-  `~/.m2/extensions.xml`, is present, git ignores none of `.mvn/maven.config`,
+  properties or activates a profile it does not define, or a
+  `~/.m2/extensions.xml` that is a regular file or a link to one, is present,
+  git ignores none of `.mvn/maven.config`,
   `.mvn/extensions.xml` and `.mvn/jvm.config`, none of the pytest files above is
   one git ignores, no POM in scope depends on ambient state, as above (all
   three checked at the start and again at the end of the run, as the tree state

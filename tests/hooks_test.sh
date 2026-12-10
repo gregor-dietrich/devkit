@@ -18,7 +18,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # the caller's directory.
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
-trap 'rm -rf "$work"' EXIT
+fifo_writer= # set here, so the trap never kills an ambient PID
+trap '[[ -z $fifo_writer ]] || kill "$fifo_writer" 2>/dev/null || :; rm -rf "$work"' EXIT # and the FIFO writer case_gate_maven_config_fifo may leave
 # shellcheck disable=SC2046 # one argument per variable name
 unset $(git rev-parse --local-env-vars) CI FAIL GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR
 # What the hooks and make gate react to: an ambient one would change the cases.
@@ -1567,8 +1568,24 @@ case_gate_pom_text() { # processing instructions and .mvn/maven.config
     pomproj pom.xml '<project/>' .mvn/maven.config "$opt"
     nr ".mvn/maven.config names the POM to build" || return 1
   done
+  pomproj pom.xml '<project/>' maven.cfg '-f alt/pom.xml' # a link to a regular file is read, as Maven reads it
+  mkdir "$clone/.mvn" && ln -s ../maven.cfg "$clone/.mvn/maven.config" && g add -A && g commit -q --no-verify -m link || return 1
+  nr ".mvn/maven.config names the POM to build" || return 1
   pomproj pom.xml '<project/>' .mvn/maven.config '-fae'
   yesrec
+}
+case_gate_maven_config_fifo() { # a FIFO at .mvn/maven.config is not opened, as Maven skips it (git lists no FIFO, so the tree stays clean)
+  local status=0
+  pomproj pom.xml '<project/>'
+  mkdir "$clone/.mvn" && mkfifo "$clone/.mvn/maven.config" || return 1
+  # Blocks until the FIFO is opened for reading. It restores INT and QUIT as run.sh's check does, so a Ctrl-C ends it.
+  { trap - INT QUIT; printf -- '-f alt/pom.xml\n' >"$clone/.mvn/maven.config"; } &
+  fifo_writer=$!
+  yesrec && kill -0 "$fifo_writer" 2>/dev/null || status=1 # recorded, with the writer still blocked: nothing opened the FIFO
+  kill "$fifo_writer" 2>/dev/null || :
+  wait "$fifo_writer" 2>/dev/null || :
+  fifo_writer=
+  return "$status"
 }
 case_gate_pom_scan_failure() { # a scan that fails refuses to record, and the hook warns and gates
   pomproj pom.xml "$(pf flag)"
@@ -2776,6 +2793,7 @@ t "make gate counts an untracked POM, a module with a property or outside the tr
 t "make gate keeps a ? note when its inert filter fails, and so refuses the record" case_gate_inert_fails
 t "make gate shows ASCII controls and C1 bytes in POM text and file names as ?, in C and UTF-8 locales" case_gate_inert
 t "make gate counts a processing instruction and a -f in .mvn/maven.config" case_gate_pom_text
+t "make gate records with a FIFO at .mvn/maven.config, which it does not open (Maven skips it)" case_gate_maven_config_fifo
 t "make gate refuses to record when the POM scan fails, and pre-push warns" case_gate_pom_scan_failure
 t "make gate records nothing without a HEAD reflog" case_gate_no_reflog
 t "make gate records nothing for a project below the git top level" case_gate_nested

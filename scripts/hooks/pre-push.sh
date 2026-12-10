@@ -560,14 +560,16 @@ reactor_poms() {
     done
 }
 
-# maven_config_file: .mvn/maven.config exists (tracked or not) and holds an
-# option that names the POM to build (-f, --file, --file=PATH, -fPATH; not -fae,
-# -ff or -fn), so Maven builds another root POM than the walk's ./pom.xml. A
-# file that cannot be read counts.
+# maven_config_file: .mvn/maven.config is a regular file or a link to one
+# (tracked or not) and holds an option that names the POM to build (-f, --file,
+# --file=PATH, -fPATH; not -fae, -ff or -fn), so Maven builds another root POM
+# than the walk's ./pom.xml. A file that cannot be read counts. Like Maven, it
+# reads nothing else (-f follows links): a FIFO there would block the read, and
+# a directory's read fails in some bash versions and not in others.
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
 maven_config_file() {
     local content rest word
-    [[ -e .mvn/maven.config ]] || return 1
+    [[ -f .mvn/maven.config ]] || return 1
     content=$(<.mvn/maven.config) || return 0
     rest=$content
     while [[ -n "${rest//[[:space:]]/}" ]]; do

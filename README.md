@@ -467,6 +467,10 @@ notice prints no ref name holding them: it names such a base `origin/HEAD`
 (advising `refs/remotes/origin/HEAD`) and such a branch "the checked-out
 branch". Its advice now names every base by its full ref, such as
 `refs/remotes/origin/main`, which a tag fetched from the remote cannot shadow.
+Like Maven, the refreshed hooks and `make gate` read a `.mvn/maven.config` for
+a `-f` only when it is a regular file or a link to one: a FIFO there no longer
+blocks them, and a directory there no longer counts, where bash fails to read
+it, as naming another root POM.
 
 `make tag` now refuses a tree that `git status` cannot read all of: anything
 it prints on stderr (an unreadable directory, a failing clean filter, an
