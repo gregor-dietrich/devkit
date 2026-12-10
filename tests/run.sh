@@ -185,8 +185,11 @@
 #          (test too, and with a plugin-level requireJavaVersion at level
 #          WARN in the pom) and on a Maven outside devkit.maven.range, and on a
 #          parent version that differs from the pin, and lint to fail on the
-#          latter too, before Maven runs. Expect make test in a directory
-#          whose name holds a backslash to fail before Maven, and the pinned
+#          latter too, before Maven runs. Expect make test to fail before
+#          Maven in a directory whose name holds a backslash, and to pass,
+#          running the copy's tests, with the backslash in HOME,
+#          XDG_CACHE_HOME (a tampered plugin jar still failing its checksum)
+#          or JAVA_HOME instead, and the pinned
 #          Maven to resolve devkit's parent where parent_check lets it
 #          pass, and not where it refuses it, naming the symlinked
 #          directory, on six layouts (a real module directory, four behind
@@ -1678,6 +1681,40 @@ backslash_path() {
     [[ ! -e $dir/target && ! -e $work/bs ]]
 }
 
+# backslash_env VAR: make test on a monolith copy passes, its tests run in the copy, with VAR (HOME, XDG_CACHE_HOME or
+# JAVA_HOME) a directory whose name holds a backslash: unlike the project path (#253), none of these made the build
+# pass silently (#320). HOME clears the XDG_CACHE_HOME this run sets, so the tool cache (devkit's checkout, the pinned
+# Maven) moves below it; not ~/.m2, as the JVM takes user.home from the user database. Both must move the tool cache
+# below the backslash, which then reaches Maven's JVM (maven.home, the checksums file's directory): XDG_CACHE_HOME,
+# whose run leaves the $HOME tamper reads alone, also requires a compiler plugin jar with a byte added to fail on its
+# checksum. JAVA_HOME is a link to the caller's JAVA_HOME, else the JDK of the java on PATH: it reaches the launchers
+# only, as the JVM resolves java.home to the real path. Not checked: TMPDIR, which no script make test runs reads (GNU
+# make does), and three loud failures. A backslash in java.home or user.home (a JDK copied below it, ~/.m2) fails
+# surefire's forked JVM, for a reason not established; in the tool cache's path, one before c fails the pinned Maven's
+# launch, as bin/mvn passes that path through /bin/sh's echo, which dash stops at \c, and any one fails make lint and
+# make format, as Node refuses it in the markdownlint closure's module path (docs/contract.md, the cache's limits).
+backslash_env() {
+  local dir="$work/bs-$1/bs\\x" proj=$work/bs-$1/proj m2=$work/bs-$1/m2 value version hash
+  mkdir -p "$dir" && setup "$root/tests/fixtures/java-monolith" "$proj" || return
+  value=$dir
+  if [[ $1 == JAVA_HOME ]]; then
+    value=$dir/jdk
+    ln -s "${JAVA_HOME:-$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.home = //p')}" "$value" || return
+  fi
+  local -x "$1=$value"
+  [[ $1 != HOME ]] || local -x XDG_CACHE_HOME=
+  make_says pass "$proj" test "Tests completed." &&
+    [[ -f $proj/target/surefire-reports/TEST-devkit.fixture.GreeterTest.xml && ! -e $work/bs-$1/bs ]] &&
+    case $1 in # the tool cache moved below the backslash
+      HOME) [[ -d $dir/.cache/devkit/tools ]] ;;
+      XDG_CACHE_HOME)
+        [[ -d $dir/devkit/tools ]] && tamper "$m2" &&
+          MAVEN_ARGS="-Dmaven.repo.local=$m2 -Dmaven.repo.local.tail=$HOME/.m2/repository" make_says fail "$proj" test \
+            "maven-compiler-plugin:$version or one of its dependencies could not be resolved" "$hash"
+        ;;
+    esac
+}
+
 # javac_lint LINT SED PATTERN [NAME [PMD]]: SED's break of Greeter in a monolith copy fails make
 # lint on javac's LINT under -Werror, naming the file and position of the warning (mvn_checked.sh's
 # logger keys keep it under -q). Once the copy appends -Xlint:-LINT to its compilerArgs, as a module
@@ -2122,6 +2159,12 @@ negatives() {
   negative parent-version-lint lint "devkit.toml pins" pom.xml "$parent_off_pin"
   check "java-monolith: make test in a directory whose name holds a backslash fails before Maven, naming the character" \
     backslash_path
+  local var
+  for var in HOME JAVA_HOME; do
+    check "java-monolith: make test with a backslash in $var passes, running the copy's tests" backslash_env "$var"
+  done
+  check "java-monolith: make test with a backslash in XDG_CACHE_HOME passes, running the copy's tests, and a plugin jar with a byte added fails its checksum" \
+    backslash_env XDG_CACHE_HOME
   negative devkitw lint "cp .devkit/devkitw devkitw" devkitw '/^# devkitw revision/d'
   negative no-parent check "which devkit requires since v0.2.0" pom.xml '/<parent>/,/<\/parent>/d'
   negative java-version check "point JAVA_HOME at that JDK" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
@@ -2266,6 +2309,15 @@ negatives() {
   launcher_checks
 }
 
+# tamper M2: the compiler plugin's files copied from ~/.m2 into the local repository M2, its jar with one byte added;
+# sets the caller's version and hash (the hash on the jar's line in java/checksums/checksums.sha256).
+tamper() {
+  version=$(parent_property compiler-plugin.version)
+  local dir=org/apache/maven/plugins/maven-compiler-plugin/$version jar=maven-compiler-plugin-$version.jar
+  hash=$(sed -n "s|^\([0-9a-f]*\)  $dir/$jar\$|\1|p" "$root/java/checksums/checksums.sha256")
+  [[ -n $version && -n $hash ]] && mkdir -p "$1/$dir" && cp "$HOME/.m2/repository/$dir/"* "$1/$dir/" && echo x >>"$1/$dir/$jar"
+}
+
 # The other checks pass with the shared checksums file (scripts/lib/mvn_checked.sh) dead too, as
 # every misconfiguration of it passes silently, so this one proves it live end to end. A lint
 # passes with the local repository empty and reading through to ~/.m2 (a hit there is verified too:
@@ -2279,15 +2331,10 @@ negatives() {
 # arguments to mvn_checked.sh, and with an argument that opens a double quote it does not close, which
 # Maven would join the wrapper's keys into: the wrapper's keys, last on the command line, must win.
 tampered_plugin() {
-  local proj=$work/negative-checksum m2=$work/m2-checksum version dir jar hash
-  version=$(parent_property compiler-plugin.version)
-  [[ -n $version ]] || return
-  dir=org/apache/maven/plugins/maven-compiler-plugin/$version jar=maven-compiler-plugin-$version.jar
-  hash=$(sed -n "s|^\([0-9a-f]*\)  $dir/$jar\$|\1|p" "$root/java/checksums/checksums.sha256")
-  [[ -n $hash ]] || return
+  local proj=$work/negative-checksum m2=$work/m2-checksum version hash
   local -x MAVEN_ARGS="-Dmaven.repo.local=$m2 -Dmaven.repo.local.tail=$HOME/.m2/repository"
   setup "$root/tests/fixtures/java-monolith" "$proj" && make_says pass "$proj" lint "Lint checks completed." &&
-    mkdir -p "$m2/$dir" && cp "$HOME/.m2/repository/$dir/"* "$m2/$dir/" && echo x >>"$m2/$dir/$jar" &&
+    tamper "$m2" &&
     make_says fail "$proj" lint "maven-compiler-plugin:$version or one of its dependencies could not be resolved" "$hash" &&
     MAVEN_ARGS="$MAVEN_ARGS -Daether.artifactResolver.postProcessor.trustedChecksums.record=true -Daether.artifactResolver.postProcessor.trustedChecksums=false -Daether.trustedChecksumsSource.summaryFile=false" \
       make_says fail "$proj" lint "$hash" &&

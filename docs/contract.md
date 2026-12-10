@@ -200,7 +200,11 @@ include .devkit/make/java-maven.mk
   no devkit run on the machine is in progress; each project's next run fetches
   what it pins again, the checkout needing the network and `ssh-keygen`.
   Removing a single entry is safe on the same terms, but "not pinned here" is
-  not "unused": another project on the machine may pin it.
+  not "unused": another project on the machine may pin it. A backslash in the
+  cache's path fails `make lint` and `make format`, as Node refuses it in the
+  markdownlint closure's module path; one that `/bin/sh`'s `echo` reads as an
+  escape (dash's `\c`, `\t`, …) also fails every Maven run, as the pinned
+  Maven's `bin/mvn` passes its own path through `echo`.
 - It reads only the `[devkit]` table, one `key = "value"` per line; every
   other table in `devkit.toml` belongs to devkit's scripts.
 
