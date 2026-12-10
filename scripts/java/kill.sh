@@ -40,20 +40,24 @@ names_root() {
     return 1
 }
 
+# ps_field FIELD PID: PID's FIELD (comm or args) as ps prints it. -ww: ps may cut its column to a
+# terminal width (procps only when COLUMNS is set).
+ps_field() { ps -ww -o "$1=" -p "$2"; }
+
 # pids of this project's Quarkus and Maven processes: JVMs whose command line names the project
 # directory or a path inside it (-Dmaven.multiModuleProjectDirectory, target/ jars, ...) after a
 # word, = or : boundary, in any of $roots. ps joins arguments with spaces, so the root followed by a
 # space counts as the end of an argument only when no existing path `<root> <name>` (a copy of the
-# checkout) explains it. JVMs only, so an editor or shell with the project open survives. ps -ww: ps
-# may cut its column to a terminal width (procps only when COLUMNS is set). A failing pgrep fails the
-# caller, as its status 1 alone means no match.
+# checkout) explains it. JVMs only, so an editor or shell with the project open survives. A failing
+# pgrep fails the caller, as its status 1 alone means no match. ps_reads has passed, so a candidate
+# ps cannot read has exited since pgrep listed it.
 project_pids() {
     local pid comm args root list
     list=$(pgrep -f 'quarkus|maven') || [[ $? == 1 ]] || return 1
     for pid in $list; do
-        comm=$(ps -ww -o comm= -p "$pid" || :)
+        comm=$(ps_field comm "$pid" || :)
         [[ ${comm##*/} == java ]] || continue
-        args=" $(ps -ww -o args= -p "$pid" || :) "
+        args=" $(ps_field args "$pid" || :) "
         for root in "${roots[@]}"; do
             if names_root "$args" "$root"; then
                 echo "$pid"
@@ -62,6 +66,16 @@ project_pids() {
         done
     done
     return 0
+}
+
+# ps_reads: status 0 when ps_field reads this shell's comm and args, as project_pids reads a
+# candidate's. A ps that cannot would make every candidate read as "not a JVM", and the run would
+# find nothing and pass. procps and BSD ps can; busybox's cannot (it takes no -p) and is not
+# supported. Probing before the first pgrep also keeps busybox's pgrep, which exits 1 on an error
+# as on no match, from passing; a busybox pgrep beside a procps or BSD ps is not supported either.
+ps_reads() {
+    local comm args
+    comm=$(ps_field comm "$$") && args=$(ps_field args "$$") && [[ -n $comm && -n $args ]]
 }
 
 failed=false
@@ -76,7 +90,11 @@ refresh() {
     }
 }
 
-if ! refresh; then
+if ! ps_reads; then
+    echo "ERROR: cannot list this project's processes: ps cannot read a process's command" \
+        "(make kill needs a procps or BSD ps; busybox's is not supported)." >&2
+    failed=true
+elif ! refresh; then
     : # reported; nothing is signalled
 elif [[ -n $pids ]]; then
     echo "Stopping this project's Quarkus/Maven processes..."
@@ -97,7 +115,7 @@ elif [[ -n $pids ]]; then
     if [[ -n $pids ]]; then
         # A JVM this user cannot signal (e.g. one started as root) survives both.
         echo "ERROR: these processes of this project survived SIGKILL:" >&2
-        ps -o user=,pid=,args= -p "${pids//$'\n'/,}" >&2 || :
+        ps -ww -o user=,pid=,args= -p "${pids//$'\n'/,}" >&2 || :
         echo "Please stop them as the user that owns them." >&2
         failed=true
     elif [[ $failed == false ]]; then

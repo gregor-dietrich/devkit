@@ -780,8 +780,10 @@ that you cannot read (a container's bind-mounted data directory, say) could
 hide failing tests, and when a module's JaCoCo report exists but cannot be read
 or reached. Move such a directory out of the project tree or make it readable.
 `make kill` (Java) now fails, still running its compose step, when `pgrep`
-fails, and no longer stops the JVMs of a sibling checkout whose path is this
-one's plus a space (`app copy`).
+fails or `ps` cannot read process commands at all, and no longer stops the JVMs
+of a sibling checkout whose path is this one's plus a space (`app copy`). It
+needs a procps or BSD `ps`: under busybox's, which takes no `-p`, it used to
+find nothing, stop nothing and pass, and now fails every run.
 
 ### Upgrading from v0.11.x
 

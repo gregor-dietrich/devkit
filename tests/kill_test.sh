@@ -6,8 +6,9 @@
 # reported, not passed over: a sibling checkout named like the project plus a
 # space ("proj copy") survives, a launcher-shaped JVM (a bash named java,
 # run from outside every project, naming the project in a -D argument) is
-# told apart the same way, and a failing pgrep fails the run, signalling
-# nothing and still running the compose step. Prints PASS/FAIL per process.
+# told apart the same way, and a failing pgrep or a ps that cannot read a
+# process fails the run, signalling nothing and still running the compose
+# step. Prints PASS/FAIL per process.
 set -euo pipefail
 
 kill_sh=$(cd "$(dirname "$0")/.." && pwd)/scripts/java/kill.sh
@@ -171,22 +172,44 @@ else
   fails=$((fails + 1))
 fi
 
-# A failing pgrep (status 2, not "no match"): nothing is signalled, the error
-# is reported, and the compose step still runs.
+listing_fails() { # listing_fails LABEL STUB-DIR ERROR: kill.sh with STUB-DIR first on PATH fails with ERROR, signals nothing (the last stand-in survives) and still runs the compose step
+  local rc=0
+  PATH=$2:$PATH PROJECT_ROOT=$work/proj "$kill_sh" > "$work/kill.log" 2>&1 || rc=$?
+  if [[ $rc == 1 ]] && grep -qF "ERROR: cannot list this project's processes: $3" "$work/kill.log" &&
+    grep -q "No compose file" "$work/kill.log" && ! grep -qE "No Quarkus/Maven|stopped|Stopping" "$work/kill.log" &&
+    kill -0 "${pids[-1]}"; then
+    echo "PASS $1, and the compose step still runs"
+  else
+    echo "FAIL $1 (exit $rc)"
+    cat "$work/kill.log"
+    fails=$((fails + 1))
+  fi
+}
+
+# A failing pgrep (status 2, not "no match").
 mkdir "$work/stub"
 printf '#!/bin/sh\nexit 2\n' > "$work/stub/pgrep"
 chmod +x "$work/stub/pgrep"
 spawn "a failing pgrep leaves this project's JVM alone" "$work/proj"
-rc=0
-PATH=$work/stub:$PATH PROJECT_ROOT=$work/proj "$kill_sh" > "$work/kill.log" 2>&1 || rc=$?
-if [[ $rc == 1 ]] && grep -qF "ERROR: cannot list this project's processes: pgrep failed." "$work/kill.log" &&
-  grep -q "No compose file" "$work/kill.log" && ! grep -qE "No Quarkus/Maven|stopped|Stopping" "$work/kill.log" &&
-  kill -0 "${pids[-1]}"; then
-  echo "PASS ${labels[-1]}, and the compose step still runs"
-else
-  echo "FAIL ${labels[-1]} (exit $rc)"
-  cat "$work/kill.log"
+listing_fails "${labels[-1]}" "$work/stub" "pgrep failed."
+
+# A ps that cannot read a process, as busybox's takes no -p: the run fails
+# whether pgrep would list this project's JVM or report no match (status 1,
+# which busybox's pgrep also returns on an error), and before the first pgrep:
+# the no-match pgrep leaves a marker when it runs.
+mkdir "$work/ps" "$work/ps-nomatch"
+printf '#!/bin/sh\necho "ps: unrecognized option: w" >&2\nexit 1\n' > "$work/ps/ps"
+printf '#!/bin/sh\n: > "%s"\nexit 1\n' "$work/pgrep-ran" > "$work/ps-nomatch/pgrep"
+cp "$work/ps/ps" "$work/ps-nomatch/ps"
+chmod +x "$work/ps/ps" "$work/ps-nomatch/ps" "$work/ps-nomatch/pgrep"
+ps_error="ps cannot read a process's command (make kill needs a procps or BSD ps; busybox's is not supported)."
+listing_fails "a ps that cannot read a process leaves this project's JVM alone" "$work/ps" "$ps_error"
+listing_fails "a ps that cannot read a process fails the run though pgrep matches nothing" "$work/ps-nomatch" "$ps_error"
+if [[ -e $work/pgrep-ran ]]; then
+  echo "FAIL the ps probe runs before the first pgrep (pgrep ran)"
   fails=$((fails + 1))
+else
+  echo "PASS the ps probe runs before the first pgrep"
 fi
 
 # pgrep's "no match" (status 1, no output) is not a failure.
