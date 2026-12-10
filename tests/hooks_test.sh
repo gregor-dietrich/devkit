@@ -1988,6 +1988,17 @@ case_jvm_screen_parity() { # the hook stays self-contained, so the two copies mu
   # Every listed helper was extracted: a name changed in both files drops out.
   [[ $(grep -c '_re=' <<<"$a") == 4 && $(grep -cE '^(while IFS= read -r fn; |leftover=)' <<<"$a") == 2 && $(grep -cE '^[a-z_]+\(\) \{' <<<"$a") == "${#names[@]}" && $a == "$b" ]]
 }
+case_status_override_copies() { # the status override of strictly_clean is held verbatim by the status reads that copy it
+  local override spec
+  # shellcheck disable=SC2016 # sed's own \$ anchors and \( groups
+  override=$(sed -n '/^strictly_clean() {/,/^}/p' "$root/scripts/gate.sh" | sed -n '/^ *status=\$(git /{s/^ *status=\$(git \(.*\) \\$/\1/p;q;}')
+  [[ $override == --no-replace-objects* ]] || return 1 # the extraction found the first status call's overrides
+  # Each copy is anchored to the status read itself: a comment or prose naming the flags proves nothing.
+  # shellcheck disable=SC2016 # the anchors are literal text
+  for spec in scripts/tag.sh:'STATUS=$(git ' scripts/branch.sh:'STATUS=$(git ' README.md:'st=$(git ' scripts/hooks/pre-push.sh:'tree_status=$(git '; do
+    grep -qF -e "${spec#*:}$override " "$root/${spec%%:*}" || return 1
+  done
+}
 case_gate_environment() { # variables that can skip or deselect tests
   fresh
   norecord "MAVEN_ARGS is set (it can skip tests)" MAVEN_ARGS=-q || return 1
@@ -2545,6 +2556,7 @@ t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
 t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically" case_jvm_screen_parity
+t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate removes an inherited shell function, exported or from BASH_ENV, that hides an untracked file, and no stage sees one; it records nothing under BASH_ENV or a function that stays" case_gate_functions
 t "pre-push removes an inherited shell function, exported or from BASH_ENV, before it skips, before its own top-level lookup and before its stages, gates and warns under one that stays, fails closed (as pre-commit does) under one that stays and fails the top-level lookup, and still skips under an empty BASH_ENV" case_pre_push_functions
 t "make hooks renders complete hooks and make check-hooks compares them under an inherited sed" case_hooks_script_functions

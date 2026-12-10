@@ -277,58 +277,82 @@ include .devkit/make/python-uv.mk
   `check-python`, `install`, `lint`, `format`, `test`, `audit`, `clean`.
   None defines project-only targets.
 - `tag` signs and pushes a release tag at the tip of origin's default branch.
-  A tag is `X.Y.Z`, optionally prefixed `v` and followed by `rcN` or `-rcN`
-  (no leading zeros); anything else, `REVISION` included, is refused.
-  `REVISION`, when set, is the tag, and there is no prompt. The suggestion
-  is the highest such tag with its rc number, or else its patch,
-  incremented, and none without one. Tags are ordered by git's version sort
-  of the whole name, so a `v`-prefixed tag ranks above any bare one: a
-  project keeps to one prefix. Before the prompt, and under `REVISION` too,
-  it refuses unless HEAD is the tip as the remote reports it now and the
-  working tree is clean, untracked files included, and refuses when
-  `git status` fails or prints anything on stderr (a directory it cannot
-  read, a failing filter or fsmonitor hook, an unreadable exclude file),
-  repeating what it printed; of a submodule whose working tree it cannot
-  read, or whose object store lacks a blob, `git status` says nothing (only
-  `git fsck` in the submodule finds the latter), both accepted limits. First of
-  all, before touching the network, it refuses a git older than 2.36 or whose
-  version it cannot read.
-  Once tagged, it refuses a tag without a signature block (a signer that
-  exited 0 without signing; the block is checked for, not verified): that
-  tag is deleted again where git can delete it, and nothing is pushed. The
-  push sends only that tag, by its full ref, so a branch of the same name does
-  not matter and no followed tags go along; after a failed push the local tag
-  is deleted again too, and `make tag` says origin may hold the tag anyway.
-  Where the local tag cannot be deleted, `make tag` says so and names the
-  command. `untag` offers the highest such tag, an rc before its final, and no
-  default without one.
+  A tag is `X.Y.Z`, optionally prefixed `v` and followed by `rcN` or `-rcN` (no
+  leading zeros); anything else, `REVISION` included, is refused. `REVISION`,
+  when set, is the tag, and there is no prompt. The suggestion is the highest
+  such tag with its rc number, or else its patch, incremented, and none without
+  one. Tags are ordered by git's version sort of the whole name, so a
+  `v`-prefixed tag ranks above any bare one: a project keeps to one prefix.
+  Before the prompt, and under `REVISION` too, it refuses unless HEAD is the tip
+  as the remote reports it now and the working tree is clean, untracked files
+  included, and refuses when `git status` fails or prints anything on stderr (a
+  directory it cannot read, a failing filter, an unreadable exclude file),
+  repeating what it printed with each control character but the line end, and
+  each byte 0x80-0x9F with the UTF-8 character it is part of, replaced by `?`;
+  of a submodule whose working tree it cannot read, or whose object store lacks
+  a blob, `git status` says nothing (only `git fsck` in the submodule finds the
+  latter), both accepted limits. Its `git status` takes `make gate`'s overrides:
+  no fsmonitor hook and no untracked cache (either can hide an edit or a new
+  file), no optional index lock and no replace refs. It leaves out the rest of
+  that check on purpose: the assume-unchanged and skip-worktree screen and the
+  clean-filter and `ident` screen and the throwaway-index read (the tag binds
+  committed objects, the tip of origin's default branch, so an edit they would
+  find is not in it), and the unset of git's local environment variables (the
+  status and the tag run in the same environment, and no fetch sets them). First
+  of all, before touching the network, it refuses a git older than 2.36 or whose
+  version it cannot read. Once tagged, it refuses a tag without a signature
+  block (a signer that exited 0 without signing; the block is checked for, not
+  verified): that tag is deleted again where git can delete it, and nothing is
+  pushed. The push sends only that tag, by its full ref, so a branch of the same
+  name does not matter and no followed tags go along; after a failed push the
+  local tag is deleted again too, and `make tag` says origin may hold the tag
+  anyway. Where the local tag cannot be deleted, `make tag` says so and names
+  the command. `untag` offers the highest such tag, an rc before its final, and
+  no default without one; it refuses a name that is not release-shaped, and
+  refuses ("nothing deleted") when `git ls-remote` cannot read origin's tags,
+  before it deletes the local tag; it compares the names `git ls-remote` returns
+  whole, so a ref ending in `refs/tags/<tag>` is not that tag.
 - `branch` prompts for a target and a source (default
   `refs/remotes/origin/main`, offered as `origin/main`), fetches, and creates
-  the target at the source, or resets an existing one (local or only on
-  origin) to it. A source naming a ref is used by its full name; one naming
-  more than one ref (a local tag or branch `origin/main` beside the
-  remote-tracking branch), a ref or name that is no commit (a tag of a tree,
-  `^main`), a name that names nothing and one git prints any other warning
-  about (a reflog date older than the log) are refused ("Refusing the source X;
-  no branch changed."), before any branch changes and with any warning git
-  prints shown first, whatever `core.warnAmbiguousRefs` says, so type a name in
-  full; an exact `refs/...` ref is taken as it is (by its commit where a tag of
-  that full name exists). Any other source (a SHA, `HEAD~1`,
-  `:/text`, a detached `HEAD`) is resolved to its commit where you stand,
-  before `branch` checks out the target, so `HEAD~1` is the parent of the
-  commit you are on, not of the target's tip. Before a reset it refuses while
-  tracked files have uncommitted changes, or `git status` (run with
-  `--untracked-files=no`) fails or prints anything on stderr (a tracked
-  directory it cannot read, a failing clean filter, an unreadable exclude
-  file, a failing fsmonitor hook), and, through `git reset --keep`, where an
-  untracked file is in the way; of a submodule whose working tree it cannot
-  read, or whose object store lacks a blob, `git status` says nothing, both
-  accepted limits. It then pushes the target by its full ref, with
-  `--force-with-lease` when origin has a branch of exactly that name (the
+  the target at the source, or resets an existing one (local or only on origin)
+  to it. A source naming a ref is used by its full name; one naming more than
+  one ref (a local tag or branch `origin/main` beside the remote-tracking
+  branch), a ref or name that is no commit (a tag of a tree, `^main`), a name
+  that names nothing and one git prints any other warning about (a reflog date
+  older than the log) are refused ("Refusing the source X; no branch changed."),
+  before any branch changes and with any warning git prints shown first (with
+  the same replacement as `tag`'s), whatever `core.warnAmbiguousRefs` says, so
+  type a name in full; an exact `refs/...` ref is taken as it is (by its commit
+  where a tag of that full name exists). Any other source (a SHA, `HEAD~1`,
+  `:/text`, a detached `HEAD`) is resolved to its commit where you stand, before
+  `branch` checks out the target, so `HEAD~1` is the parent of the commit you
+  are on, not of the target's tip. Before a reset it refuses while tracked files
+  have uncommitted changes, or `git status` (run with `--untracked-files=no`,
+  and with `make gate`'s overrides: no fsmonitor hook, no untracked cache, no
+  optional index lock, no replace refs) fails or prints anything on stderr (a
+  tracked directory it cannot read, a failing clean filter, an unreadable
+  exclude file; it repeats git's lines with the same replacement as `tag`'s),
+  and, through `git reset --keep`, where an untracked file is in the way; of a
+  submodule whose working tree it cannot read, or whose object store lacks a
+  blob, `git status` says nothing, both accepted limits. An edit an
+  assume-unchanged or skip-worktree entry hides passes that check; measured with
+  git 2.47.3, `git checkout` or `git reset --keep` then refuses to overwrite it,
+  but the checkout of an existing target may already have moved HEAD to it,
+  leaving you on the target with the edit intact and nothing pushed, an accepted
+  limit, as for an untracked file in the reset's way. `make branch` does not
+  screen such entries (a sparse checkout, or a local file marked skip-worktree,
+  would be refused). It leaves out `make gate`'s clean-filter and `ident` screen
+  and throwaway-index read: an edit a clean filter maps back to the committed
+  content is no change to git, so it passes the check, and, measured with git
+  2.47.3, where the source differs in that file `git reset --keep` overwrites
+  it, as a plain `git checkout` would; an accepted limit. It also leaves out the
+  unset of git's local environment variables: the status, the checkout and the
+  reset run in the same environment. It then pushes the target by its full ref,
+  with `--force-with-lease` when origin has a branch of exactly that name (the
   names `git ls-remote` returns are compared whole), and refuses the push
   ("nothing pushed") when `git ls-remote` fails, after the local checkout or
-  reset has happened; a local tag of the target's name changes neither the
-  reset nor the push.
+  reset has happened; a local tag of the target's name changes neither the reset
+  nor the push.
   `rebase` fetches, prompts for a target (default `refs/remotes/origin/main`,
   offered as `origin/main`), resolves it as `branch` resolves its source,
   rebases the current branch onto it, and pushes nothing.

@@ -31,7 +31,9 @@ key() {
 # 0x80-0x9F and the UTF-8 character it is part of (an 8-bit terminal takes such
 # a byte for a C1 control; outside valid UTF-8, non-ASCII bytes next to it may
 # go too), whatever the locale. scripts/gate.sh and scripts/hooks/pre-push.sh
-# hold a variant that replaces with ?; devkitw filters the same bytes.
+# hold a variant that replaces with ?, scripts/lib/inert.sh one that also keeps
+# line ends, and the README's tagging snippet one that drops all but line ends;
+# devkitw filters the same bytes.
 inert() {
   local cb=$'[\200-\277]' lb=$'[\300-\377]' c1=$'[\200-\237]'
   LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C sed -e "s/$lb*$cb*$c1$cb*//g"

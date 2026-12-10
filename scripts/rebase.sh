@@ -8,6 +8,8 @@ cd "$PROJECT_ROOT"
 
 # shellcheck source=SCRIPTDIR/lib/resolve_rev.sh
 . "$DEVKIT/scripts/lib/resolve_rev.sh"
+# shellcheck source=SCRIPTDIR/lib/inert.sh
+. "$DEVKIT/scripts/lib/inert.sh"
 
 git fetch
 

@@ -296,44 +296,59 @@ its closures to every consumer that bumps to it, so a failing advisory is
 fixed or justified in the closure's `audit-ignore`, in a pull request of its
 own, first.
 
-Then tag with this snippet rather than `make tag`. It needs git 2.35 or later
-(2.34.1 still creates the tag, unsigned, when signing fails), python3,
-ssh-keygen (OpenSSH 8.1 or later), and the release key's private key file
-(`SHA256:YJ2Fd7DJs457P73/i3q0Q5uHKM9z6X2wcz/pbj14+/8`) at `~/.ssh/id_devkit`, or
-at the path `DEVKIT_RELEASE_KEY` names; no ssh-agent is involved. It switches to
-`main`, fast-forwards it to the remote's, refuses when the two still differ, and
-signs with that file only when its public key is the one on the allowed-signers
-line of `HEAD`'s `devkitw`. It takes no version: it tags the one `HEAD`'s
-`java/parent/pom.xml` declares, so it runs only once the release commit is on
-`main`, and refuses when this clone already holds that tag. It also refuses a
-working tree that is not clean (untracked files included) or where `git status`
-fails or prints anything on stderr (it then repeats git's lines; of a
-submodule whose working tree git cannot read, or whose object store lacks a
-blob, `git status` says nothing, both accepted limits, and only `git fsck` in
-the submodule finds the latter), and deletes the local tag again when its push
-fails or, when it cannot delete the tag, says to delete it before any other
-push. Before the push it runs
+Then tag with this snippet rather than `make tag`. It needs git 2.36 or later
+(older git reads `core.fsmonitor=false` as the path of a hook named `false`),
+python3, ssh-keygen (OpenSSH 8.1 or later), and the release key's private key
+file (`SHA256:YJ2Fd7DJs457P73/i3q0Q5uHKM9z6X2wcz/pbj14+/8`) at
+`~/.ssh/id_devkit`, or at the path `DEVKIT_RELEASE_KEY` names; no ssh-agent is
+involved. Tag from a clone only you can write: the snippet runs that clone's git
+configuration and hooks as you, its `gpg.ssh.program` included, which is handed
+the key file's path. It switches to `main`, fast-forwards it to the remote's,
+refuses when the two still differ, and signs with that file only when its public
+key is the one on the allowed-signers line of `HEAD`'s `devkitw`. It takes no
+version: it tags the one `HEAD`'s `java/parent/pom.xml` declares, so it runs
+only once the release commit is on `main`, and refuses when this clone already
+holds that tag. It also refuses a working tree that is not clean (untracked
+files included) or where `git status` fails or prints anything on stderr (it
+then repeats git's lines, with each control character but the line end, and each
+byte 0x80-0x9F with the UTF-8 character it is part of, dropped; of a submodule
+whose working tree git cannot read, or whose object store lacks a blob,
+`git status` says nothing, both accepted limits, and only `git fsck` in the
+submodule finds the latter). Its `git status` runs without an fsmonitor hook,
+untracked cache, optional index lock and replace refs, as `make gate`'s clean
+check does. It leaves out that check's other screens: assume-unchanged and
+skip-worktree entries, the clean-filter and `ident` screen and the
+throwaway-index read, and the unset of git's local environment variables. The
+tag binds the commit checked against `FETCH_HEAD`, which a hidden edit is not
+in, and the status and the tag run in the same environment; the tests pin that a
+hidden edit is still tagged.
+Right after `git tag` it refuses a tag whose object has no SSH signature block
+(a signer that exited 0 without signing, or a git that keeps the tag when its
+signer fails, as Alpine 3.18's git 2.40.4 does; the block is checked for, not
+verified, which the `devkitw` check below does). Before the push it runs
 `HEAD`'s `devkitw` as a project pinning the new tag would, with an empty cache,
 from a temporary directory whose `devkit.toml` pins this clone (`file://`), the
-tag and its commit; when that fails it deletes the local tag and pushes nothing,
-or, when it cannot delete the tag, says to delete it before any other push. It
-pushes that tag alone (`--no-follow-tags`). Where the git hooks are installed,
-that push runs the `pre-push` gate unless `make gate` passed on this `main`.
-Interrupted with Ctrl-C, the snippet may leave the local tag, which the next run
-names (delete it before any other push: `push.followTags` would send it along),
-and, during the `devkitw` check, its temporary directory under `$TMPDIR` (`/tmp`
-when unset; `chmod -R u+w` it before removing it, since the cache in it may be
-read-only). A tag only the remote holds is not seen before the push, which the
-remote then rejects. `tests/release_snippet_test.sh` runs the snippet as printed
-here, the first `sh` block of this section, non-interactively:
+tag and its commit. When either check fails, it deletes the local tag and pushes
+nothing; when the push fails, it deletes the local tag too and says to check
+origin before retrying; when it cannot delete the tag, it says to delete it
+before any other push. It pushes that tag alone (`--no-follow-tags`). Where the
+git hooks are installed, that push runs the `pre-push` gate unless `make gate`
+passed on this `main`. Interrupted with Ctrl-C, the snippet may leave the local
+tag, which the next run names (delete it before any other push:
+`push.followTags` would send it along), and, during the `devkitw` check, its
+temporary directory under `$TMPDIR` (`/tmp` when unset; `chmod -R u+w` it before
+removing it, since the cache in it may be read-only). A tag only the remote
+holds is not seen before the push, which the remote then rejects.
+`tests/release_snippet_test.sh` runs the snippet as printed here, the first `sh`
+block of this section, non-interactively:
 
 ```sh
 git switch -q main && git pull -q --ff-only origin refs/heads/main &&
   { [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] ||
     { echo "main differs from origin's main" >&2; false; }; } &&
-  { st=$(git -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) ||
-    { printf '%s\n' "$st" >&2; echo "cannot read the working tree's status (git status failed)" >&2; false; }; } &&
-  { [ -z "$st" ] || { printf '%s\n' "$st" >&2; echo "working tree is not clean, or git status cannot read all of it (above)" >&2; false; }; } &&
+  { st=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) ||
+    { printf '%s\n' "$st" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed "$(printf 's/[\300-\377]*[\200-\277]*[\200-\237][\200-\277]*//g')" >&2; echo "cannot read the working tree's status (git status failed)" >&2; false; }; } &&
+  { [ -z "$st" ] || { printf '%s\n' "$st" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed "$(printf 's/[\300-\377]*[\200-\277]*[\200-\237][\200-\277]*//g')" >&2; echo "working tree is not clean, or git status cannot read all of it (above)" >&2; false; }; } &&
 key=$(git --no-replace-objects -c core.useReplaceRefs=false show HEAD:devkitw | sed -n "s/^signers='devkit-release namespaces=\"git\" \(.*\)'$/\1/p") &&
   : "${key:?devkitw carries no one-line allowed-signers value}" &&
 file=${DEVKIT_RELEASE_KEY:-$HOME/.ssh/id_devkit} &&
@@ -343,6 +358,12 @@ tag=v$(git --no-replace-objects -c core.useReplaceRefs=false show HEAD:java/pare
   { ! git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null ||
     { echo "tag $tag already exists in this clone: land the release commit first if java/parent/pom.xml (${tag#v}) still names the last release, or delete the tag (git tag -d $tag) if a failed run left it" >&2; false; }; } &&
   git -c gpg.format=ssh -c user.signingKey="$file" tag -a -s "$tag" -m "devkit $tag" &&
+  { obj=$(git --no-replace-objects -c core.useReplaceRefs=false cat-file tag "refs/tags/$tag") &&
+      printf '%s\n' "$obj" | grep -qxF -e '-----BEGIN SSH SIGNATURE-----' ||
+    { git tag -d "$tag" >/dev/null &&
+      echo "tag $tag carries no signature; deleted local $tag, nothing pushed" >&2 ||
+      echo "tag $tag carries no signature, and deleting local $tag failed: run git tag -d $tag before any other push" >&2
+    false; }; } &&
   { (d=$(mktemp -d) || exit; git --no-replace-objects -c core.useReplaceRefs=false show HEAD:devkitw >"$d/devkitw" &&
       printf '[devkit]\nurl = "file://%s"\nversion = "%s"\ncommit = "%s"\n' "$(git rev-parse --show-toplevel)" "$tag" "$(git rev-parse "refs/tags/$tag^{commit}")" >"$d/devkit.toml" &&
       (cd "$d" && XDG_CACHE_HOME="$d/cache" sh ./devkitw path >/dev/null); rc=$?; chmod -R u+w "$d"; rm -rf "$d"; exit "$rc") ||
@@ -363,12 +384,21 @@ binds the commit, type, tag name and namespace, not the repository.
 Then, in a pull request of its own, point `devkit.toml` at the new release,
 so that CI's `GATES=release` run gates the next changes with it: `version`
 the tag, `commit` the peeled commit the tag names (as for a consumer's bump,
-below). The snippet takes the highest `v*` tag on the remote:
+below). The snippet takes the highest release-shaped `vX.Y.Z` tag on the
+remote (an `-rc`/`rc` name sorts before its final, so the final is taken
+when both exist; a name such as `vfoo` is never taken), comparing ref names
+whole (a ref such as `refs/tags/x/refs/tags/v9.0.0` is not a tag `v9.0.0`).
+It stops when `git ls-remote` fails, and says so when no such tag exists or
+when the highest one has no peeled commit (a lightweight tag);
+`tests/release_snippet_test.sh` runs it too:
 
 ```sh
-tag=$(git ls-remote --tags --refs --sort=-v:refname origin 'refs/tags/v*' | sed -n '1s|.*refs/tags/||p') &&
-  commit=$(git ls-remote origin "refs/tags/${tag:?no v* tag on origin}^{}" | cut -f1) &&
-  [ -n "$commit" ] && sed -i.bak -e "/^\[devkit\]/,/^\[/s/^version = .*/version = \"$tag\"/" \
+refs=$(git -c versionsort.suffix=-rc -c versionsort.suffix=rc ls-remote --tags --refs --sort=-v:refname origin 'refs/tags/v*') &&
+  tag=$(printf '%s\n' "$refs" | awk -F '\t' '!n && $2 ~ /^refs\/tags\/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)((-?rc)(0|[1-9][0-9]*))?$/ { n = 1; sub("^refs/tags/", "", $2); print $2 }') &&
+  peeled=$(git ls-remote origin "refs/tags/${tag:?no release tag (vX.Y.Z) on origin}^{}") &&
+  commit=$(printf '%s\n' "$peeled" | awk -v r="refs/tags/$tag^{}" '$2 == r { print $1 }') &&
+  { [ -n "$commit" ] || { echo "tag $tag has no peeled commit (a lightweight tag?)" >&2; false; }; } &&
+  sed -i.bak -e "/^\[devkit\]/,/^\[/s/^version = .*/version = \"$tag\"/" \
     -e "/^\[devkit\]/,/^\[/s/^commit = .*/commit = \"$commit\"/" devkit.toml &&
   rm devkit.toml.bak && make lint-repo GATES=release
 ```
@@ -398,7 +428,9 @@ A consumer bumps by editing `version` and `commit` in `devkit.toml` and,
 in a Maven project, the root pom's `<parent><version>` (the version without
 the `v`), which is usually the whole diff; a release whose contract changes
 lists its upgrade steps below. The commit is the one the tag points at,
-which for an annotated tag is the peeled `^{}` entry:
+which for an annotated tag is the peeled `^{}` entry. The line to take is the
+one named exactly `refs/tags/vX.Y.Z^{}`, since a ref such as
+`refs/tags/x/refs/tags/vX.Y.Z^{}` matches the pattern too:
 
 ```sh
 git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
@@ -427,18 +459,25 @@ warns until then. The refreshed hooks, like `make gate`, also follow a
 in a separator or has non-ASCII whitespace at its edges, reading each as Maven
 does, and scan the pom it reaches for ambient profiles, so `make gate` can now
 decline to record a HEAD it recorded before; fix what its note names.
-Work-tree text the hooks and `make gate` print has each byte 0x80-0x9F, with
-the UTF-8 character it is part of, dropped or replaced by `?`, whatever the
-locale: the bytes the wrapper's fetch failure line filters.
+Work-tree text and ref names the hooks, `make gate`, `make tag`, `make branch`
+and `make rebase` print have each byte 0x80-0x9F, with the UTF-8 character it is
+part of, dropped or replaced by `?`, whatever the locale: the bytes the
+wrapper's fetch failure line filters.
 
 `make tag` now refuses a tree that `git status` cannot read all of: anything
-it prints on stderr (an unreadable directory, a failing clean filter or
-fsmonitor hook, an unreadable exclude file). Fix what it names. `make branch`
-refuses the same before a reset, but reads only tracked files, so it names an
-unreadable tracked directory, and it now refuses the push when `git ls-remote`
-fails, after the local checkout or reset has happened. `make gate` declines to
-record HEAD ("the tree was not clean at the start") when `git status`, run
-with fsmonitor off, prints anything on stderr.
+it prints on stderr (an unreadable directory, a failing clean filter, an
+unreadable exclude file). Fix what it names. `make branch` refuses the same
+before a reset, but reads only tracked files, so it names an unreadable tracked
+directory, and it now refuses the push when `git ls-remote` fails, after the
+local checkout or reset has happened. `make gate` declines to record HEAD
+("the tree was not clean at the start") when `git status`, run with fsmonitor
+off, prints anything on stderr.
+
+`make untag` now refuses a name that is not a release tag (X.Y.Z, optionally
+prefixed `v` and followed by `rcN` or `-rcN`, no leading zeros), and refuses,
+deleting nothing, when `git ls-remote` cannot read origin's tags. Delete any
+other tag with git directly (`git tag -d <name>` and
+`git push origin :refs/tags/<name>`).
 
 `make branch` now resolves its source before it checks out the target: a
 relative source such as `HEAD~1` names the parent of the commit you are on,

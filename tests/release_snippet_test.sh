@@ -10,10 +10,13 @@
 # ignore or attributes file, and not the caller's template directory, and runs
 # no automatic gc or maintenance; devkitw's cache root (XDG_CACHE_HOME) is the
 # test's own. Prints PASS/FAIL per case.
-# Needs git 2.35 or later (2.34.1 signs with SSH, but still creates a tag
-# whose signing failed, and its %(contents:subject) keeps the signature
-# block), ssh-keygen (OpenSSH 8.1 or later) and python3; zsh is optional, and
-# without it the zsh cases are skipped.
+# Needs git 2.36 or later (the snippet's floor; 2.34.1 signs with SSH, but its
+# %(contents:subject) keeps the signature block; a tag whose signing failed
+# is refused by the snippet's own signature-block check, whatever the git
+# version), ssh-keygen (OpenSSH 8.1 or later) and python3; zsh is optional,
+# and without it the zsh cases are skipped. The README's bump snippet (the sh
+# block holding --sort=-v:refname) is run the same way, against a fixture
+# devkit.toml and a stub make (two cases also put a stub git first on PATH).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,6 +52,16 @@ snippet=$(awk '
 ' "$root/README.md")
 if [[ -z $snippet || $snippet != *"tag -a -s"* ]]; then
   echo "FAIL the first sh block after '## Releasing' in README.md is not the tagging snippet" >&2
+  exit 1
+fi
+# The bump snippet: the sh block holding --sort=-v:refname, found by content.
+bump_snippet=$(awk '
+  /^```sh$/ { in_block = 1; blk = ""; next }
+  in_block && /^```$/ { in_block = 0; if (index(blk, "--sort=-v:refname")) { printf "%s", blk; exit } next }
+  in_block { blk = blk $0 "\n" }
+' "$root/README.md")
+if [[ -z $bump_snippet || $bump_snippet != *"make lint-repo GATES=release"* ]]; then
+  echo "FAIL no sh block in README.md holding --sort=-v:refname is the bump snippet" >&2
   exit 1
 fi
 # The tag the snippet means: v + the version of the pom it reads.
@@ -206,12 +219,56 @@ case_push_fails() { # a rejected push leaves no tag behind, locally either
   run
   refused "tag push failed; deleted local $tag (check git ls-remote origin refs/tags/$tag before retrying)"
 }
-case_sign_fails() { # a tag that cannot be signed is not created, and nothing is pushed or deleted
+case_sign_fails() { # a tag that cannot be signed is not created (or, where git creates it unsigned, is deleted), and nothing is pushed
   fresh
   g config gpg.ssh.program false
   run
-  [[ $rc != 0 && $err == *"unable to sign the tag"* && $err != *"tag push failed"* &&
-    $err != *"devkitw check"* ]] && untouched && no_tmp
+  [[ $rc != 0 && ( $err == *"unable to sign the tag"* || $err == *"carries no signature; deleted local"* ) &&
+    $err != *"tag push failed"* && $err != *"devkitw check"* ]] && untouched && no_tmp
+}
+junksign() { # a signer that exits 0 and writes a signature file without a signature block
+  # shellcheck disable=SC2016 # the $ are the stub's own
+  printf '#!/bin/sh\nfor a; do last=$a; done\necho junk >"$last.sig"\n' >"$work/junksign" && chmod +x "$work/junksign"
+}
+unsigned_premise() { # git tag -s under junksign succeeds and leaves no signature block
+  local obj
+  g -c gpg.format=ssh -c gpg.ssh.program="$work/junksign" -c user.signingKey="$work/key" tag -a -s premise-tag -m x || return 1
+  obj=$(g cat-file tag premise-tag) && g tag -d premise-tag >/dev/null &&
+    [[ $obj != *'-----BEGIN SSH SIGNATURE-----'* ]]
+}
+case_unsigned() { # a signer that succeeds without signing yields a tag the snippet deletes, not pushes
+  fresh
+  junksign
+  unsigned_premise || return 1
+  g config gpg.ssh.program "$work/junksign"
+  run
+  refused "tag $tag carries no signature; deleted local $tag, nothing pushed" && [[ $err != *"devkitw check"* ]]
+}
+case_unsigned_delete_fails() { # an unsigned tag that cannot be deleted is named, not reported deleted
+  fresh
+  junksign
+  unsigned_premise || return 1
+  g config gpg.ssh.program "$work/junksign"
+  rm -rf "$work/stubs"
+  mkdir "$work/stubs"
+  # shellcheck disable=SC2016 # the $ are the stub's own
+  printf '#!/bin/sh\n[ "$1" = tag ] && [ "$2" = -d ] && exit 1\nexec %s "$@"\n' "$(command -v git)" >"$work/stubs/git"
+  chmod +x "$work/stubs/git"
+  PATH=$work/stubs:$PATH run
+  [[ $rc != 0 && $err == *"carries no signature, and deleting local $tag failed: run git tag -d $tag before any other push"* &&
+    $err != *"deleted local"* && "$(tags "$clone")" == "$tag " && -z $(tags "$origin") ]] && no_tmp
+}
+case_fsmonitor_hidden_edit() { # an fsmonitor hook that reports no change does not hide an edit from the clean check
+  local st
+  fresh
+  printf '#!/bin/sh\nprintf "tok\\0"\n' >"$work/fsmonitor" && chmod +x "$work/fsmonitor"
+  g config core.fsmonitor "$work/fsmonitor"
+  g update-index --fsmonitor
+  g status --porcelain >/dev/null
+  echo edit >>"$clone/devkitw"
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1 # the premise: a plain status misses the edit
+  run
+  refused "working tree is not clean" && [[ $err == *" M devkitw"* ]]
 }
 case_delete_fails() { # a deletion that fails is not reported as done
   fresh
@@ -268,6 +325,53 @@ case_unreadable_untracked_dir() { # a directory git status cannot read is refuse
   run
   chmod 700 "$clone/d"
   refused "git status cannot read all of it (above)" && [[ $err == *"Permission denied"* ]]
+}
+case_unreadable_untracked_dir_c1() { # the same, with a directory name holding a C1 character, which the repeated line drops
+  local d
+  fresh
+  d=$clone/$'a\xc2\x9bb'
+  mkdir "$d"
+  echo x >"$d/f"
+  chmod 000 "$d"
+  run
+  chmod 700 "$d"
+  refused "git status cannot read all of it (above)" && [[ $err == *"Permission denied"* && $err == *"'ab/'"* && $err != *$'\x9b'* ]]
+}
+case_status_fails_c1() { # a C1 byte in git's own message about a failed status is dropped from what the snippet repeats
+  fresh
+  g config status.renames $'b\xc2\x9bogus'
+  [[ $(g status --porcelain 2>&1) == *$'\x9b'* ]] || return 1 # the premise: git prints the byte raw, and the status fails
+  run
+  refused "cannot read the working tree's status (git status failed)" && [[ $err != *$'\x9b'* && $err == *"'bogus'"* ]]
+}
+case_unreadable_tracked_dir_escapes() { # git prints an unreadable tracked directory's name raw, ESC and C1 byte in it: both are dropped, the line break between the two lines is kept
+  local d
+  fresh
+  d=$clone/$'a\x1b[1m\xc2\x9bb'
+  mkdir "$d"
+  echo x >"$d/f"
+  g add .
+  g commit -q -m dir
+  g push -q origin main
+  echo more >>"$clone/devkitw"
+  chmod 000 "$d"
+  [[ $(g status --porcelain 2>&1) == *$'\x1b'*$'\x9b'*$'\n M devkitw'* ]] || { chmod 700 "$d"; return 1; } # the premise: ESC and the C1 byte raw in a first line, the edit on a second
+  run
+  chmod 700 "$d"
+  refused "working tree is not clean" && [[ $err != *$'\x1b'* && $err != *$'\x9b'* && $err == *'[1mb/f: Permission denied'$'\n'* && $err == *$'\n M devkitw\n'* ]]
+}
+case_status_fails_escapes() { # a failing clean filter's stderr reaches git's output raw: its ESC is dropped, the line break between its lines kept
+  fresh
+  printf 'devkitw filter=x\n' >"$clone/.git/info/attributes"
+  g config filter.x.required true
+  # fails only under --no-optional-locks (the snippet's status; git exports GIT_OPTIONAL_LOCKS=0 for it), so the git calls before it pass; its pass touches the file, so the status finds it stat-dirty and runs the filter
+  # shellcheck disable=SC2016 # the $ are the filter's own
+  g config filter.x.clean '[ "${GIT_OPTIONAL_LOCKS-}" = 0 ] && { printf "one\033[1m\nline2\n" >&2; exit 1; }; cat; touch devkitw'
+  touch "$clone/devkitw"
+  # the premise: that status fails, its output holding the raw ESC and the two lines
+  [[ $(g --no-optional-locks status --porcelain 2>&1) == *$'\x1b[1m\nline2\n'* ]] && ! g --no-optional-locks status --porcelain >/dev/null 2>&1 || return 1
+  run
+  refused "cannot read the working tree's status (git status failed)" && [[ $err != *$'\x1b'* && $err == *'one[1m'$'\n''line2'$'\n'* ]]
 }
 case_follow_tags() { # push.followTags sends no other local tag
   fresh
@@ -326,6 +430,42 @@ case_replace_refs() { # replace refs do not change what HEAD holds: the key, the
   run
   tagged
 }
+case_replace_ref_status() { # a replace ref that makes a plain status read the tree as clean does not hide a staged edit
+  local new
+  fresh
+  echo more >>"$clone/devkitw"
+  g add devkitw
+  new=$(g commit-tree -m one "$(g write-tree)") && g replace "$(g rev-parse HEAD)" "$new"
+  # the premise: a plain status reads clean, one that ignores replace refs does not
+  [[ -z $(g status --porcelain) && $(g --no-replace-objects status --porcelain) == "M  devkitw" ]] || return 1
+  run
+  refused "working tree is not clean" && [[ $err == *"M  devkitw"* ]]
+}
+case_replace_ref_tag_object() { # a replace ref on the new tag object cannot make an unsigned tag pass the signature-block check
+  local unsigned signed
+  fresh
+  junksign
+  local -x GIT_COMMITTER_DATE='2000-01-01T00:00:00Z' # the tag object the snippet creates, at a fixed date, unsigned under junksign
+  g -c gpg.format=ssh -c gpg.ssh.program="$work/junksign" -c user.signingKey="$work/key" tag -a -s "$tag" -m "devkit $tag"
+  unsigned=$(g rev-parse "refs/tags/$tag")
+  g tag -d "$tag" >/dev/null
+  g -c gpg.format=ssh -c user.signingKey="$work/key" tag -a -s signedtmp -m "devkit $tag"
+  signed=$(g rev-parse refs/tags/signedtmp)
+  g tag -d signedtmp >/dev/null
+  [[ $unsigned != "$signed" ]] || return 1
+  g replace "$unsigned" "$signed"
+  g config gpg.ssh.program "$work/junksign"
+  # the premise: a plain read of the unsigned tag object shows a signature
+  [[ $(g cat-file tag "$unsigned") == *'-----BEGIN SSH SIGNATURE-----'* ]] || return 1
+  # the snippet must create exactly $unsigned, or the replace ref would not apply and the case would prove nothing: log the new oid of the tag ref
+  rm -f "$work/tagoids"
+  # shellcheck disable=SC2016 # the $ are the hook's own
+  printf '#!/bin/sh\n[ "$1" = committed ] || exit 0\nwhile read -r old new ref; do [ "$ref" = "refs/tags/%s" ] && echo "$new" >>"%s"; done\nexit 0\n' "$tag" "$work/tagoids" >"$clone/.git/hooks/reference-transaction"
+  chmod +x "$clone/.git/hooks/reference-transaction"
+  run
+  refused "tag $tag carries no signature; deleted local $tag, nothing pushed" && [[ $err != *"devkitw check"* ]] &&
+    [[ $(head -n1 "$work/tagoids") == "$unsigned" ]]
+}
 case_cache_not_trusted() { # the check verifies with an empty cache, not the caller's
   local commit
   fresh
@@ -379,6 +519,112 @@ case_submodule_ignore_all() { # a dirty submodule that submodule.<name>.ignore=a
   refused "working tree is not clean, or git status cannot read all of it (above)"
 }
 
+bump_toml='[devkit]\nurl = "u"\nversion = "%s"\ncommit = "%s"\n\n[other]\nversion = "keep"\ncommit = "keep"\n' # the fixture devkit.toml, as a printf format of the [devkit] version and commit
+bump_text() { # [VERSION COMMIT]: the fixture devkit.toml text, as first written by default
+  # shellcheck disable=SC2059 # bump_toml is a format
+  printf "$bump_toml" "${1-v0.0.1}" "${2-0000}"
+}
+bump_fixture() { # a clone-less checkout "$work/bump" (origin remote, devkit.toml = bump_toml) and a stub make; origin holds annotated v1.0.0 and v1.2.0 and two nested refs, refs/tags/zzz/refs/tags/v99.0.0 (the highest by name) and refs/tags/x/refs/tags/v1.2.0 (peeling to v1.0.0's commit); sets peeled to v1.2.0's commit; returns the premise: the nested v99.0.0 sorts first, the other nested ref sorts above v1.2.0 (only the anchored awk keeps it from being taken), and the peeled lookup of v1.2.0 matches it too
+  fresh
+  g tag -a -m one v1.0.0
+  g commit -q --allow-empty -m two
+  g tag -a -m two v1.2.0
+  g push -q origin refs/tags/v1.0.0 refs/tags/v1.2.0
+  git -C "$origin" update-ref refs/tags/zzz/refs/tags/v99.0.0 "$(g rev-parse HEAD)"
+  # a nested ref ending in the chosen tag, peeling to another commit: the peeled lookup tail-matches it too
+  git -C "$origin" update-ref refs/tags/x/refs/tags/v1.2.0 "$(g rev-parse refs/tags/v1.0.0)"
+  rm -rf "$work/bump" "$work/stubs" "$work/make.args"
+  mkdir "$work/bump" "$work/stubs"
+  git -C "$work/bump" init -q
+  git -C "$work/bump" remote add origin "$origin"
+  bump_text >"$work/bump/devkit.toml"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n' "$work/make.args" >"$work/stubs/make"
+  chmod +x "$work/stubs/make"
+  peeled=$(g rev-parse 'refs/tags/v1.2.0^{commit}')
+  # the premise: the nested refs sort above v1.2.0, and a tail match takes the x-nested one for a v* tag
+  [[ $(g ls-remote --tags --refs --sort=-v:refname origin 'refs/tags/v*' | cut -f2 | tr '\n' ' ') == 'refs/tags/zzz/refs/tags/v99.0.0 refs/tags/x/refs/tags/v1.2.0 refs/tags/v1.2.0 refs/tags/v1.0.0 ' &&
+    $(g ls-remote origin 'refs/tags/v1.2.0^{}' | cut -f2) == *refs/tags/x/refs/tags/v1.2.0^{}* ]]
+}
+bump_origin_tag() { # NAME [light]: a tag NAME (annotated unless light) on a new commit, pushed to origin; sets peeled to that commit
+  g commit -q --allow-empty -m "$1"
+  if [[ ${2-} == light ]]; then g tag "$1"; else g tag -a -m x "$1"; fi
+  g push -q origin "refs/tags/$1"
+  peeled=$(g rev-parse "refs/tags/$1^{commit}")
+}
+stub_git() { # a git on the stub PATH that first runs the shell fragment $1 (it sees "$@"), then the real git
+  printf '#!/bin/sh\n%s\nexec %s "$@"\n' "$1" "$(command -v git)" >"$work/stubs/git"
+  chmod +x "$work/stubs/git"
+}
+bump() { # the bump snippet in the checkout, after bump_pre if set; sets rc, out and err
+  rc=0
+  out=$(cd "$work/bump" && env PATH="$work/stubs:$PATH" "${shell[@]}" -c "${bump_pre-}$bump_snippet" 2>"$work/err") || rc=$?
+  err=$(<"$work/err")
+}
+bump_unchanged() { # devkit.toml untouched, no backup left, make never run
+  [[ $(<"$work/bump/devkit.toml") == "$(bump_text)" && ! -e "$work/bump/devkit.toml.bak" && ! -e "$work/make.args" ]]
+}
+bump_taken() { # TAG COMMIT: devkit.toml names them, the other section is left alone, make ran
+  [[ $rc == 0 && $(<"$work/bump/devkit.toml") == "$(bump_text "$1" "$2")" &&
+    ! -e "$work/bump/devkit.toml.bak" && $(<"$work/make.args") == "lint-repo GATES=release" ]]
+}
+case_bump_tag() { # the highest release-shaped name, compared whole, and its peeled commit land in devkit.toml, the other section is left alone, make runs
+  bump_fixture || return 1
+  bump
+  bump_taken v1.2.0 "$peeled"
+}
+case_bump_ls_remote_fails() { # a failing ls-remote stops the snippet before devkit.toml changes, and before its own no-tag message
+  bump_fixture || return 1
+  # shellcheck disable=SC2016 # the $ are the stub's own
+  stub_git 'for a; do [ "$a" = ls-remote ] && exit 128; done'
+  bump
+  [[ $rc != 0 && $err != *"no release tag (vX.Y.Z) on origin"* && $err != *"no peeled commit"* ]] && bump_unchanged
+}
+case_bump_peel_fails() { # a failing peeled lookup alone stops the snippet silently: none of its own messages
+  bump_fixture || return 1
+  # shellcheck disable=SC2016 # the $ are the stub's own
+  stub_git 'l= p=; for a; do case $a in ls-remote) l=1 ;; *"^{}") p=1 ;; esac; done; [ -n "$l" ] && [ -n "$p" ] && exit 128'
+  # the premise: under the stub the tag listing works and only the lookup that ends in ^{} fails
+  (cd "$work/bump" && export PATH=$work/stubs:$PATH && git ls-remote --tags origin >/dev/null && ! git ls-remote origin 'refs/tags/v1.2.0^{}' >/dev/null 2>&1) || return 1
+  bump
+  [[ $rc != 0 && $err != *"no release tag (vX.Y.Z) on origin"* && $err != *"no peeled commit"* ]] && bump_unchanged
+}
+case_bump_nested_only() { # a nested refs/tags/.../refs/tags/v99.0.0 alone is no release tag
+  bump_fixture || return 1
+  git -C "$origin" update-ref -d refs/tags/v1.0.0
+  git -C "$origin" update-ref -d refs/tags/v1.2.0
+  bump
+  [[ $rc != 0 && $err == *"no release tag (vX.Y.Z) on origin"* ]] && bump_unchanged
+}
+case_bump_nested_only_pipefail() { # the same under an interactive pipefail: the message still comes, the chain does not stop silently
+  bump_fixture || return 1
+  git -C "$origin" update-ref -d refs/tags/v1.0.0
+  git -C "$origin" update-ref -d refs/tags/v1.2.0
+  bump_pre=$([[ ${shell[0]} == zsh ]] && echo 'setopt pipefail' || echo 'set -o pipefail')$'\n'
+  bump
+  unset bump_pre
+  [[ $rc != 0 && $err == *"no release tag (vX.Y.Z) on origin"* ]] && bump_unchanged
+}
+case_bump_release_shape() { # vfoo is never taken; an rc is taken over the release below it, and its final over the rc
+  bump_fixture || return 1
+  bump_origin_tag vfoo
+  bump_origin_tag v1.2.1-rc1
+  # the premise: vfoo sorts above the rc, which sorts above v1.2.0, so a plain "first name" would take vfoo
+  [[ $(g -c versionsort.suffix=-rc -c versionsort.suffix=rc ls-remote --tags --refs --sort=-v:refname origin 'refs/tags/v*' | cut -f2 | tr '\n' ' ') == *refs/tags/vfoo\ refs/tags/v1.2.1-rc1\ refs/tags/v1.2.0\ * ]] || return 1
+  bump
+  bump_taken v1.2.1-rc1 "$peeled" || return 1
+  bump_origin_tag v1.2.1
+  bump_text >"$work/bump/devkit.toml"
+  rm -f "$work/make.args"
+  bump
+  bump_taken v1.2.1 "$peeled"
+}
+case_bump_lightweight() { # the highest release tag being lightweight is named, not a silent stop
+  bump_fixture || return 1
+  bump_origin_tag v1.3.0 light
+  bump
+  [[ $rc != 0 && $err == *"tag v1.3.0 has no peeled commit"* ]] && bump_unchanged
+}
+
 shells=(bash)
 if command -v zsh >/dev/null; then
   shells+=(zsh)
@@ -402,13 +648,22 @@ for sh in "${shells[@]}"; do
   t "$sh: a tag only the clone holds is explained" case_exists_local
   t "$sh: a tag only origin holds is rejected at the push, leaving no local tag" case_exists_remote
   t "$sh: a rejected push leaves no local tag" case_push_fails
-  t "$sh: a tag that cannot be signed is not created" case_sign_fails
+  t "$sh: a tag that cannot be signed is not created, or is deleted" case_sign_fails
+  t "$sh: a tag the signer left without a signature block is deleted, not pushed" case_unsigned
+  t "$sh: an unsigned tag that cannot be deleted is named, not reported deleted" case_unsigned_delete_fails
+  t "$sh: a C1 byte in git's message about a failed status is dropped" case_status_fails_c1
+  [[ $(id -u) == 0 ]] || t "$sh: ESC and C1 bytes in an unreadable tracked directory's name are dropped, the line break kept" case_unreadable_tracked_dir_escapes
+  t "$sh: a failing clean filter's ESC is dropped from the status the snippet repeats, its line break kept" case_status_fails_escapes
+  t "$sh: a replace ref that hides a staged edit from a plain status does not hide it" case_replace_ref_status
+  t "$sh: a replace ref on the new tag object does not make an unsigned tag pass" case_replace_ref_tag_object
+  t "$sh: an fsmonitor hook reporting no change does not hide an edit" case_fsmonitor_hidden_edit
   t "$sh: a local tag that cannot be deleted is not reported deleted" case_delete_fails
   t "$sh: refuses a devkitw without an allowed-signers line" case_no_signers
   t "$sh: refuses a pom without a version" case_no_version
   t "$sh: refuses a key that is not the one devkitw trusts" case_wrong_key
   t "$sh: a git status that fails is refused, not read as clean" case_status_fails
   [[ $(id -u) == 0 ]] || t "$sh: a directory git status cannot read is refused, not read as clean" case_unreadable_untracked_dir
+  [[ $(id -u) == 0 ]] || t "$sh: an unreadable directory with a C1 name is refused, the name's C1 character dropped" case_unreadable_untracked_dir_c1
   t "$sh: push.followTags sends no other local tag" case_follow_tags
   t "$sh: a tag HEAD's devkitw refuses is deleted, not pushed" case_devkitw_refuses
   t "$sh: a tag the check refused and that cannot be deleted is named, not reported deleted" case_check_delete_fails
@@ -419,6 +674,13 @@ for sh in "${shells[@]}"; do
   t "$sh: refuses when main is ahead of origin's" case_ahead
   t "$sh: a tag named main on origin is not pulled" case_origin_tag_main
   t "$sh: runs from a subdirectory of the clone" case_from_subdir
+  t "$sh: the bump snippet takes the highest release-shaped name, compared whole, and its peeled commit" case_bump_tag
+  t "$sh: the bump snippet stops on a failing ls-remote, devkit.toml unchanged" case_bump_ls_remote_fails
+  t "$sh: the bump snippet stops silently on a failing peeled lookup, devkit.toml unchanged" case_bump_peel_fails
+  t "$sh: the bump snippet takes only release-shaped names, an rc below its final" case_bump_release_shape
+  t "$sh: the bump snippet names a lightweight highest tag" case_bump_lightweight
+  t "$sh: the bump snippet says no tag under pipefail too" case_bump_nested_only_pipefail
+  t "$sh: the bump snippet does not take a nested refs/tags/.../v* ref for a release tag" case_bump_nested_only
 done
 
 [[ $fails == 0 ]] || {

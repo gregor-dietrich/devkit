@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Hermetic tests for scripts/tag.sh: the tag shape, the suggestion, the
-# refusals (a git older than 2.36 or of unreadable version, HEAD not the tip of
-# origin's default branch, a dirty tree or one whose status cannot be read, a
-# tag without a signature block), the push (the full ref, no followed tags) and
-# its failure paths, and scripts/untag.sh's default. Per case, a fresh bare
-# origin and a clone of it; tags are really signed, with a throwaway SSH key,
-# except in the cases that sign through a stub OpenPGP or X.509 program and
+# Hermetic tests for scripts/tag.sh: the tag shape, the suggestion, the refusals
+# (a git older than 2.36 or of unreadable version, HEAD not the tip of origin's
+# default branch, a dirty tree (an edit an fsmonitor hook or a replace ref hides
+# included) or one whose status cannot be read, a tag without a signature
+# block), the push (the full ref, no followed tags) and its failure paths, the
+# replacement of control and C1 bytes in the git lines it repeats, and
+# scripts/untag.sh: its default, and its refusals (a name not release-shaped, a
+# failing ls-remote, a nested ref that only tail-matches). Per case, a fresh
+# bare origin and a clone of it; tags are really signed, with a throwaway SSH
+# key, except in the cases that sign through a stub OpenPGP or X.509 program and
 # those whose stub git drops -s. git reads no user or system config, ignore or
 # attributes file, and not the caller's template directory, and runs no
 # automatic gc or maintenance. Some cases put a stub git first on PATH. Prints
@@ -68,9 +71,11 @@ cat >"$work/bin/git" <<STUB
 # Test stub: STUB_VERSION answers git version (empty: no output, exit 1);
 # STUB_NOSIGN drops -s from git tag, leaving a tag without a signature block, as
 # a signer that exits 0 without signing would; STUB_LOCK is created after git
-# tag, so that deleting the tag fails. Every call is logged to STUB_LOG.
+# tag, so that deleting the tag fails; STUB_LSREMOTE_FAIL makes git ls-remote
+# exit 128. Every call is logged to STUB_LOG.
 echo "\$*" >>"\$STUB_LOG"
 case \$1 in version | --version) [ -n "\$STUB_VERSION" ] || exit 1; echo "\$STUB_VERSION"; exit 0 ;; esac
+if [ "\$1" = ls-remote ] && [ -n "\${STUB_LSREMOTE_FAIL:-}" ]; then exit 128; fi
 if [ "\$1" = tag ] && [ -n "\${STUB_NOSIGN:-}" ]; then
   for a; do shift; [ "\$a" = -s ] || set -- "\$@" "\$a"; done
 fi
@@ -290,6 +295,33 @@ case_untag_none() { # no release tag, no default, and an empty answer deletes no
   run ""
   refused "No tag given"
 }
+case_untag_ls_remote_fails() { # origin's tags unreadable: nothing is deleted, the local tag included
+  local script=untag.sh
+  fresh
+  seed 1.0.0
+  stub STUB_LSREMOTE_FAIL=1
+  refused "Cannot read origin's tags (git ls-remote failed); nothing deleted." && has_tag 1.0.0
+}
+case_untag_nested() { # ls-remote tail-matches: x/refs/tags/1.0.0 on origin is not the tag 1.0.0
+  local script=untag.sh lr
+  fresh
+  g push -q origin HEAD:refs/tags/x/refs/tags/1.0.0
+  [[ $(git -C "$origin" for-each-ref --format='%(refname)' refs/tags) == refs/tags/x/refs/tags/1.0.0 ]] || return 1
+  lr=$(g ls-remote --tags origin refs/tags/1.0.0) && [[ $lr == *$'\trefs/tags/x/refs/tags/1.0.0' ]] || return 1 # the premise: the pattern tail-matches the nested ref
+  g fetch -q origin # untag's own fetch brings the nested tag here: take it into the before state
+  run "1.0.0"
+  [[ $rc == 0 && $out == *"Tag 1.0.0 not found on remote."* && $out == *"Tag 1.0.0 not found locally."* ]] &&
+    [[ $(git -C "$origin" for-each-ref --format='%(refname)' refs/tags) == refs/tags/x/refs/tags/1.0.0 ]] &&
+    untouched
+}
+case_untag_bad_shape() { # a name that is no release tag is refused before any delete
+  local script=untag.sh
+  fresh
+  seed 1.0.0 junk
+  run "junk"
+  refused "Refusing tag 'junk': a release tag is X.Y.Z" && [[ $err == *"nothing deleted."* ]] &&
+    has_tag junk && has_tag 1.0.0
+}
 case_behind() {
   fresh
   echo two >"$clone/file"
@@ -300,6 +332,17 @@ case_behind() {
   refused "tip of origin's default branch" || return 1
   run "" REVISION=1.0.0
   refused "tip of origin's default branch"
+}
+case_head_symref_c1() { # origin's HEAD names a branch with a C1 byte: the refusal shows it replaced
+  local b=$'m\xc2\x9bn'
+  fresh
+  g push -q origin "main:refs/heads/$b"
+  git -C "$origin" symbolic-ref HEAD "refs/heads/$b"
+  [[ $(git -C "$origin" symbolic-ref HEAD) == "refs/heads/$b" ]] || return 1 # the premise: git accepted the name
+  echo two >"$clone/file"
+  g commit -q -am two
+  run "1.0.0"
+  refused "tip of origin's default branch m?n:" && [[ $err != *$'\x9b'* ]]
 }
 case_other_branch() {
   fresh
@@ -340,6 +383,18 @@ case_untracked_hidden() { # the config does not hide untracked files from the ga
   run "1.0.0"
   refused "not clean"
 }
+case_fsmonitor_hidden_edit() { # an fsmonitor hook that reports no change does not hide an edit from the clean check
+  local st
+  fresh
+  printf '#!/bin/sh\nprintf "tok\\0"\n' >"$work/fsmonitor" && chmod +x "$work/fsmonitor"
+  g config core.fsmonitor "$work/fsmonitor"
+  g update-index --fsmonitor
+  g status --porcelain >/dev/null
+  echo edit >>"$clone/file"
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1 # the premise: a plain status misses the edit
+  run "1.0.0"
+  refused "not clean" && [[ $err == *" M file"* ]]
+}
 case_untracked() {
   fresh
   echo new >"$clone/untracked"
@@ -349,14 +404,15 @@ case_untracked() {
   refused "not clean"
 }
 
-case_tag_unreadable_untracked_dir() { # a directory git status cannot read is not a clean tree
+case_tag_unreadable_untracked_dir() { # a directory git status cannot read is not a clean tree; its C1 byte is replaced in the line repeated
+  local d=$'d\xc2\x9bx'
   fresh
-  mkdir "$clone/d"
-  echo x >"$clone/d/f"
-  chmod 000 "$clone/d"
+  mkdir "$clone/$d"
+  echo x >"$clone/$d/f"
+  chmod 000 "$clone/$d"
   run "1.0.0"
-  chmod 700 "$clone/d"
-  refused "git status cannot read all of it (above)" && [[ $err == *"Permission denied"* ]]
+  chmod 700 "$clone/$d"
+  refused "git status cannot read all of it (above)" && [[ $err == *"Permission denied"* && $err == *"'d?x/'"* && $err != *$'\x9b'* ]]
 }
 case_tag_failing_clean_filter() { # any stderr from git status refuses: a configured clean filter that cannot run
   local st
@@ -440,7 +496,47 @@ t "a tag signed with an OpenPGP signature block is pushed" case_stub_signer open
 t "a tag signed with an OpenPGP message block is pushed" case_stub_signer openpgp "PGP MESSAGE"
 t "a tag signed with an X.509 signed-message block is pushed" case_stub_signer x509 "SIGNED MESSAGE"
 t "a branch named like the tag does not stop the push" case_branch_named
+case_tag_inert_lines() { # an ESC and a C1 byte git prints raw are replaced in the lines repeated, and the line end between two lines stays
+  local d=$'s\x1b\xc2\x9bub' raw
+  fresh
+  mkdir "$clone/$d"
+  echo x >"$clone/$d/f"
+  g add "$d"
+  g commit -q -m sub
+  g push -q origin main
+  echo edit >>"$clone/file"
+  chmod 000 "$clone/$d"
+  raw=$(g status --porcelain 2>&1)
+  run "1.0.0"
+  chmod 700 "$clone/$d"
+  # the premise: git prints the name raw, the ESC and the C1 byte included, on a line before the edit's
+  [[ $raw == *$'\x1b'*$'\x9b'*$'\n M file' ]] || return 1
+  refused "git status cannot read all of it (above)" &&
+    [[ $err != *$'\x1b'* && $err != *$'\x9b'* && $err == *"s??ub/f: Permission denied"$'\n'* && $err == *$'\n M file\n'* ]]
+}
+case_status_fails_c1() { # a C1 byte in git's message about a failed status is replaced in the line repeated
+  local st
+  fresh
+  g config status.renames $'b\xc2\x9bogus'
+  st=$(g status --porcelain 2>&1) && return 1 # the premise: git fails
+  [[ $st == *$'\x9b'* ]] || return 1 # and echoes the byte raw
+  run "1.0.0"
+  refused "Cannot read the working tree's status" && [[ $err == *"b?ogus"* && $err != *$'\x9b'* ]]
+}
+case_tag_replace_status() { # a replace ref that makes a plain status read the tree as clean does not hide the edit
+  local st new
+  fresh
+  echo edit >>"$clone/file"
+  g add file
+  new=$(g commit-tree -m edited "$(g write-tree)")
+  g replace -f "$(g rev-parse HEAD)" "$new"
+  st=$(g status --porcelain 2>&1) && [[ -z $st ]] || return 1 # the premise: a plain status prints nothing
+  run "1.0.0"
+  refused "not clean" && [[ $err == *"M  file"* ]]
+}
 t "a failing git status refuses" case_status_fails
+t "a C1 byte in git's message about a failed status is replaced in the line repeated" case_status_fails_c1
+t "refuses an edit a replace ref hides from a plain status" case_tag_replace_status
 t "refuses a dirty submodule that submodule.<name>.ignore=all hides" case_tag_submodule_ignore_all
 t "a replace ref does not make an unsigned tag pass the signature check" case_tag_replace_refs
 t "a typed version is taken" case_typed
@@ -451,19 +547,25 @@ for v in 1.2 01.2.3 1.2.3-SNAPSHOT 1.2.3rc01 V1.2.3 1.2.3-rc 1.2.3rc 1.2.3.4 v 1
 done
 t "refuses when HEAD is behind origin's tip" case_behind
 t "refuses when HEAD is a commit not on the default branch" case_other_branch
+t "the default branch it names in that refusal has its C1 bytes replaced" case_head_symref_c1
 t "refuses when HEAD is ahead of origin's tip" case_unpushed
 t "refuses a tree with a modified file" case_dirty
 t "the status lines it repeats quote C1 bytes under core.quotePath=false" case_quoted_status
 t "refuses a tree with an untracked file" case_untracked
+t "refuses an edit an fsmonitor hook hides from a plain status" case_fsmonitor_hidden_edit
 t "refuses a tree with an untracked file under status.showUntrackedFiles=no" case_untracked_hidden
 if [[ $(id -u) != 0 ]]; then # root reads a directory whatever its mode
   t "refuses a tree with an untracked directory git status cannot read" case_tag_unreadable_untracked_dir
+  t "replaces an ESC and a C1 byte in the lines repeated, keeping the line end between them" case_tag_inert_lines
 fi
 t "refuses a tree whose clean filter fails, though git status exits 0" case_tag_failing_clean_filter
 t "refuses when origin's HEAD names no branch" case_no_remote_head
 t "a ref ending in /HEAD on origin is not taken for its HEAD" case_head_suffix
 t "untag defaults to the latest release tag, an rc before its final" case_untag_latest
 t "untag at end of input deletes nothing" case_untag_eof
+t "untag refuses a failing ls-remote before deleting anything" case_untag_ls_remote_fails
+t "untag compares tag names whole: a nested ref is not the tag" case_untag_nested
+t "untag refuses a name that is not release-shaped and deletes nothing" case_untag_bad_shape
 t "untag without a release tag has no default and deletes nothing" case_untag_none
 
 [[ $fails == 0 ]] || {

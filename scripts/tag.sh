@@ -8,6 +8,8 @@ cd "$PROJECT_ROOT"
 
 # shellcheck source=SCRIPTDIR/lib/release_tag.sh
 . "$DEVKIT/scripts/lib/release_tag.sh"
+# shellcheck source=SCRIPTDIR/lib/inert.sh
+. "$DEVKIT/scripts/lib/inert.sh"
 
 # devkit's floor is git 2.36; 10# keeps a leading zero from reading as octal.
 GIT_VERSION=$(git version) || GIT_VERSION=
@@ -29,16 +31,17 @@ if [[ -z "$REMOTE_TIP" ]]; then
     exit 1
 fi
 if [[ "$(git rev-parse HEAD)" != "$REMOTE_TIP" ]]; then
-    echo "HEAD is not the tip of origin's default branch${REMOTE_BRANCH:+ ${REMOTE_BRANCH}}: check out and pull it." >&2
+    echo "HEAD is not the tip of origin's default branch${REMOTE_BRANCH:+ $(printf '%s' "$REMOTE_BRANCH" | inert_lines)}: check out and pull it." >&2
     exit 1
 fi
-STATUS=$(git -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || {
-    printf '%s\n' "$STATUS" >&2
+# The same overrides as strictly_clean (scripts/gate.sh); its other screens are left out, see the contract.
+STATUS=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || {
+    printf '%s\n' "$STATUS" | inert_lines >&2
     echo "Cannot read the working tree's status (git status failed)." >&2
     exit 1
 }
 if [[ -n "$STATUS" ]]; then
-    printf '%s\n' "$STATUS" >&2
+    printf '%s\n' "$STATUS" | inert_lines >&2
     echo "The working tree is not clean (untracked files included), or git status cannot read all of it (above): commit or stash, or fix what git names." >&2
     exit 1
 fi

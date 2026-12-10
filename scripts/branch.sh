@@ -8,6 +8,8 @@ cd "$PROJECT_ROOT"
 
 # shellcheck source=SCRIPTDIR/lib/resolve_rev.sh
 . "$DEVKIT/scripts/lib/resolve_rev.sh"
+# shellcheck source=SCRIPTDIR/lib/inert.sh
+. "$DEVKIT/scripts/lib/inert.sh"
 
 read -r -p "Enter the target branch to create/reset: " TARGET_BRANCH
 
@@ -33,13 +35,14 @@ SOURCE_REV=$(resolve_rev "$SOURCE_BRANCH") || {
 }
 
 if git show-ref --verify --quiet "refs/heads/${TARGET_BRANCH}" || git show-ref --verify --quiet "refs/remotes/origin/${TARGET_BRANCH}"; then
-    STATUS=$(git -c core.quotePath=true status --porcelain --untracked-files=no --ignore-submodules=none 2>&1) || {
-        printf '%s\n' "$STATUS" >&2
+    # The same overrides as strictly_clean (scripts/gate.sh); its other screens are left out, see the contract.
+    STATUS=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false -c core.quotePath=true status --porcelain --untracked-files=no --ignore-submodules=none 2>&1) || {
+        printf '%s\n' "$STATUS" | inert_lines >&2
         echo "Cannot read the working tree's status (git status failed)." >&2
         exit 1
     }
     if [[ -n "$STATUS" ]]; then
-        printf '%s\n' "$STATUS" >&2
+        printf '%s\n' "$STATUS" | inert_lines >&2
         echo "Uncommitted changes would be lost by the reset to ${SOURCE_SHOWN}, or git status could not read the tree (above): commit or stash the changes, or fix what git names, first." >&2
         exit 1
     fi

@@ -6,7 +6,7 @@
 
 num='(0|[1-9][0-9]*)'
 TAG_RE="^(v?)${num}\\.${num}\\.${num}((-?rc)${num})?\$"
-# shellcheck disable=SC2034 # read by tag.sh, which sources this
+# shellcheck disable=SC2034 # read by tag.sh and untag.sh, which source this
 TAG_SHAPE="X.Y.Z, optionally prefixed v and followed by rcN or -rcN (no leading zeros)"
 unset num
 

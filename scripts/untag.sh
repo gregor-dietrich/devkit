@@ -23,6 +23,19 @@ if [[ -z "$VERSION" ]]; then
     exit 1
 fi
 
+if [[ ! "$VERSION" =~ $TAG_RE ]]; then
+    echo "Refusing tag '${VERSION}': a release tag is ${TAG_SHAPE}; nothing deleted." >&2
+    exit 1
+fi
+
+# Probe origin before anything is deleted: a failing probe deletes nothing at all.
+REMOTE_TAGS=$(git ls-remote --tags origin "refs/tags/${VERSION}") || {
+    echo "Cannot read origin's tags (git ls-remote failed); nothing deleted." >&2
+    exit 1
+}
+# ls-remote patterns tail-match (x/refs/tags/1.0.0 for 1.0.0): compare the ref names whole.
+REMOTE_NAMES=$(cut -f2 <<<"$REMOTE_TAGS")
+
 echo "Deleting tag ${VERSION}..."
 
 if git show-ref --verify --quiet "refs/tags/${VERSION}"; then
@@ -32,7 +45,7 @@ else
     echo "Tag ${VERSION} not found locally."
 fi
 
-if git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null; then
+if grep -Fxq -e "refs/tags/${VERSION}" <<<"$REMOTE_NAMES"; then
     git push origin ":refs/tags/${VERSION}"
     echo "Tag ${VERSION} deleted from remote."
 else

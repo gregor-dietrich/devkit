@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Hermetic tests for scripts/branch.sh and scripts/rebase.sh: branch refuses to
 # reset an existing branch over uncommitted tracked changes, a git status that
-# fails, a directory it cannot read or an untracked file in the reset's way,
-# leaving origin untouched (and quotes C1 bytes in the status lines it repeats),
-# and otherwise resets and pushes it, local or only on origin; a local tag of
+# fails, a directory it cannot read, an edit an fsmonitor hook or a replace ref
+# hides or an untracked file in the reset's way, leaving origin untouched (and
+# quotes C1 bytes in the status lines it repeats; an edit assume-unchanged or
+# skip-worktree hides survives the reset's refusal, and one a clean filter maps
+# back to the committed content is overwritten by the reset: an accepted limit,
+# docs/contract.md), and otherwise resets and
+# pushes it, local or only on origin; a local tag of
 # the target's name changes neither that nor a new target's push, and the
 # probe of origin compares whole ref names. Ref resolution: a source or target
 # naming a ref is used by its full ref, anything else (HEAD~1, a SHA, :/msg, a
 # detached HEAD) by its commit; one naming more than one ref (git's ambiguity
 # text shown), a non-commit or nothing is refused before any branch changes.
-# rebase rebases locally and leaves the remote alone.
+# rebase rebases locally and leaves the remote alone. The git lines they repeat
+# have control and C1 bytes replaced.
 # Per case, a fresh bare origin and a clone of it; git reads no user or system
 # config, ignore or attributes file, and not the caller's template directory,
 # and runs no automatic gc or maintenance. Prints PASS/FAIL per case.
@@ -136,6 +141,115 @@ case_branch_staged() { # a staged-only change is refused too
   [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to"* ]] &&
     [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
     [[ $(g diff --cached --name-only) == shared ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_fsmonitor_hidden_edit() { # an fsmonitor hook that reports no change does not hide an edit from the clean check
+  local st
+  fresh
+  g branch feature
+  g checkout -q -b work
+  printf '#!/bin/sh\nprintf "tok\\0"\n' >"$work/fsmonitor" && chmod +x "$work/fsmonitor"
+  g config core.fsmonitor "$work/fsmonitor"
+  g update-index --fsmonitor
+  g status --porcelain >/dev/null
+  echo modified >>"$clone/shared"
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1 # the premise: a plain status misses the edit
+  run branch.sh feature origin/main
+  [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to"* && $err == *" M shared"* ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
+    [[ $(<"$clone/shared") == $'shared\nmodified' ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_hidden_edit() { # case_branch_hidden_edit FLAG: an edit update-index FLAG hides survives: reset --keep refuses after the checkout moved HEAD (an accepted limit), nothing pushed
+  local feature st
+  fresh
+  g branch feature
+  g push -q origin feature
+  feature=$(g rev-parse feature)
+  g checkout -q -b adv
+  commit_on shared advanced # the source's version of the file the edit sits on, so the reset has to touch it
+  g push -q origin adv:main
+  g checkout -q main
+  g fetch -q
+  echo modified >>"$clone/shared"
+  g update-index "$1" shared
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1 # the premise: a plain status reads the tree as clean
+  run branch.sh feature origin/main
+  [[ $rc != 0 ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == feature ]] &&
+    [[ $(<"$clone/shared") == $'shared\nmodified' ]] &&
+    [[ $(g rev-parse feature) == "$feature" ]] &&
+    [[ $(remote_ref feature) == "$feature" ]]
+}
+case_branch_clean_filter_edit() { # an edit a clean filter maps back to the committed content passes the check, and the reset overwrites it where the source differs (an accepted limit, docs/contract.md's branch bullet)
+  local st source
+  fresh
+  g branch feature
+  g push -q origin feature
+  g checkout -q -b adv
+  commit_on file two
+  g push -q origin adv:main
+  source=$(g rev-parse adv)
+  g checkout -q main
+  g fetch -q
+  echo 'file filter=strip' >"$clone/.git/info/attributes"
+  g config filter.strip.clean 'tr A-Z a-z'
+  g config filter.strip.smudge cat
+  echo ONE >"$clone/file" # the committed "one", in capitals: the same size
+  st=$(g status --porcelain) && [[ -z $st ]] || return 1 # the premise: a plain status reads the tree as clean
+  run branch.sh feature origin/main
+  [[ $rc == 0 && $(<"$clone/file") == two ]] &&
+    [[ $(g rev-parse feature) == "$source" ]] &&
+    [[ $(remote_ref feature) == "$source" ]]
+}
+case_branch_inert_lines() { # an ESC and a C1 byte git prints raw are replaced in the lines repeated, and the line end between two lines stays
+  local head sub=$'s\x1b\xc2\x9bub' raw
+  fresh
+  mkdir "$clone/$sub"
+  echo tracked >"$clone/$sub/f"
+  g add "$sub"
+  g commit -q -m sub
+  g push -q origin main
+  g branch feature
+  g checkout -q -b work
+  echo modified >>"$clone/shared"
+  head=$(g rev-parse HEAD)
+  chmod 000 "$clone/$sub"
+  raw=$(g status --porcelain 2>&1)
+  run branch.sh feature origin/main
+  chmod 700 "$clone/$sub"
+  # the premise: git prints the name raw, the ESC and the C1 byte included, on a line before the edit's
+  [[ $raw == *$'\x1b'*$'\x9b'*$'\n M shared' ]] || return 1
+  [[ $rc == 1 && $err != *$'\x1b'* && $err != *$'\x9b'* && $err == *"s??ub/f: Permission denied"$'\n'* && $err == *$'\n M shared\n'* ]] &&
+    [[ $(g rev-parse HEAD) == "$head" ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_status_fails_c1() { # a C1 byte in git's message about a failed status is replaced in the line repeated
+  local st
+  fresh
+  g branch feature
+  g checkout -q -b work
+  g config status.renames $'b\xc2\x9bogus'
+  st=$(g status --porcelain 2>&1) && return 1 # the premise: git fails
+  [[ $st == *$'\x9b'* ]] || return 1 # and echoes the byte raw
+  run branch.sh feature origin/main
+  [[ $rc == 1 && $err == *"Cannot read the working tree's status"* && $err == *"b?ogus"* && $err != *$'\x9b'* ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_branch_replace_status() { # a replace ref that makes a plain status read the tree as clean does not hide the edit
+  local st new
+  fresh
+  g branch feature
+  g checkout -q -b work
+  echo edit >>"$clone/shared"
+  g add shared
+  new=$(g commit-tree -m edited "$(g write-tree)")
+  g replace -f "$(g rev-parse HEAD)" "$new"
+  st=$(g status --porcelain 2>&1) && [[ -z $st ]] || return 1 # the premise: a plain status prints nothing
+  run branch.sh feature origin/main
+  [[ $rc == 1 && $err == *"Uncommitted changes would be lost by the reset to"* && $err == *"M  shared"* ]] &&
+    [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
     [[ $(remote_ref feature) == absent ]]
 }
 case_branch_current() { # the target is the current branch, with a tracked edit
@@ -399,6 +513,31 @@ case_rebase_ambiguous() { # a typed origin/main beside a tag of that name is ref
   [[ $rc == 1 && $err == *"refname 'origin/main' is ambiguous"* && $err == *"Refusing origin/main: git warned about it (above)."* ]] &&
     [[ $(g rev-parse HEAD) == "$head" ]]
 }
+case_branch_source_c1_name() { # git's ambiguity warning names a ref with a C1 byte: the lines repeated have it replaced (the "Refusing" line echoes the typed name)
+  local head name=$'b\xc2\x9bx'
+  fresh
+  g branch "$name"
+  g tag "$name"
+  g rev-parse --verify -q "refs/tags/$name" >/dev/null || return 1 # the premise: git accepted the name
+  head=$(g rev-parse HEAD)
+  run branch.sh feature "$name"
+  [[ $rc == 1 && $err == *"refname 'b?x' is ambiguous"* && ${err%%$'\n'Refusing*} != *$'\x9b'* && $err == *"git warned about it (above)."* ]] &&
+    [[ $(g rev-parse HEAD) == "$head" ]] &&
+    [[ $(remote_ref feature) == absent ]]
+}
+case_rebase_c1_name() { # the same warning, repeated by rebase.sh
+  local head name=$'b\xc2\x9bx'
+  fresh
+  g checkout -q -b feature
+  commit_on other mine
+  g branch "$name"
+  g tag "$name"
+  g rev-parse --verify -q "refs/tags/$name" >/dev/null || return 1 # the premise: git accepted the name
+  head=$(g rev-parse HEAD)
+  run rebase.sh "$name"
+  [[ $rc == 1 && $err == *"refname 'b?x' is ambiguous"* && ${err%%$'\n'Refusing*} != *$'\x9b'* && $err == *"git warned about it (above)."* ]] &&
+    [[ $(g rev-parse HEAD) == "$head" ]]
+}
 case_rebase_missing() { # a nonexistent target is refused and HEAD stays
   local head
   fresh
@@ -429,19 +568,19 @@ unreadable_dir() { # unreadable_dir DIR: the directory chmod 000 for one branch.
   run branch.sh feature origin/main
   chmod 700 "$clone/$1"
 }
-case_branch_unreadable_tracked_dir() { # a tracked directory git status cannot read is not a clean tree
-  local head
+case_branch_unreadable_tracked_dir() { # a tracked directory git status cannot read is not a clean tree; its C1 byte is replaced in the line repeated
+  local head sub=$'s\xc2\x9bub'
   fresh
-  mkdir "$clone/sub"
-  echo tracked >"$clone/sub/f"
-  g add sub
+  mkdir "$clone/$sub"
+  echo tracked >"$clone/$sub/f"
+  g add "$sub"
   g commit -q -m sub
   g push -q origin main
   g branch feature
   g checkout -q -b work
   head=$(g rev-parse HEAD)
-  unreadable_dir sub
-  [[ $rc == 1 && $err == *"Permission denied"* && $err == *"git status could not read the tree (above)"* ]] &&
+  unreadable_dir "$sub"
+  [[ $rc == 1 && $err == *"s?ub/f: Permission denied"* && $err != *$'\x9b'* && $err == *"git status could not read the tree (above)"* ]] &&
     [[ $(g rev-parse HEAD) == "$head" ]] &&
     [[ $(g rev-parse --abbrev-ref HEAD) == work ]] &&
     [[ $(remote_ref feature) == absent ]]
@@ -462,6 +601,12 @@ t "branch refuses when git status fails" case_branch_status_fails
 t "branch refuses a staged-only change" case_branch_staged
 t "branch quotes C1 bytes in the status lines it repeats under core.quotePath=false" case_branch_quoted_status
 t "branch refuses a dirty submodule that submodule.<name>.ignore=all hides" case_branch_submodule_ignore_all
+t "branch refuses an edit an fsmonitor hook hides from a plain status" case_branch_fsmonitor_hidden_edit
+t "an assume-unchanged edit survives: the reset refuses, nothing is pushed" case_branch_hidden_edit --assume-unchanged
+t "a skip-worktree edit survives: the reset refuses, nothing is pushed" case_branch_hidden_edit --skip-worktree
+t "an edit a clean filter maps back to the committed content is overwritten by the reset (an accepted limit)" case_branch_clean_filter_edit
+t "branch refuses when git status fails, a C1 byte in its message replaced" case_branch_status_fails_c1
+t "branch refuses an edit a replace ref hides from a plain status" case_branch_replace_status
 t "branch refuses a tracked edit when the target is the current branch" case_branch_current
 t "branch refuses a tracked edit when the target is only on origin" case_branch_remote_only
 t "branch refuses where an untracked file is in the reset's way" case_branch_untracked
@@ -484,10 +629,13 @@ t "branch's default source beside a tag of the full remote-tracking name" case_b
 t "branch takes :/msg as a source" case_branch_source_message
 t "branch pushes nothing when origin's branch list is unreadable" case_branch_ls_remote_fails
 t "rebase refuses a target naming more than one ref" case_rebase_ambiguous
+t "branch repeats git's warning about a source with a C1 byte in its name, replaced" case_branch_source_c1_name
+t "rebase repeats git's warning about a target with a C1 byte in its name, replaced" case_rebase_c1_name
 t "rebase refuses a nonexistent target" case_rebase_missing
 t "rebase rebases locally and does not push" case_rebase_local
 if [[ $(id -u) != 0 ]]; then # root reads a directory whatever its mode
   t "branch refuses a tracked directory git status cannot read" case_branch_unreadable_tracked_dir
+  t "branch replaces an ESC and a C1 byte in the lines repeated, keeping the line end between them" case_branch_inert_lines
   t "branch resets past an untracked directory it cannot read" case_branch_unreadable_untracked_dir
 fi
 

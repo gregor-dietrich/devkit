@@ -54,7 +54,10 @@ pathspec_git() {
 # clean filter, an unreadable exclude file) is not clean. Of a
 # submodule whose working tree it cannot read, or whose object store lacks a
 # blob, git status says nothing: accepted limits (docs/contract.md).
-# Duplicated in scripts/gate.sh; this file stays self-contained.
+# Duplicated in scripts/gate.sh; this file stays self-contained. Its status
+# overrides are copied into scripts/tag.sh, scripts/branch.sh, the README's
+# tagging snippet and scripts/hooks/pre-push.sh's tree_status read: change them
+# together.
 # No `ls-files | grep -q`: grep's early exit would SIGPIPE it.
 strictly_clean() {
     local status files tmp rc
@@ -268,7 +271,8 @@ ignored_pytest() {
 # alike. tr and sed rather than a pattern, because bash 3.2's extglob misses
 # matches past offset 0. Runs under LC_ALL=C, so the caller's locale changes
 # nothing. Duplicated in scripts/gate.sh; scripts/hooks/pin-notice.sh
-# holds a variant that drops.
+# holds a variant that drops, scripts/lib/inert.sh one that keeps line ends, and
+# the README's tagging snippet one that drops all but line ends.
 inert() {
     local cb=$'[\200-\277]' lb=$'[\300-\377]' c1=$'[\200-\237]'
     printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' '?' |

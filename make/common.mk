@@ -86,5 +86,5 @@ rebase: ## interactive git rebase against a target (defaults to origin/main)
 tag: ## sign and push a new release tag at the default branch tip (suggests the next version)
 	@"$(DEVKIT)/scripts/tag.sh"
 
-untag: ## delete a local and remote git tag (prompts for tag to delete)
+untag: ## delete a release tag locally and on origin (prompts for the tag)
 	@"$(DEVKIT)/scripts/untag.sh"
