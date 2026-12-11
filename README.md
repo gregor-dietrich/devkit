@@ -254,6 +254,15 @@ fixtures also lock certifi at or above `CERTIFI_FLOOR`, which that test checks.
 `version_check.py` reports a newer release whatever its age; a younger one
 waits.
 
+A plugin bump regenerates `tests/gate_properties.txt`, the user properties of
+the gate goals in the pinned plugin jars, with `python3 -I
+tests/gate_properties_current.py --write java/checksums/checksums.sha256
+~/.m2/repository tests/gate_properties.txt` (the java part of `tests/run.sh`
+fails when the file is stale). Each row carries its parameter's name, so a
+renamed parameter makes the file stale too. Each added or re-defaulted name,
+and each renamed parameter, is classified: a literal in `java/parent/pom.xml`,
+an empty `-D` in `scripts/lib/forced_args.sh` or an accepted risk in [Parent POM](docs/contract.md#parent-pom).
+
 A bump of `quarkus.platform.version` also regenerates
 `java/config/findsecbugs-crlf-jboss-logging.txt`, as the comment in
 `java/parent/pom.xml` beside the sinks property describes, whenever the log
@@ -500,6 +509,33 @@ and a detached `HEAD` is the commit you are on. `make branch` and
 printing any warning git gives and "no branch changed"; type one that names
 more than one ref (a local tag or branch called `origin/main`) in full, e.g.
 `refs/remotes/origin/main`.
+
+The parent now pins its gates' thresholds and selectors, and `make lint`, `make
+test` and `make coverage` force the selectors empty, so a module,
+`.mvn/maven.config` or `MAVEN_ARGS` that sets one of those names no longer
+changes the gate (the names are listed in [Parent
+POM](docs/contract.md#parent-pom)). Such a setting moves into the plugin's own
+`<configuration>` in the module's pom, which review sees: license's inside
+`add-third-party`, JaCoCo's `haltOnFailure` inside `check`. `MAVEN_ARGS=-Dtest=…
+make test` no longer narrows (use a bare `mvn -Dtest=… test`, or `ONLY=` to
+narrow by module), and `-Dmaven.test.failure.ignore=true` no longer lets
+`make test` pass a red test. The three targets also force
+`maven.multiModuleProjectDirectory` to the project directory, so setting it no
+longer moves where the parent reads devkit's configuration. A
+`license.overrideFile` or `license.missingFile` property is ignored, and
+`license.overrideUrl` or `license.licenseMergesUrl` fails the build. A module
+that set license's `<overrideUrl>`, `<licenseMergesUrl>` or inline
+`<licenseMerges>`, or any of those settings at plugin level, moves it into
+`add-third-party` in the file form (`<overrideFile>`, `<licenseMergesFile>`
+naming its own file); a build without `-q` now logs that `overrideFile` "was
+configured but doesn't exist" for a module without the file. A project that
+forks javac sets `<fork>true</fork>` in its own compiler configuration, and
+`<executable>` beside it, since a forked javac takes
+`maven.compiler.executable` from every route again. A `-Ddevkit.pmd.ruleset`
+or `-Ddevkit.spotbugs.filters` that is neither the base parent's value nor the
+Vaadin parent's fails at `validate`, and so does a value of
+`pmd.extraAssertMethodNames` holding anything but ASCII letters, digits, `_`,
+`$`, commas and white space: a method name with any other character fails too.
 
 A script that calls `MVN_CMD` can no longer set the resolver's
 trusted-checksums keys or `devkit.jdk.range` with its own arguments: the
@@ -851,7 +887,9 @@ override to keep the default 65.
 
 A project's plugin-level `maven-enforcer-plugin` configuration no longer
 reaches devkit's `environment` and `coverage-data` executions, nor the new
-`cpd-tokens`; a project that relied on that redeclares the execution by id.
+`cpd-tokens`, `devkit-pmd-ruleset`, `devkit-spotbugs-filters` and
+`devkit-pmd-assert-names`; a project that relied on that redeclares the
+execution by id.
 
 `make coverage` (Java) now fails when it cannot search the project tree for
 test reports (`node_modules` and `.git` aside), as a directory below the root

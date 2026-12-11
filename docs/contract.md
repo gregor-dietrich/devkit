@@ -497,6 +497,14 @@ include .devkit/make/python-uv.mk
   - It passes `-DfailBuildOnCVSS=0`, the plugin's fallback for an emptied
     `dependency-check.failBuildOnCVSS`, which would otherwise fail on no
     finding; a value the project sets still counts.
+  - Accepted: dependency-check-maven has many user properties (analyzers,
+    data sources and mirrors, scope skips, suppression sources, `failOnError`)
+    that operators legitimately set, and `make audit` needs the network and the
+    NVD key, so no pin could be tested. The parent pins only
+    `nvdApiKeyEnvironmentVariable`, to `NVD_API_KEY` literally, which keeps the
+    key out of the Maven model. A value set in a pom, `.mvn/maven.config` or a
+    CI job's `MAVEN_ARGS` is left to whoever reviews that file or job. #331
+    tracks a run that analyses nothing.
   - A run of the plugin outside `make audit` reads neither `.env.build` nor
     the root file unless told to.
 
@@ -1059,7 +1067,8 @@ one is missing or stale. A hook it did not write is never overwritten.
 
 Shared gate configs live in `java/config/` (`checkstyle.xml`, `pmd-ruleset.xml`,
 `eclipse-formatter.xml`, `spotbugs-baseline.xml`,
-`findsecbugs-crlf-jboss-logging.txt`, and for the [Vaadin
+`findsecbugs-crlf-jboss-logging.txt`, `empty-list.txt`, the empty list file
+several of the parent's pins name, and for the [Vaadin
 parent](#vaadin-parent) `spotbugs-vaadin.xml` and `pmd-ruleset-vaadin.xml`).
 devkit's [parent POM](#parent-pom) reads them as
 `${maven.multiModuleProjectDirectory}/.devkit/java/config/<file>`; PMD reads a
@@ -1397,8 +1406,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     separator, so it would compile nothing, run no test and still pass;
   - any project pom sets `devkit.spotbugs.filters` or `devkit.pmd.ruleset`,
     hooks of the derived parents, not override points (a `-D` on the command
-    line, in `MAVEN_ARGS` or in `.mvn/maven.config` is not refused, as for the
-    versions);
+    line, in `MAVEN_ARGS` or in `.mvn/maven.config` is not refused here, as for
+    the versions, but fails at `validate`: the enforcer executions
+    `devkit-pmd-ruleset` and `devkit-spotbugs-filters`, see below);
   - the root pom's `<parent>` is none of devkit's parents;
   - a project pom whose `<parent>` is one of devkit's parents lies in or below
     a symlinked directory inside the project from which no `<relativePath>`
@@ -1520,8 +1530,30 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   a project that configures maven-pmd-plugin's `<minimumTokens>` itself is
   not checked, since the rule reads the property, not the plugin's
   configuration.
+  A fourth and a fifth, `devkit-pmd-ruleset` and `devkit-spotbugs-filters`
+  (goal `enforce`, at `validate`, one `requireProperty` rule each), fail the
+  build unless the two hooks of the derived parents (see below) hold what those
+  parents set: `devkit.pmd.ruleset` must be `pmd-ruleset.xml` or
+  `pmd-ruleset-vaadin.xml`, and `devkit.spotbugs.filters` empty or the Vaadin
+  parent's one entry, `,` and the path of its `spotbugs-vaadin.xml` under
+  `.devkit/java/config`. A `-D` or a `.mvn/maven.config` value naming another
+  ruleset or adding a SpotBugs filter file would replace the PMD rules or
+  silence SpotBugs findings; a pom property of either name is refused earlier
+  by `parent_check`. They are two executions because maven-enforcer-plugin
+  3.7.0 runs only the first of two `requireProperty` rules in one. As for
+  `cpd-tokens`, `install`, `lint`, `test` and `coverage` run them, `make check`
+  and a bare goal such as `mvn pmd:check` do not, and `enforcer.skip`,
+  `enforcer.fail`, `enforcer.skipRules` and `enforcer.rules` do not reach them.
+  A sixth, `devkit-pmd-assert-names` (goal `enforce`, at `validate`, one
+  `requireProperty` rule with the regex `[\w$,\s]*`), fails the build when
+  `pmd.extraAssertMethodNames` holds anything but ASCII letters, digits, `_`, `$`,
+  commas and white space, from any route (`-D`, `.mvn/maven.config`, pom
+  property): the value goes unescaped into an attribute of devkit's PMD
+  ruleset, where a quote or an angle bracket would rewrite the ruleset. Its
+  literals are the two hook executions' (`enforcer.skip`, `enforcer.fail`,
+  `enforcer.skipRules` and `enforcer.rules` do not reach it).
   A project's plugin-level `maven-enforcer-plugin` configuration does not
-  reach the three executions (each configuration is `combine.self="override"`),
+  reach the six executions (each configuration is `combine.self="override"`),
   so a `<level>WARN</level>` there does not downgrade them; a project changes
   one by redeclaring it by id.
 - It pins every gate tool's version, and flatten-maven-plugin's,
@@ -1648,8 +1680,11 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   gets one in the module's `src/license/override-THIRD-PARTY.properties`, one
   `groupId--artifactId--version=License name` line each, which the plugin
   reads by default and never writes. Its error message names
-  `THIRD-PARTY.properties` instead, which it reads only under
-  `license.useMissingFile`; there, `force` has it rewrite that file, with a
+  `src/license/THIRD-PARTY.properties` instead, which the plugin reads too,
+  whether `license.useMissingFile` is set or not; devkit pins both paths, so
+  neither a `license.overrideFile` nor a `license.missingFile` property moves
+  them. Prefer the override file: under `<useMissingFile>true</useMissingFile>`
+  in `add-third-party`, `force` has the plugin rewrite the missing file, with a
   fresh timestamp, on every build.
 - NullAway also checks test sources. It treats a field a test framework
   injects as initialized (`ExcludedFieldAnnotations`: NullAway's own list,
@@ -1696,7 +1731,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `jacoco.check.skip` | `false`; also switches off the enforcer execution `coverage-data` |
   | `pmd-cpd.minTokens` | `65`; must be a whole number; a blank or non-numeric value fails the build (enforcer execution `cpd-tokens`) |
   | `dependency-check.failBuildOnCVSS` | `0`; read from the root pom only, where `make audit` runs dependency-check; `make audit` fails on a finding whose CVSS score is at or above it; `0` fails on every finding, scored or not, and above `0` one with neither score nor severity passes; `11` fails on none; like any property, a `-D` in `MAVEN_ARGS` or `.mvn/maven.config` sets it too |
-  | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs` |
+  | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs`; a value holding any character but ASCII letters, digits, `_`, `$`, commas and white space fails the build at `validate` (enforcer execution `devkit-pmd-assert-names`) |
   | `skipITs` | `true`; a module that opts its integration tests in sets `<skipITs>false</skipITs>` in its own maven-failsafe-plugin `<configuration>`, which a `-DskipITs=true` in `MAVEN_ARGS` or `.mvn/maven.config` does not beat, as it beats a property |
   | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build and dev mode require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
   | `vaadin.ci.build` | `true`; Vaadin parent only: Vaadin's `ci-build` for the Quarkus build step (see [Vaadin parent](#vaadin-parent)) |
@@ -1704,7 +1739,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `devkit.maven.range` | `[3.9.9,)`; the enforcer's Maven range for a bare or IDE build, which the pinned Maven under make meets at the default; an override is the project's call, lowering it at its own risk (Maven 3.9.8 built Quarkus projects that failed at runtime), and must still admit the pinned Maven |
   | `nullaway.annotated.packages` | `${project.groupId}`; package names, comma-separated, without whitespace; must name a package holding a module's main sources, or `parent_check` fails ([Parent POM](#parent-pom)) |
   | `nullaway.excluded.field.annotations` | `io.quarkus.test.InjectMock,io.quarkus.test.junit.mockito.InjectSpy,io.quarkus.test.common.http.TestHTTPResource`; comma-separated, without whitespace (`parent_check` fails otherwise), added to NullAway's own `ExcludedFieldAnnotations`, which an override keeps; an override replaces this whole value, these three included, so a project adding a name repeats them |
-  | `error-prone.extra.args` | empty; appended to the Error Prone argument, e.g. `-XepExcludedPaths:.*/target/generated-sources/.*` |
+  | `error-prone.extra.args` | empty; appended to the Error Prone argument, e.g. `-XepExcludedPaths:.*/target/generated-sources/.*`; it can also switch Error Prone and NullAway off (accepted: see "Accepted: overrides the pins leave open" below) |
 
 - PMD does not read `pmd.extraAssertMethodNames` itself: at `initialize` the
   parent's maven-resources-plugin execution `pmd-ruleset` copies
@@ -1712,8 +1747,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   unless the Vaadin parent sets it) to `target/devkit/` in each module, filling
   in `${pmd.extraAssertMethodNames}` (the only placeholder `pmd-ruleset.xml`
   carries; the Vaadin file also carries `${project.build.directory}`; any
-  `${…}` added to either is expanded too), and PMD reads that copy. Every
-  target that runs PMD runs `initialize` first; a bare `mvn pmd:check` reads the
+  `${…}` added to either is expanded too), and PMD reads that copy. The value
+  is filled in unescaped, which is why `devkit-pmd-assert-names` refuses
+  characters other than those of names, commas and white space. Every target
+  that runs PMD runs `initialize` first; a bare `mvn pmd:check` reads the
   previous build's copy, or fails after a `clean`. The CPD goals read no
   ruleset, so a bare `mvn pmd:cpd-check` needs no `initialize`. A project's
   plugin-level maven-resources-plugin configuration and its build filters do
@@ -1783,7 +1820,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   The exceptions include what the targets force after it: `make test` and
   `make coverage` set `skipTests`, `maven.test.skip` and
   `maven.test.skip.exec` to `false`, and `make lint` `maven.test.skip` (see
-  the pins below).
+  the pins below); and the gates' selectors, which they empty: `-Dtest`,
+  `-Dit.test`, `-Dgroups` and the includes, excludes and engine selectors no
+  longer narrow `make test` or `make coverage` (see the forcing below). A bare
+  `mvn -Dtest=… test` still narrows, and `ONLY=` narrows by module.
   The resolver keys of [Plugin checksums](#plugin-checksums) override its
   own.
 
@@ -1815,9 +1855,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   reach them; override them inside the execution with the id below: license's
   `force` (`true`, so that every build runs the license checks, not only the
   first after a clean), `failOnMissing`, `failOnBlacklist`, `skipAddThirdParty`,
-  `excludedGroups` and `includedLicenses` (`add-third-party`; a project adds
-  names to the allowlist as `<includedLicenses combine.children="append">`
-  with one `<includedLicense>` per name, which replaces the parent's list
+  `excludedGroups` and `includedLicenses` (`add-third-party`, which also pins
+  the seven settings listed below; a project adds names to the allowlist as
+  `<includedLicenses combine.children="append">` with one `<includedLicense>`
+  per name, which replaces the parent's list
   without the attribute and belongs in the execution, as a plugin-level or
   `license.includedLicenses` value is ignored; `failOnBlacklist` governs the
   allowlist as well as any `excludedLicenses`, so turning it off disables
@@ -1827,9 +1868,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   pattern in a regular expression over `groupId:artifactId`, so
   `^\Qcom.example\E(?=:)` matches exactly that groupId, where a bare
   `com\.example` matches any that contains it), JaCoCo's agent `<excludes>`
-  (`prepare-agent`), and its `<rules>` and `<skip>` (`check`; prefer the
-  properties: `<skip>` there no longer exempts a module without execution
-  data from `coverage-data`).
+  (`prepare-agent`), and its `<rules>`, `<skip>` and `haltOnFailure` (`check`;
+  prefer the properties: `<skip>` there no longer exempts a module without
+  execution data from `coverage-data`).
 - The gates' own skip switches are literals, so `checkstyle.skip`,
   `checkstyle.skipExec`, `spotbugs.skip`, `pmd.skip`, `cpd.skip`,
   `spotless.skip`, `spotless.check.skip`, `license.skipAddThirdParty` and
@@ -1844,14 +1885,87 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `add-third-party` execution. One PMD `<skip>` switches PMD and CPD off
   together; a module that wants CPD alone off raises `pmd-cpd.minTokens` in
   its own `<properties>` to a value no duplicate reaches.
+- The gates' thresholds and selectors are literals too, so the user property
+  of each of these parameters is ignored, whether set with `-D`, in
+  `.mvn/maven.config` or as a project property. At plugin level, each the
+  plugin's own default, its widest setting or an empty list:
+  - compiler: `failOnError` `true`, `showWarnings` `true`, `fork` `false` (a
+    forked javac runs whatever `maven.compiler.executable` names, so a
+    wrapper that drops `-Werror` and Error Prone would pass; a project that
+    forks javac sets `<fork>` and `<executable>` in its own compiler
+    configuration, since a forked javac takes `maven.compiler.executable` from
+    every route again);
+  - Checkstyle: `failOnViolation` `true`, `maxAllowedViolations` `0`,
+    `violationSeverity` `error`, `includes` `**\/*.java`;
+  - SpotBugs: `failOnError` `true`, `failThreshold` `Low`,
+    `maxAllowedViolations` `0`, `maxRank` `20`;
+  - PMD, which CPD shares: `failurePriority` `5`, `maxAllowedViolations` `0`,
+    `minimumPriority` `5`, `suppressMarker` `NOPMD`;
+  - surefire and failsafe: `disableXmlReport` `false`, and `excludesFile` and
+    `includesFile` both the empty file `java/config/empty-list.txt` of devkit
+    (an empty `-D` of them is read as the project directory and fails the
+    build, and a nonexistent file fails it too).
+
+  In license's `add-third-party` execution: `excludedScopes` `system`,
+  `useMissingFile` `false`, `missingFile`
+  `${project.basedir}/src/license/THIRD-PARTY.properties`, `includedScopes`
+  `compile,provided,runtime,test,system`, `excludedArtifacts` `^$` (an empty
+  value of either of these two excludes every dependency), `licenseMergesFile`
+  the empty file `java/config/empty-list.txt`, and `overrideFile`
+  `${project.basedir}/src/license/override-THIRD-PARTY.properties`, the path
+  the plugin reads by default; in JaCoCo's `check` execution: `haltOnFailure`
+  `true`. A plugin-level value of one of these is ignored. A module that must
+  change one redeclares the plugin in its own pom with its own
+  `<configuration>` value, which review sees: inside `add-third-party` for
+  license, inside `check` for JaCoCo's `haltOnFailure`, and beside the other
+  parameters for the rest.
+  What a consumer sees:
+  - `-Dlicense.overrideUrl` and `-Dlicense.licenseMergesUrl` fail the build
+    ("You can't use both overrideFile and overrideUrl", and the same for
+    `licenseMergesFile` and `licenseMergesUrl`), because the file is always
+    set; so does a module's own `<overrideUrl>` or `<licenseMergesUrl>` in
+    `add-third-party`;
+  - a module's inline `<licenseMerges>` there no longer applies (a forbidden
+    licence it allowed fails again); the module names its own file with
+    `<overrideFile>` or `<licenseMergesFile>` inside `add-third-party`
+    instead, which passes;
+  - a build without `-q` logs that `overrideFile` "was configured but doesn't
+    exist" for a module without the file;
+  - the list files point at the empty file under `.devkit/java/config`, which
+    the plugins read as no entry.
 - `make test` and `make coverage` pass `-DskipTests=false
   -Dmaven.test.skip=false -Dmaven.test.skip.exec=false` after `MAVEN_ARGS`,
   so none of the three, from `MAVEN_ARGS`, `.mvn/maven.config` or a project
   property, skips the tests there (`make coverage` passes `-DskipITs=false`
-  likewise). `make lint` passes `-Dmaven.test.skip=false` likewise, so
-  `maven.test.skip` does not skip test-compile there, nor `-Werror`, Error
-  Prone and NullAway on `src/test`; it runs no tests and forces no other
-  test switch. A module whose tests must not run sets
+  likewise). `make lint`, `make test` and `make coverage` also pass
+  `-Dmaven.multiModuleProjectDirectory` set to the project directory, so no
+  route points the parent at another copy of the files it reads under
+  `${maven.multiModuleProjectDirectory}`: devkit's under `.devkit/java/config`
+  and the project's own at its root (Checkstyle's `checkstyle-project.xml`).
+  They also pass an empty `-D` for the names below, which have no value
+  to pin (their default is unset), so a `MAVEN_ARGS`, `.mvn/maven.config` or
+  project value of one is ignored there; the list is in
+  `scripts/lib/forced_args.sh`:
+  - `make lint`: `checkstyle.excludes`, `checkstyle.violation.ignore`,
+    `checkstyle.suppressions.location`, `spotbugs.onlyAnalyze`,
+    `spotbugs.visitors`, `spotbugs.omitVisitors`, `spotbugs.chooseVisitors`,
+    `spotbugs.includeFilterFile`, `spotbugs.includeFilterFiles`,
+    `spotbugs.excludeFilterFiles`, `pmd.excludeFromFailureFile` and
+    `spotlessFiles`;
+  - `make test` and `make coverage`, those and `test`, `it.test`, `groups`,
+    `excludedGroups`, `surefire.excludes`, `surefire.includes`,
+    `failsafe.excludes`, `failsafe.includes`, `surefire.excludeJUnit5Engines`,
+    `failsafe.excludeJUnit5Engines`, `surefire.includeJUnit5Engines`,
+    `failsafe.includeJUnit5Engines`, `license.includedGroups`,
+    `license.includedArtifacts` and `license.excludedTypes`.
+
+  `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
+  fails it from any route; `make coverage` keeps its own `true`, since it reads
+  the failures from the test reports. `make lint` passes
+  `-Dmaven.test.skip=false` likewise, so `maven.test.skip` does not skip
+  test-compile there, nor `-Werror`, Error Prone and NullAway on `src/test`;
+  it runs no tests and forces no other test switch. `make install` forces none
+  of this. A module whose tests must not run sets
   `<skipTests>true</skipTests>` in its own surefire `<configuration>`, which
   review sees, and `jacoco.check.skip` to `true` in its `<properties>`:
   without execution data `coverage-data` fails it otherwise. One whose
@@ -1875,6 +1989,41 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   properties is left to review. Related routes are tracked in #362
   (properties that weaken a gate without skipping it) and #370 (Maven
   options such as `--fail-never` in `MAVEN_ARGS` or `.mvn/maven.config`).
+- Accepted: overrides the pins leave open.
+  - These stay properties, set from any route: `error-prone.extra.args`,
+    which can switch Error Prone and NullAway off through any route;
+    `nullaway.annotated.packages` through `-D` and `.mvn/maven.config`
+    (`parent_check` covers the pom route); `jacoco.check.lineMinimum` and
+    `jacoco.check.branchMinimum`; `pmd-cpd.minTokens`;
+    `dependency-check.failBuildOnCVSS`; `nullaway.excluded.field.annotations`;
+    `pmd.extraAssertMethodNames` (whose value `devkit-pmd-assert-names`
+    bounds). They are tuning points a project sets on purpose, and a value set
+    in a pom, `.mvn/maven.config` or a CI job's `MAVEN_ARGS` is left to
+    whoever reviews that file or job.
+  - `license.includedTypes` has no neutral value, since the types form an open
+    set, so `-Dlicense.includedTypes=pom` still lets a forbidden licence pass.
+  - The forced names hold for the three targets only: outside `make lint`,
+    `make test` and `make coverage` (a bare `mvn`, an IDE, `make install`) an
+    empty `-D` is not passed, so a value of one applies there. The pins hold on
+    every route, except that there a value of
+    `maven.multiModuleProjectDirectory` moves the files the parent reads under
+    it.
+  - The hooks' pair of executions refuses a value that is not the derived
+    parents', but a `-D` can still apply devkit's own Vaadin relaxations
+    reactor-wide, to a module that is not a Vaadin one.
+  - The claim covers the names listed above.
+    `tests/gate_properties.txt` records every user property of the gate goals
+    (compiler, surefire, failsafe, JaCoCo, Checkstyle, SpotBugs, PMD, Spotless,
+    license and enforcer) with each parameter's name, and the java part of
+    `tests/run.sh` fails when a plugin bump adds, removes, renames or
+    re-defaults one, until the snapshot is regenerated; the failure names the
+    rows and asks that each be classified: a literal in `java/parent/pom.xml`,
+    an empty `-D` in `scripts/lib/forced_args.sh` or an accepted risk here.
+    #379 tracks the names planning and review named without measuring them;
+    the snapshot's other rows are not classified.
+    Outside the claim are Maven's own options (#370), dependency-check (see
+    `make audit`) and the tools' version properties (`-D<tool>.version`),
+    accepted under [Plugin checksums](#plugin-checksums).
 - Excluding generated sources is the consumer's: checkstyle
   `<sourceDirectories>`, PMD `<excludeRoots>`, the SpotBugs filter and
   `error-prone.extra.args`.
@@ -1882,7 +2031,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   one silently ignores a consumer's override. The ids are `prepare-agent`,
   `report` and `check` (JaCoCo), `pmd-check` and `cpd-check` (PMD),
   `checkstyle` and `project` (Checkstyle), `environment`,
-  `coverage-data` and `cpd-tokens` (enforcer),
+  `coverage-data`, `cpd-tokens`, `devkit-pmd-ruleset`,
+  `devkit-spotbugs-filters` and `devkit-pmd-assert-names` (enforcer),
   `spotless-check` (Spotless), `spotbugs-check` (SpotBugs),
   `add-third-party` (license), `default` (failsafe), `pmd-ruleset`
   (resources) and `vaadin-frontend` (Vaadin).
@@ -1894,8 +2044,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   which the execution `pmd-ruleset` copies to `target/devkit/`). The Vaadin
   parent sets them. `parent_check` refuses a consumer pom that sets either: a
   derived parent owns them, and a hook renamed later would silently drop a
-  consumer's override. A module that wants other SpotBugs filters sets
-  `excludeFilterFile` itself.
+  consumer's override. A `-D`, in `MAVEN_ARGS` or on the command line, or a
+  `.mvn/maven.config` value that sets either to anything but the derived
+  parents' value fails the build at `validate`, in the enforcer executions
+  `devkit-pmd-ruleset` and `devkit-spotbugs-filters` (see the enforcer above).
+  A module that wants other SpotBugs filters sets `excludeFilterFile` itself,
+  and one that wants other PMD rules sets maven-pmd-plugin's `<rulesets>`
+  itself.
 - Never add a repository whose namespace ownership is unverified to the root pom
   or to Maven's settings. Maven must find the parent only through the link; a
   remote lookup of one of devkit's parents (`de.vptr.devkit:devkit-parent`,

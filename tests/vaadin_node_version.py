@@ -15,8 +15,8 @@ against the listing, reads DEFAULT_NODE_VERSION from its FrontendTools class wit
 unless that is vaadin.node.version. A missing property, listing, jar or constant fails it; it never
 passes without comparing the two values. It runs javap on a private copy of the bytes it verified.
 
-tests/run.sh's inline checks, tests/vaadin_dev_keys.py and tests/jboss_sinks_current.py import from
-this module.
+tests/run.sh's inline checks, tests/vaadin_dev_keys.py, tests/jboss_sinks_current.py and
+tests/gate_properties_current.py import from this module.
 """
 
 import hashlib
@@ -33,6 +33,7 @@ CLASS = "com.vaadin.flow.server.frontend.FrontendTools"
 CONSTANT = re.compile(r'DEFAULT_NODE_VERSION = "([^"]+)"')
 JAR = re.compile(r"com/vaadin/flow-build-tools/([^/\s]+)/flow-build-tools-\1-shaded\.jar")
 JAVAP_TIMEOUT_SECONDS = 120
+SHOWN = 20
 
 
 def fail(message: str) -> NoReturn:
@@ -50,6 +51,13 @@ def plugin(pom: Path, artifact_id: str) -> ET.Element:
     found = [p for p in ET.parse(pom).getroot().iterfind(f"{NS}build/{NS}plugins/{NS}plugin")
              if p.findtext(f"{NS}artifactId") == artifact_id]
     return found[0] if len(found) == 1 else fail(f"{len(found)} {artifact_id} declarations in {pom} where one is expected")
+
+
+def lines(heading: str, mark: str, items: list[str]) -> list[str]:
+    """The first SHOWN of ITEMS prefixed with MARK, then a count of the rest, under HEADING."""
+    shown = [f"  {mark} {item}" for item in items[:SHOWN]]
+    rest = len(items) - SHOWN
+    return [heading, *shown, *([f"  ... and {rest} more"] if rest > 0 else [])] if items else []
 
 
 def listed(checksums: Path) -> dict[str, str]:

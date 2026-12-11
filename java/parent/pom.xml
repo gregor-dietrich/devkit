@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- devkit's parent POM: the shared Maven gate configuration (enforcer for the JDK and Maven
-     versions, coverage data and the CPD threshold, compiler with Error Prone and NullAway,
+     versions, coverage data, the CPD threshold, the derived parents' hooks and the assertion
+     helpers PMD accepts, compiler with Error Prone and NullAway,
      surefire, failsafe, license, dependency-check, SpotBugs with find-sec-bugs, PMD, Checkstyle,
      JaCoCo, Spotless) with every gate tool's version, and the resources plugin that makes PMD's
      filtered rulesets. A consumer's root pom declares it as its <parent> with
@@ -262,6 +263,85 @@
                 </rules>
               </configuration>
             </execution>
+            <!-- The next two executions allow only the values devkit's derived parents give
+                 devkit.pmd.ruleset and devkit.spotbugs.filters, the properties that choose the
+                 PMD ruleset and add SpotBugs filters, so a -D or .mvn/maven.config value other
+                 than those fails at validate (a pom property is refused by parent_check before
+                 Maven). One rule each, since maven-enforcer-plugin 3.7.0 runs only the first of
+                 two requireProperty rules in one execution. The literal skip, fail,
+                 rulesToSkip and rulesToExecute are there for the reason the environment
+                 execution gives. The spotbugs regex interpolates
+                 ${maven.multiModuleProjectDirectory}, which the targets force to the project
+                 directory (scripts/lib/forced_args.sh), and parent_check refuses a \ in that,
+                 so \E cannot occur in it. -->
+            <execution>
+              <id>devkit-pmd-ruleset</id>
+              <phase>validate</phase>
+              <goals>
+                <goal>enforce</goal>
+              </goals>
+              <configuration combine.self="override">
+                <skip>false</skip>
+                <fail>true</fail>
+                <rulesToSkip>none</rulesToSkip>
+                <rulesToExecute>requireProperty</rulesToExecute>
+                <rules>
+                  <requireProperty>
+                    <property>devkit.pmd.ruleset</property>
+                    <message>devkit.pmd.ruleset names the PMD ruleset devkit's derived parents choose (pmd-ruleset.xml or pmd-ruleset-vaadin.xml) and is no override point: remove the -D or property that sets it. A module that wants other PMD rules sets maven-pmd-plugin's &lt;rulesets&gt; itself (docs/contract.md, Parent POM).</message>
+                    <regex>pmd-ruleset(-vaadin)?\.xml</regex>
+                    <regexMessage>devkit.pmd.ruleset names the PMD ruleset devkit's derived parents choose (pmd-ruleset.xml or pmd-ruleset-vaadin.xml) and is no override point: remove the -D or property that sets it. A module that wants other PMD rules sets maven-pmd-plugin's &lt;rulesets&gt; itself (docs/contract.md, Parent POM).</regexMessage>
+                  </requireProperty>
+                </rules>
+              </configuration>
+            </execution>
+            <execution>
+              <id>devkit-spotbugs-filters</id>
+              <phase>validate</phase>
+              <goals>
+                <goal>enforce</goal>
+              </goals>
+              <configuration combine.self="override">
+                <skip>false</skip>
+                <fail>true</fail>
+                <rulesToSkip>none</rulesToSkip>
+                <rulesToExecute>requireProperty</rulesToExecute>
+                <rules>
+                  <requireProperty>
+                    <property>devkit.spotbugs.filters</property>
+                    <message>devkit.spotbugs.filters holds the SpotBugs filters devkit's derived parents add (empty, or the Vaadin parent's spotbugs-vaadin.xml) and is no override point: remove the -D or property that sets it. A module that wants other SpotBugs filters sets excludeFilterFile itself (docs/contract.md, Parent POM).</message>
+                    <regex>(,\Q${maven.multiModuleProjectDirectory}/.devkit/java/config/spotbugs-vaadin.xml\E)?</regex>
+                    <regexMessage>devkit.spotbugs.filters holds the SpotBugs filters devkit's derived parents add (empty, or the Vaadin parent's spotbugs-vaadin.xml) and is no override point: remove the -D or property that sets it. A module that wants other SpotBugs filters sets excludeFilterFile itself (docs/contract.md, Parent POM).</regexMessage>
+                  </requireProperty>
+                </rules>
+              </configuration>
+            </execution>
+            <!-- pmd.extraAssertMethodNames, an override point, goes unescaped into an attribute
+                 of devkit's PMD ruleset (the pmd-ruleset execution below), so a quote or an
+                 angle bracket in it would rewrite the ruleset, down to excluding every file.
+                 This execution allows only names, commas and white space, from every route.
+                 Its literals are the two executions' above. -->
+            <execution>
+              <id>devkit-pmd-assert-names</id>
+              <phase>validate</phase>
+              <goals>
+                <goal>enforce</goal>
+              </goals>
+              <configuration combine.self="override">
+                <skip>false</skip>
+                <fail>true</fail>
+                <rulesToSkip>none</rulesToSkip>
+                <rulesToExecute>requireProperty</rulesToExecute>
+                <rules>
+                  <requireProperty>
+                    <property>pmd.extraAssertMethodNames</property>
+                    <message>pmd.extraAssertMethodNames lists the method names of the project's own assertion helpers, separated by commas (docs/contract.md, Parent POM), and is written unescaped into devkit's PMD ruleset: remove every other character from the -D, the .mvn/maven.config line or the pom property that sets it.</message>
+                    <regex>[\w$,\s]*</regex>
+                    <regexMessage>pmd.extraAssertMethodNames lists the method names of the project's own assertion helpers, separated by commas (docs/contract.md, Parent POM), and is written unescaped into devkit's PMD ruleset: remove every other character from the -D, the .mvn/maven.config line or the pom property that sets it.</regexMessage>
+                  </requireProperty>
+                </rules>
+              </configuration>
+            </execution>
           </executions>
         </plugin>
         <plugin>
@@ -273,6 +353,17 @@
                  NullAway); a module that must not compile them sets its own <skipMain> in the
                  plugin's configuration (docs/contract.md, Parent POM). -->
             <skipMain>false</skipMain>
+            <!-- Literals, each the plugin's own default: maven.compiler.failOnError and
+                 .showWarnings, from -D, .mvn/maven.config or a project property, do not let a
+                 failed or a warning compile pass. fork is pinned off because a forked javac
+                 runs whatever maven.compiler.executable names, so a wrapper dropping -Werror
+                 and Error Prone would pass; a project that forks javac sets its own <fork>
+                 in the plugin's configuration, and its own <executable> beside it, since a
+                 forked javac takes maven.compiler.executable from every route again
+                 (docs/contract.md, Parent POM). -->
+            <failOnError>true</failOnError>
+            <showWarnings>true</showWarnings>
+            <fork>false</fork>
             <parameters>true</parameters>
             <!-- A consumer that adds arguments or processor paths declares
                  combine.children="append" on the list; without it Maven merges the lists by
@@ -332,6 +423,15 @@
           <version>${surefire-plugin.version}</version>
           <configuration>
             <argLine>-Xshare:off -XX:+EnableDynamicAgentLoading @{argLine}</argLine>
+            <!-- Literals, so that disableXmlReport, excludesFile and includesFile, from -D,
+                 .mvn/maven.config or a project property, do not hide or drop a test. The two
+                 files are an empty list, devkit's java/config/empty-list.txt: an empty -D of
+                 either is read as the project directory ("Is a directory"), and a nonexistent
+                 file fails the build. A module that wants other values redeclares the plugin
+                 with its own <configuration> (docs/contract.md, Parent POM). -->
+            <disableXmlReport>false</disableXmlReport>
+            <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
+            <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
             <systemPropertyVariables>
               <!-- Quarkus logs through the JBoss LogManager. A project without it on the test
                    classpath gets a harmless ClassNotFoundException trace on stderr, after
@@ -360,6 +460,10 @@
             otherwise inherit only implicitly via the argLine property, and would lose
             silently the moment any explicit argLine is added here. -->
             <argLine>-Xshare:off -XX:+EnableDynamicAgentLoading @{argLine}</argLine>
+            <!-- Literals mirroring surefire's. -->
+            <disableXmlReport>false</disableXmlReport>
+            <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
+            <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
             <systemPropertyVariables>
               <!-- Where a Quarkus native build puts the runner that @QuarkusIntegrationTest
                    starts. -->
@@ -424,6 +528,28 @@
                      a previous run's THIRD-PARTY.txt is newer than the (flattened) project
                      file: a failed build then turns green on the next one that does not clean. -->
                 <force>true</force>
+                <!-- Literals, so that license.excludedScopes, .useMissingFile, .missingFile,
+                     .includedScopes, .excludedArtifacts, .licenseMergesFile and .overrideFile,
+                     from -D, .mvn/maven.config or a project property, do not weaken the gate; a
+                     module that wants other values redeclares the plugin with its own
+                     <configuration> inside add-third-party (docs/contract.md, Parent POM).
+                     excludedScopes and useMissingFile are the plugin's defaults.
+                     missingFile is the path the plugin reads whether useMissingFile is set or
+                     not, and overrideFile the path it reads by default: pinning it makes
+                     -Dlicense.overrideUrl fail ("You can't use both overrideFile and
+                     overrideUrl"). includedScopes lists every scope and excludedArtifacts
+                     matches no artifactId, so every dependency stays checked: an empty value of
+                     either would exclude every dependency. licenseMergesFile is an empty list,
+                     devkit's java/config/empty-list.txt, because an empty -D of it is read as the
+                     project directory ("Is a directory") and a nonexistent file fails the build;
+                     pinning it makes -Dlicense.licenseMergesUrl fail the same way. -->
+                <excludedScopes>system</excludedScopes>
+                <useMissingFile>false</useMissingFile>
+                <missingFile>${project.basedir}/src/license/THIRD-PARTY.properties</missingFile>
+                <includedScopes>compile,provided,runtime,test,system</includedScopes>
+                <excludedArtifacts>^$</excludedArtifacts>
+                <licenseMergesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</licenseMergesFile>
+                <overrideFile>${project.basedir}/src/license/override-THIRD-PARTY.properties</overrideFile>
                 <!-- A literal: license.skipAddThirdParty, from -D, .mvn/maven.config or a
                      project property, does not switch the gate off; a module that must not run
                      it redeclares the add-third-party execution with its own
@@ -560,6 +686,15 @@
             <excludeFilterFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/spotbugs-baseline.xml${devkit.spotbugs.filters},${project.basedir}/spotbugs-exclude.xml</excludeFilterFile>
             <effort>Max</effort>
             <threshold>Low</threshold>
+            <!-- Literals, each the plugin's own default or its widest setting: spotbugs.failOnError,
+                 .failThreshold, .maxAllowedViolations and .maxRank, from -D, .mvn/maven.config
+                 or a project property, do not weaken the gate; a module that wants other values
+                 redeclares the plugin with its own <configuration> (docs/contract.md, Parent
+                 POM). -->
+            <failOnError>true</failOnError>
+            <failThreshold>Low</failThreshold>
+            <maxAllowedViolations>0</maxAllowedViolations>
+            <maxRank>20</maxRank>
             <!-- find-sec-bugs' detectors, under the same threshold and filters. SpotBugs resolves
                  the jar through Maven's resolver, so java/checksums verifies it. A project adding a
                  detector of its own declares <plugins combine.children="append">: Maven merges by
@@ -666,6 +801,16 @@
             <!-- Logs each failing violation, at WARN, which devkit's targets keep under -q
                  (scripts/lib/mvn_checked.sh). -->
             <printFailingErrors>true</printFailingErrors>
+            <!-- Literals, each the plugin's own default: pmd.failurePriority,
+                 pmd.maxAllowedViolations, minimumPriority and pmd.suppressMarker, from -D,
+                 .mvn/maven.config or a project property, do not weaken the gate. The
+                 marker is NOPMD, which devkit's Checkstyle bans in source; a module that wants
+                 other values redeclares the plugin with its own <configuration> (docs/contract.md,
+                 Parent POM). -->
+            <failurePriority>5</failurePriority>
+            <maxAllowedViolations>0</maxAllowedViolations>
+            <minimumPriority>5</minimumPriority>
+            <suppressMarker>NOPMD</suppressMarker>
           </configuration>
           <executions>
             <execution>
@@ -737,6 +882,17 @@
                  under make lint's -q only "There is 1 error reported" would show. failOnViolation
                  (the default) still fails the build, naming the rule and the line. -->
             <includeTestSourceDirectory>true</includeTestSourceDirectory>
+            <!-- Literals, each the plugin's own default: checkstyle.failOnViolation,
+                 .maxAllowedViolations, .violationSeverity and .includes, from -D,
+                 .mvn/maven.config or a project property, do not weaken the gate (an empty -D
+                 of includes would check no file at all, so it is pinned here and not forced
+                 empty by scripts/lib/forced_args.sh); a module that wants other values
+                 redeclares the plugin with its own <configuration> (docs/contract.md, Parent
+                 POM). -->
+            <failOnViolation>true</failOnViolation>
+            <maxAllowedViolations>0</maxAllowedViolations>
+            <violationSeverity>error</violationSeverity>
+            <includes>**\/*.java</includes>
           </configuration>
         </plugin>
         <plugin>
@@ -774,6 +930,11 @@
               </goals>
               <configuration>
                 <skip>${jacoco.check.skip}</skip>
+                <!-- A literal: jacoco.haltOnFailure, from -D, .mvn/maven.config or a project
+                     property, does not let a missed minimum pass; a module that must not halt
+                     redeclares the plugin with its own <haltOnFailure> inside this check
+                     execution (docs/contract.md, Parent POM). -->
+                <haltOnFailure>true</haltOnFailure>
                 <rules>
                   <rule>
                     <element>BUNDLE</element>

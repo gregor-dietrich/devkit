@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I drops the script's directory
 sys.path.insert(0, str(HERE.parent / "scripts" / "java"))
 from jboss_logging_sinks import generate
-from vaadin_node_version import fail, listed, verified
+from vaadin_node_version import fail, lines, listed, verified
 
 # OWNERS in the generator is a set; this list keeps the order of the command java/parent/pom.xml documents.
 CLASSES = ["org.jboss.logging.Logger", "org.jboss.logging.BasicLogger", "io.quarkus.logging.Log"]
@@ -37,7 +37,6 @@ JARS = {
     "jboss-logging": re.compile(r"org/jboss/logging/jboss-logging/([^/\s]+)/jboss-logging-\1\.jar"),
     "quarkus-core": re.compile(r"io/quarkus/quarkus-core/([^/\s]+)/quarkus-core-\1\.jar"),
 }
-SHOWN = 20
 
 
 def jar(paths: dict[str, str], checksums: Path, artifact: str) -> tuple[str, str]:
@@ -48,13 +47,6 @@ def jar(paths: dict[str, str], checksums: Path, artifact: str) -> tuple[str, str
              "mean two of the closures it records resolve different versions, so the check cannot tell which "
              "one Quarkus logs through")
     return JARS[artifact].fullmatch(found[0])[1], found[0]
-
-
-def lines(heading: str, mark: str, items: list[str]) -> list[str]:
-    """The first SHOWN of ITEMS prefixed with MARK, then a count of the rest, under HEADING."""
-    shown = [f"  {mark} {item}" for item in items[:SHOWN]]
-    rest = len(items) - SHOWN
-    return [heading, *shown, *([f"  ... and {rest} more"] if rest > 0 else [])] if items else []
 
 
 def main(argv: list[str]) -> int:

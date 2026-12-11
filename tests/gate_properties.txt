@@ -1,0 +1,343 @@
+jacoco-maven-plugin	jacoco.address	address	
+jacoco-maven-plugin	jacoco.append	append	
+jacoco-maven-plugin	jacoco.classDumpDir	classDumpDir	
+jacoco-maven-plugin	jacoco.dataFile	dataFile	${project.build.directory}/jacoco.exec
+jacoco-maven-plugin	jacoco.destFile	destFile	${project.build.directory}/jacoco.exec
+jacoco-maven-plugin	jacoco.dumpOnExit	dumpOnExit	
+jacoco-maven-plugin	jacoco.exclClassLoaders	exclClassLoaders	
+jacoco-maven-plugin	jacoco.haltOnFailure	haltOnFailure	true
+jacoco-maven-plugin	jacoco.inclBootstrapClasses	inclBootstrapClasses	
+jacoco-maven-plugin	jacoco.inclNoLocationClasses	inclNoLocationClasses	
+jacoco-maven-plugin	jacoco.jmx	jmx	
+jacoco-maven-plugin	jacoco.output	output	
+jacoco-maven-plugin	jacoco.port	port	
+jacoco-maven-plugin	jacoco.propertyName	propertyName	
+jacoco-maven-plugin	jacoco.sessionId	sessionId	
+jacoco-maven-plugin	jacoco.skip	skip	false
+license-maven-plugin	license.acceptPomPackaging	acceptPomPackaging	false
+license-maven-plugin	license.addOutputDirectoryAsResourceDir	addOutputDirectoryAsResourceDir	true
+license-maven-plugin	license.artifactFiltersUrl	artifactFiltersUrl	
+license-maven-plugin	license.bundleThirdPartyPath	bundleThirdPartyPath	META-INF/${project.artifactId}-THIRD-PARTY.txt
+license-maven-plugin	license.deployMissingFile	deployMissingFile	true
+license-maven-plugin	license.encoding	encoding	${project.build.sourceEncoding}
+license-maven-plugin	license.excludeTransitiveDependencies	excludeTransitiveDependencies	false
+license-maven-plugin	license.excludedArtifacts	excludedArtifacts	
+license-maven-plugin	license.excludedGroups	excludedGroups	
+license-maven-plugin	license.excludedLicenses	excludedLicenses	
+license-maven-plugin	license.excludedScopes	excludedScopes	system
+license-maven-plugin	license.excludedTypes	excludedTypes	
+license-maven-plugin	license.failIfWarning	failIfWarning	false
+license-maven-plugin	license.failOnBlacklist	failOnBlacklist	false
+license-maven-plugin	license.failOnMissing	failOnMissing	false
+license-maven-plugin	license.fileTemplate	fileTemplate	/org/codehaus/mojo/license/third-party-file.ftl
+license-maven-plugin	license.force	force	false
+license-maven-plugin	license.generateBundle	generateBundle	false
+license-maven-plugin	license.includeOptional	includeOptional	true
+license-maven-plugin	license.includeTransitiveDependencies	includeTransitiveDependencies	true
+license-maven-plugin	license.includedArtifacts	includedArtifacts	
+license-maven-plugin	license.includedGroups	includedGroups	
+license-maven-plugin	license.includedLicenses	includedLicenses	
+license-maven-plugin	license.includedScopes	includedScopes	
+license-maven-plugin	license.includedTypes	includedTypes	
+license-maven-plugin	license.licenseMergesFile	licenseMergesFile	
+license-maven-plugin	license.licenseMergesUrl	licenseMergesUrl	
+license-maven-plugin	license.missingFile	missingFile	src/license/THIRD-PARTY.properties
+license-maven-plugin	license.missingFileUrl	missingFileUrl	
+license-maven-plugin	license.missingLicensesFileArtifact	missingLicensesFileArtifact	
+license-maven-plugin	license.outputDirectory	outputDirectory	${project.build.directory}/generated-sources/license
+license-maven-plugin	license.overrideFile	overrideFile	
+license-maven-plugin	license.overrideUrl	overrideUrl	
+license-maven-plugin	license.skipAddThirdParty	skipAddThirdParty	false
+license-maven-plugin	license.sortArtifactByName	sortArtifactByName	false
+license-maven-plugin	license.thirdPartyFilename	thirdPartyFilename	THIRD-PARTY.txt
+license-maven-plugin	license.useMissingFile	useMissingFile	false
+license-maven-plugin	license.useRepositoryMissingFiles	useRepositoryMissingFiles	true
+license-maven-plugin	license.verbose	verbose	
+maven-checkstyle-plugin	checkstyle.config.location	configLocation	sun_checks.xml
+maven-checkstyle-plugin	checkstyle.console	logViolationsToConsole	true
+maven-checkstyle-plugin	checkstyle.consoleOutput	consoleOutput	false
+maven-checkstyle-plugin	checkstyle.excludeGeneratedSources	excludeGeneratedSources	false
+maven-checkstyle-plugin	checkstyle.excludes	excludes	
+maven-checkstyle-plugin	checkstyle.failOnViolation	failOnViolation	true
+maven-checkstyle-plugin	checkstyle.header.file	headerLocation	LICENSE.txt
+maven-checkstyle-plugin	checkstyle.includeResources	includeResources	true
+maven-checkstyle-plugin	checkstyle.includeTestResources	includeTestResources	true
+maven-checkstyle-plugin	checkstyle.includes	includes	**\\/*.java
+maven-checkstyle-plugin	checkstyle.logViolationCount	logViolationCountToConsole	true
+maven-checkstyle-plugin	checkstyle.maxAllowedViolations	maxAllowedViolations	0
+maven-checkstyle-plugin	checkstyle.output.file	outputFile	${project.build.directory}/checkstyle-result.xml
+maven-checkstyle-plugin	checkstyle.output.format	outputFileFormat	xml
+maven-checkstyle-plugin	checkstyle.output.rules.file	rulesFiles	${project.build.directory}/checkstyle-rules.xml
+maven-checkstyle-plugin	checkstyle.properties.location	propertiesLocation	
+maven-checkstyle-plugin	checkstyle.resourceExcludes	resourceExcludes	
+maven-checkstyle-plugin	checkstyle.resourceIncludes	resourceIncludes	**/*.properties
+maven-checkstyle-plugin	checkstyle.skip	skip	false
+maven-checkstyle-plugin	checkstyle.skipExec	skipExec	false
+maven-checkstyle-plugin	checkstyle.suppression.expression	suppressionsFileExpression	checkstyle.suppressions.file
+maven-checkstyle-plugin	checkstyle.suppressions.location	suppressionsLocation	
+maven-checkstyle-plugin	checkstyle.violation.ignore	violationIgnore	
+maven-checkstyle-plugin	checkstyle.violationSeverity	violationSeverity	error
+maven-checkstyle-plugin	encoding	inputEncoding	${project.build.sourceEncoding}
+maven-compiler-plugin	encoding	encoding	${project.build.sourceEncoding}
+maven-compiler-plugin	lastModGranularityMs	staleMillis	0
+maven-compiler-plugin	maven.compiler.compilerId	compilerId	javac
+maven-compiler-plugin	maven.compiler.compilerReuseStrategy	compilerReuseStrategy	${reuseCreated}
+maven-compiler-plugin	maven.compiler.compilerVersion	compilerVersion	
+maven-compiler-plugin	maven.compiler.createMissingPackageInfoClass	createMissingPackageInfoClass	true
+maven-compiler-plugin	maven.compiler.debug	debug	true
+maven-compiler-plugin	maven.compiler.debuglevel	debuglevel	
+maven-compiler-plugin	maven.compiler.enablePreview	enablePreview	false
+maven-compiler-plugin	maven.compiler.executable	executable	
+maven-compiler-plugin	maven.compiler.failOnError	failOnError	true
+maven-compiler-plugin	maven.compiler.failOnWarning	failOnWarning	false
+maven-compiler-plugin	maven.compiler.forceJavacCompilerUse	forceJavacCompilerUse	false
+maven-compiler-plugin	maven.compiler.forceLegacyJavacApi	forceLegacyJavacApi	false
+maven-compiler-plugin	maven.compiler.fork	fork	false
+maven-compiler-plugin	maven.compiler.implicit	implicit	
+maven-compiler-plugin	maven.compiler.maxmem	maxmem	
+maven-compiler-plugin	maven.compiler.meminitial	meminitial	
+maven-compiler-plugin	maven.compiler.moduleVersion	moduleVersion	${project.version}
+maven-compiler-plugin	maven.compiler.optimize	optimize	false
+maven-compiler-plugin	maven.compiler.outputDirectory	outputDirectory	${project.build.outputDirectory}
+maven-compiler-plugin	maven.compiler.parameters	parameters	false
+maven-compiler-plugin	maven.compiler.proc	proc	
+maven-compiler-plugin	maven.compiler.release	release	
+maven-compiler-plugin	maven.compiler.showCompilationChanges	showCompilationChanges	false
+maven-compiler-plugin	maven.compiler.showDeprecation	showDeprecation	false
+maven-compiler-plugin	maven.compiler.showWarnings	showWarnings	true
+maven-compiler-plugin	maven.compiler.skipMultiThreadWarning	skipMultiThreadWarning	false
+maven-compiler-plugin	maven.compiler.source	source	1.8
+maven-compiler-plugin	maven.compiler.target	target	1.8
+maven-compiler-plugin	maven.compiler.testRelease	testRelease	
+maven-compiler-plugin	maven.compiler.testSource	testSource	
+maven-compiler-plugin	maven.compiler.testTarget	testTarget	
+maven-compiler-plugin	maven.compiler.useIncrementalCompilation	useIncrementalCompilation	true
+maven-compiler-plugin	maven.compiler.useModuleVersion	useModuleVersion	true
+maven-compiler-plugin	maven.compiler.verbose	verbose	false
+maven-compiler-plugin	maven.main.skip	skipMain	
+maven-compiler-plugin	maven.test.skip	skip	
+maven-enforcer-plugin	enforcer.fail	fail	true
+maven-enforcer-plugin	enforcer.failFast	failFast	false
+maven-enforcer-plugin	enforcer.failIfNoRules	failIfNoRules	true
+maven-enforcer-plugin	enforcer.ignoreCache	ignoreCache	false
+maven-enforcer-plugin	enforcer.rules	rulesToExecute	
+maven-enforcer-plugin	enforcer.skip	skip	false
+maven-enforcer-plugin	enforcer.skipRules	rulesToSkip	
+maven-enforcer-plugin	rules	commandLineRules	
+maven-failsafe-plugin	argLine	argLine	
+maven-failsafe-plugin	childDelegation	childDelegation	false
+maven-failsafe-plugin	dependenciesToScan	dependenciesToScan	
+maven-failsafe-plugin	disableXmlReport	disableXmlReport	
+maven-failsafe-plugin	enableAssertions	enableAssertions	true
+maven-failsafe-plugin	enableOutErrElements	enableOutErrElements	true
+maven-failsafe-plugin	enablePropertiesElement	enablePropertiesElement	true
+maven-failsafe-plugin	encoding	encoding	${project.reporting.outputEncoding}
+maven-failsafe-plugin	excludedGroups	excludedGroups	
+maven-failsafe-plugin	failIfNoTests	failIfNoTests	false
+maven-failsafe-plugin	failsafe.enableProcessChecker	enableProcessChecker	
+maven-failsafe-plugin	failsafe.excludeJUnit5Engines	excludeJUnit5Engines	
+maven-failsafe-plugin	failsafe.excludedEnvironmentVariables	excludedEnvironmentVariables	
+maven-failsafe-plugin	failsafe.excludes	excludes	
+maven-failsafe-plugin	failsafe.excludesFile	excludesFile	
+maven-failsafe-plugin	failsafe.exitTimeout	forkedProcessExitTimeoutInSeconds	30
+maven-failsafe-plugin	failsafe.failIfNoSpecifiedTests	failIfNoSpecifiedTests	true
+maven-failsafe-plugin	failsafe.failOnFlakeCount	failOnFlakeCount	0
+maven-failsafe-plugin	failsafe.forkNode	forkNode	
+maven-failsafe-plugin	failsafe.includeJUnit5Engines	includeJUnit5Engines	
+maven-failsafe-plugin	failsafe.includes	includes	
+maven-failsafe-plugin	failsafe.includesFile	includesFile	
+maven-failsafe-plugin	failsafe.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds	
+maven-failsafe-plugin	failsafe.parallel.timeout	parallelTestsTimeoutInSeconds	
+maven-failsafe-plugin	failsafe.printSummary	printSummary	true
+maven-failsafe-plugin	failsafe.reportFormat	reportFormat	brief
+maven-failsafe-plugin	failsafe.rerunFailingTestsCount	rerunFailingTestsCount	0
+maven-failsafe-plugin	failsafe.runOrder	runOrder	filesystem
+maven-failsafe-plugin	failsafe.runOrder.random.seed	runOrderRandomSeed	
+maven-failsafe-plugin	failsafe.runOrder.statisticsFile.checksum	runOrderStatisticsFileChecksum	
+maven-failsafe-plugin	failsafe.shutdown	shutdown	exit
+maven-failsafe-plugin	failsafe.skipAfterFailureCount	skipAfterFailureCount	0
+maven-failsafe-plugin	failsafe.suiteXmlFiles	suiteXmlFiles	
+maven-failsafe-plugin	failsafe.systemPropertiesFile	systemPropertiesFile	
+maven-failsafe-plugin	failsafe.timeout	forkedProcessTimeoutInSeconds	
+maven-failsafe-plugin	failsafe.useFile	useFile	true
+maven-failsafe-plugin	failsafe.useManifestOnlyJar	useManifestOnlyJar	true
+maven-failsafe-plugin	failsafe.useModulePath	useModulePath	true
+maven-failsafe-plugin	failsafe.useSystemClassLoader	useSystemClassLoader	true
+maven-failsafe-plugin	forkCount	forkCount	1
+maven-failsafe-plugin	groups	groups	
+maven-failsafe-plugin	it.failIfNoSpecifiedTests	failIfNoSpecifiedTestsDeprecated	true
+maven-failsafe-plugin	it.test	test	
+maven-failsafe-plugin	junitArtifactName	junitArtifactName	junit:junit
+maven-failsafe-plugin	jvm	jvm	
+maven-failsafe-plugin	maven.failsafe.debug	debugForkedProcess	
+maven-failsafe-plugin	maven.test.additionalClasspath	additionalClasspathElements	
+maven-failsafe-plugin	maven.test.additionalClasspathDependencies	additionalClasspathDependencies	
+maven-failsafe-plugin	maven.test.dependency.excludes	classpathDependencyExcludes	
+maven-failsafe-plugin	maven.test.failure.ignore	testFailureIgnore	false
+maven-failsafe-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false
+maven-failsafe-plugin	maven.test.skip	skip	false
+maven-failsafe-plugin	maven.test.skip.exec	skipExec	
+maven-failsafe-plugin	objectFactory	objectFactory	
+maven-failsafe-plugin	parallel	parallel	
+maven-failsafe-plugin	parallelOptimized	parallelOptimized	true
+maven-failsafe-plugin	perCoreThreadCount	perCoreThreadCount	true
+maven-failsafe-plugin	reportTestTimestamp	reportTestTimestamp	false
+maven-failsafe-plugin	reuseForks	reuseForks	true
+maven-failsafe-plugin	skipITs	skipITs	
+maven-failsafe-plugin	surefire.reportNameSuffix	reportNameSuffix	
+maven-failsafe-plugin	surefire.stackTraceFilterPrefixes	stackTraceFilterPrefixes	
+maven-failsafe-plugin	surefire.stackTraceMaxFrames	stackTraceMaxFrames	15
+maven-failsafe-plugin	tempDir	tempDir	surefire
+maven-failsafe-plugin	testNGArtifactName	testNGArtifactName	org.testng:testng
+maven-failsafe-plugin	threadCount	threadCount	
+maven-failsafe-plugin	threadCountClasses	threadCountClasses	0
+maven-failsafe-plugin	threadCountMethods	threadCountMethods	0
+maven-failsafe-plugin	threadCountSuites	threadCountSuites	0
+maven-failsafe-plugin	trimStackTrace	trimStackTrace	false
+maven-failsafe-plugin	useUnlimitedThreads	useUnlimitedThreads	false
+maven-pmd-plugin	aggregate	aggregate	false
+maven-pmd-plugin	cpd.failOnViolation	failOnViolation	true
+maven-pmd-plugin	cpd.ignoreAnnotations	ignoreAnnotations	false
+maven-pmd-plugin	cpd.ignoreIdentifiers	ignoreIdentifiers	false
+maven-pmd-plugin	cpd.ignoreLiterals	ignoreLiterals	false
+maven-pmd-plugin	cpd.skip	skip	false
+maven-pmd-plugin	format	format	xml
+maven-pmd-plugin	linkXRef	linkXRef	true
+maven-pmd-plugin	minimumPriority	minimumPriority	5
+maven-pmd-plugin	minimumTokens	minimumTokens	100
+maven-pmd-plugin	output.format	outputFormat	
+maven-pmd-plugin	pmd.analysisCache	analysisCache	false
+maven-pmd-plugin	pmd.analysisCacheLocation	analysisCacheLocation	${project.build.directory}/pmd/pmd.cache
+maven-pmd-plugin	pmd.benchmark	benchmark	false
+maven-pmd-plugin	pmd.benchmarkOutputFilename	benchmarkOutputFilename	${project.build.directory}/pmd-benchmark.txt
+maven-pmd-plugin	pmd.excludeFromFailureFile	excludeFromFailureFile	
+maven-pmd-plugin	pmd.failOnViolation	failOnViolation	true
+maven-pmd-plugin	pmd.failurePriority	failurePriority	5
+maven-pmd-plugin	pmd.maxAllowedViolations	maxAllowedViolations	0
+maven-pmd-plugin	pmd.printFailingErrors	printFailingErrors	false
+maven-pmd-plugin	pmd.renderProcessingErrors	renderProcessingErrors	true
+maven-pmd-plugin	pmd.renderRuleViolationPriority	renderRuleViolationPriority	true
+maven-pmd-plugin	pmd.renderSuppressedViolations	renderSuppressedViolations	true
+maven-pmd-plugin	pmd.renderViolationsByPriority	renderViolationsByPriority	true
+maven-pmd-plugin	pmd.rulesetsTargetDirectory	rulesetsTargetDirectory	${project.build.directory}/pmd/rulesets
+maven-pmd-plugin	pmd.showPmdLog	showPmdLog	true
+maven-pmd-plugin	pmd.skip	skip	false
+maven-pmd-plugin	pmd.skipPmdError	skipPmdError	true
+maven-pmd-plugin	pmd.suppressMarker	suppressMarker	
+maven-pmd-plugin	pmd.typeResolution	typeResolution	true
+maven-pmd-plugin	pmd.verbose	verbose	false
+maven-pmd-plugin	targetJdk	targetJdk	${maven.compiler.source}
+maven-surefire-plugin	argLine	argLine	
+maven-surefire-plugin	childDelegation	childDelegation	false
+maven-surefire-plugin	dependenciesToScan	dependenciesToScan	
+maven-surefire-plugin	disableXmlReport	disableXmlReport	
+maven-surefire-plugin	enableAssertions	enableAssertions	true
+maven-surefire-plugin	enableOutErrElements	enableOutErrElements	true
+maven-surefire-plugin	enablePropertiesElement	enablePropertiesElement	true
+maven-surefire-plugin	excludedGroups	excludedGroups	
+maven-surefire-plugin	failIfNoTests	failIfNoTests	false
+maven-surefire-plugin	forkCount	forkCount	1
+maven-surefire-plugin	groups	groups	
+maven-surefire-plugin	junitArtifactName	junitArtifactName	junit:junit
+maven-surefire-plugin	jvm	jvm	
+maven-surefire-plugin	maven.surefire.debug	debugForkedProcess	
+maven-surefire-plugin	maven.test.additionalClasspath	additionalClasspathElements	
+maven-surefire-plugin	maven.test.additionalClasspathDependencies	additionalClasspathDependencies	
+maven-surefire-plugin	maven.test.dependency.excludes	classpathDependencyExcludes	
+maven-surefire-plugin	maven.test.failure.ignore	testFailureIgnore	false
+maven-surefire-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false
+maven-surefire-plugin	maven.test.skip	skip	false
+maven-surefire-plugin	maven.test.skip.exec	skipExec	
+maven-surefire-plugin	objectFactory	objectFactory	
+maven-surefire-plugin	parallel	parallel	
+maven-surefire-plugin	parallelOptimized	parallelOptimized	true
+maven-surefire-plugin	perCoreThreadCount	perCoreThreadCount	true
+maven-surefire-plugin	reportTestTimestamp	reportTestTimestamp	false
+maven-surefire-plugin	reuseForks	reuseForks	true
+maven-surefire-plugin	skipTests	skipTests	false
+maven-surefire-plugin	surefire.enableProcessChecker	enableProcessChecker	
+maven-surefire-plugin	surefire.encoding	encoding	${project.reporting.outputEncoding}
+maven-surefire-plugin	surefire.excludeJUnit5Engines	excludeJUnit5Engines	
+maven-surefire-plugin	surefire.excludedEnvironmentVariables	excludedEnvironmentVariables	
+maven-surefire-plugin	surefire.excludes	excludes	
+maven-surefire-plugin	surefire.excludesFile	excludesFile	
+maven-surefire-plugin	surefire.exitTimeout	forkedProcessExitTimeoutInSeconds	30
+maven-surefire-plugin	surefire.failIfNoSpecifiedTests	failIfNoSpecifiedTests	true
+maven-surefire-plugin	surefire.failOnFlakeCount	failOnFlakeCount	0
+maven-surefire-plugin	surefire.forkNode	forkNode	
+maven-surefire-plugin	surefire.includeJUnit5Engines	includeJUnit5Engines	
+maven-surefire-plugin	surefire.includes	includes	
+maven-surefire-plugin	surefire.includesFile	includesFile	
+maven-surefire-plugin	surefire.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds	
+maven-surefire-plugin	surefire.parallel.timeout	parallelTestsTimeoutInSeconds	
+maven-surefire-plugin	surefire.printSummary	printSummary	true
+maven-surefire-plugin	surefire.reportFormat	reportFormat	brief
+maven-surefire-plugin	surefire.reportNameSuffix	reportNameSuffix	
+maven-surefire-plugin	surefire.rerunFailingTestsCount	rerunFailingTestsCount	0
+maven-surefire-plugin	surefire.runOrder	runOrder	filesystem
+maven-surefire-plugin	surefire.runOrder.random.seed	runOrderRandomSeed	
+maven-surefire-plugin	surefire.runOrder.statisticsFile.checksum	runOrderStatisticsFileChecksum	
+maven-surefire-plugin	surefire.shutdown	shutdown	exit
+maven-surefire-plugin	surefire.skipAfterFailureCount	skipAfterFailureCount	0
+maven-surefire-plugin	surefire.stackTraceFilterPrefixes	stackTraceFilterPrefixes	
+maven-surefire-plugin	surefire.stackTraceMaxFrames	stackTraceMaxFrames	15
+maven-surefire-plugin	surefire.suiteXmlFiles	suiteXmlFiles	
+maven-surefire-plugin	surefire.systemPropertiesFile	systemPropertiesFile	
+maven-surefire-plugin	surefire.timeout	forkedProcessTimeoutInSeconds	
+maven-surefire-plugin	surefire.useFile	useFile	true
+maven-surefire-plugin	surefire.useManifestOnlyJar	useManifestOnlyJar	true
+maven-surefire-plugin	surefire.useModulePath	useModulePath	true
+maven-surefire-plugin	surefire.useSystemClassLoader	useSystemClassLoader	true
+maven-surefire-plugin	tempDir	tempDir	surefire
+maven-surefire-plugin	test	test	
+maven-surefire-plugin	testNGArtifactName	testNGArtifactName	org.testng:testng
+maven-surefire-plugin	threadCount	threadCount	
+maven-surefire-plugin	threadCountClasses	threadCountClasses	0
+maven-surefire-plugin	threadCountMethods	threadCountMethods	0
+maven-surefire-plugin	threadCountSuites	threadCountSuites	0
+maven-surefire-plugin	trimStackTrace	trimStackTrace	false
+maven-surefire-plugin	useUnlimitedThreads	useUnlimitedThreads	false
+spotbugs-maven-plugin	output.format	outputFormat	
+spotbugs-maven-plugin	spotbugs.addSourceDirs	addSourceDirs	false
+spotbugs-maven-plugin	spotbugs.chooseVisitors	chooseVisitors	
+spotbugs-maven-plugin	spotbugs.debug	debug	false
+spotbugs-maven-plugin	spotbugs.effort	effort	Default
+spotbugs-maven-plugin	spotbugs.excludeBugsFile	excludeBugsFile	
+spotbugs-maven-plugin	spotbugs.excludeBugsFiles	excludeBugsFiles	
+spotbugs-maven-plugin	spotbugs.excludeFilterFile	excludeFilterFile	
+spotbugs-maven-plugin	spotbugs.excludeFilterFiles	excludeFilterFiles	
+spotbugs-maven-plugin	spotbugs.failOnError	failOnError	true
+spotbugs-maven-plugin	spotbugs.failThreshold	failThreshold	
+spotbugs-maven-plugin	spotbugs.htmlOutput	htmlOutput	false
+spotbugs-maven-plugin	spotbugs.includeFilterFile	includeFilterFile	
+spotbugs-maven-plugin	spotbugs.includeFilterFiles	includeFilterFiles	
+spotbugs-maven-plugin	spotbugs.includeTests	includeTests	false
+spotbugs-maven-plugin	spotbugs.jvmArgs	jvmArgs	
+spotbugs-maven-plugin	spotbugs.maxAllowedViolations	maxAllowedViolations	0
+spotbugs-maven-plugin	spotbugs.maxHeap	maxHeap	512
+spotbugs-maven-plugin	spotbugs.maxRank	maxRank	
+spotbugs-maven-plugin	spotbugs.nested	nested	false
+spotbugs-maven-plugin	spotbugs.noClassOk	noClassOk	false
+spotbugs-maven-plugin	spotbugs.omitVisitors	omitVisitors	
+spotbugs-maven-plugin	spotbugs.onlyAnalyze	onlyAnalyze	
+spotbugs-maven-plugin	spotbugs.outputXmlFilename	spotbugsXmlOutputFilename	spotbugsXml.xml
+spotbugs-maven-plugin	spotbugs.pluginList	pluginList	
+spotbugs-maven-plugin	spotbugs.quiet	quiet	false
+spotbugs-maven-plugin	spotbugs.relaxed	relaxed	false
+spotbugs-maven-plugin	spotbugs.sarifFullPath	sarifFullPath	false
+spotbugs-maven-plugin	spotbugs.sarifOutput	sarifOutput	false
+spotbugs-maven-plugin	spotbugs.sarifOutputDirectory	sarifOutputDirectory	${project.build.directory}
+spotbugs-maven-plugin	spotbugs.sarifOutputFilename	sarifOutputFilename	spotbugsSarif.json
+spotbugs-maven-plugin	spotbugs.skip	skip	false
+spotbugs-maven-plugin	spotbugs.skipEmptyReport	skipEmptyReport	false
+spotbugs-maven-plugin	spotbugs.systemPropertyVariables	systemPropertyVariables	
+spotbugs-maven-plugin	spotbugs.threshold	threshold	Default
+spotbugs-maven-plugin	spotbugs.timeout	timeout	600000
+spotbugs-maven-plugin	spotbugs.trace	trace	false
+spotbugs-maven-plugin	spotbugs.userPrefs	userPrefs	
+spotbugs-maven-plugin	spotbugs.visitors	visitors	
+spotbugs-maven-plugin	spotbugs.xmlOutput	xmlOutput	false
+spotless-maven-plugin	spotless.check.skip	checkSkip	false
+spotless-maven-plugin	spotless.skip	skip	false
+spotless-maven-plugin	spotlessFiles	filePatterns	
+spotless-maven-plugin	spotlessSetLicenseHeaderYearsFromGitHistory	setLicenseHeaderYearsFromGitHistory	

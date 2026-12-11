@@ -7,6 +7,8 @@ cd "$PROJECT_ROOT"
 . "$DEVKIT/scripts/lib/select_modules.sh"
 # shellcheck source=SCRIPTDIR/../lib/get_maven.sh
 . "$DEVKIT/scripts/lib/get_maven.sh"
+# shellcheck source=SCRIPTDIR/../lib/forced_args.sh
+. "$DEVKIT/scripts/lib/forced_args.sh"
 
 OPEN_REPORT=false
 while getopts "o" opt; do
@@ -33,10 +35,8 @@ echo "Running tests (including ITs) with JaCoCo${ONLY:+ for $ONLY}..."
 
 # Run Maven from the root using the reactor; ONLY narrows it with -pl. A failing module stops only its
 # dependents, and failing tests do not stop Maven, so their reports are read below.
-# -DskipTests=false -Dmaven.test.skip=false -Dmaven.test.skip.exec=false: the command line beats
-# MAVEN_ARGS and .mvn/maven.config (scripts/lib/mvn_checked.sh) and, in Maven, a pom property, so none
-# of them skips the tests.
-"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Dquarkus.log.console.enabled=false -Dquarkus.log.file.enabled=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true -DskipTests=false -Dmaven.test.skip=false -Dmaven.test.skip.exec=false || maven_status=$?
+# DEVKIT_FORCED_TEST (scripts/lib/forced_args.sh): no route sets a name it forces.
+"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Dquarkus.log.console.enabled=false -Dquarkus.log.file.enabled=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true "${DEVKIT_FORCED_TEST[@]}" || maven_status=$?
 
 echo "Generating coverage report..."
 
