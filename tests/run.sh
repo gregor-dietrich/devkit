@@ -285,6 +285,22 @@
 #          pre-push screen, hooks_test.sh tests and clean_env clears, and
 #          the check to fail on a Maven other than the one the lists were
 #          reviewed against.
+#          Expect make test with --fail-never in MAVEN_ARGS, and make lint of
+#          a copy with -N committed in its .mvn/maven.config, to
+#          fail before Maven, naming the option and its source; the pinned
+#          Maven's launcher, in an empty directory with an empty .mvn/ and the
+#          goal validate, to end 0 on each spelling of a refused option
+#          mvn_checked.sh must refuse (one or two dashes, a one-letter option
+#          with more text, after another option's first letter or its =, a
+#          double quote at an edge) and to fail on each of those it does not
+#          act on or its parser rejects, and the same launcher to act on a
+#          refused option in a .mvn/maven.config (one per line, a carriage
+#          return ending a line, nothing trimmed, a # line skipped) and in
+#          MAVEN_ARGS as its split reads it (a tab or a newline ending a
+#          word, quotes removed, a backslash kept);
+#          mvn_checked.sh to refuse each acting spelling as MAVEN_ARGS; and
+#          the pinned Maven to be the one mvn_checked.sh's refusals were
+#          reviewed against.
 #          Expect lint to fail on a duplicated block of 81 tokens, CPD naming
 #          each place, and to pass it under -Dpmd-cpd.minTokens=100, so the
 #          parent's 65 reaches CPD, and to fail it still under -Dcpd.skip.
@@ -2811,6 +2827,127 @@ launcher_checks() {
     make_says fail "$proj" check "RequireMavenVersion"
   check "scripts: the pinned Maven launcher reads no variable make gate, pre-push and clean_env leave unaccounted for" \
     launcher_inputs
+  MAVEN_ARGS=-fn check "java-monolith: --fail-never in MAVEN_ARGS fails make test before Maven, naming the option and MAVEN_ARGS" \
+    make_says fail "$work/java-monolith" test "refuses --fail-never (-fn) in MAVEN_ARGS"
+  local config=$work/maven-config-refused
+  setup "$root/tests/fixtures/java-monolith" "$config"
+  printf '%s\n' -N >"$config/.mvn/maven.config"
+  git -C "$config" add .mvn/maven.config && git -C "$config" commit -q -m config
+  check "java-monolith: --non-recursive in a committed .mvn/maven.config fails make lint before Maven, naming the option and the file" \
+    make_says fail "$config" lint "refuses --non-recursive (-N) in .mvn/maven.config"
+  check "scripts: the pinned Maven launcher acts on each spelling in the conformance lists, as an argument, a .mvn/maven.config line or a MAVEN_ARGS word, and fails on each of the inert and rejected ones" \
+    launcher_conformance
+  check "scripts: mvn_checked.sh refuses, from MAVEN_ARGS, every spelling the pinned launcher acts on" \
+    refuses_acting_spellings
+  check "scripts: the pinned Maven is the version mvn_checked.sh's refusals were reviewed against" \
+    launcher_reviewed
+}
+
+# The spellings the pinned launcher (apache-maven's bin/mvn and the Maven it starts) is measured to act on, which
+# mvn_checked.sh must refuse (the bullet on MAVEN_ARGS and .mvn/maven.config in docs/contract.md): each word as one argument, a lone
+# double quote in them literal. In an empty directory with an empty .mvn/ and the goal validate, a word the launcher
+# acts on ends Maven with 0 (a refused option's work, or its early exit) and one it does not act on fails for want of
+# a POM.
+acting_spellings=(
+  -v --v -version --version=1 -vx -B-v -X-v --quiet=-v -q--version -q-v -hv -h -hx -v=x
+  -fn -fail-never -B-fn -e-fn -q--fail-never --quiet=-fn -emp -B-pl --pl
+  '"-v"' '"-v' '-v"' '-v"x'
+)
+# What it does not act on, and what its parser rejects: a flag's longer remainder, a -D word's value, a prefix of a
+# long option. mvn_checked.sh refuses the ones that carry a refused spelling after another option's = or first letter
+# (-B--version=1, --quiet=--version=1) and any with a quote at an edge, and passes the rest; only the launcher is
+# checked against them.
+inert_spellings=(
+  -V -Bv -qv -ev -Pv -sv -Dexec.args=-v '-Dx"' '-D"x' -fnx -rfx -plx -empx -epx
+  -B-vx -B-B-v -B--version=1 --quiet=--version=1 '-- x' -D-v -plcore --fail-nev --non-rec --vers
+)
+
+# launcher_exit DIR MVN WORD...: the exit status of the launcher in DIR (its .mvn/ empty unless the caller wrote a
+# maven.config) with WORD... and validate, with MAVEN_OPTS and MAVEN_BASEDIR unset, MAVEN_ARGS set to the caller's
+# launcher_args when that is not empty (unset otherwise), no mavenrc and no input (a hang ends with the check, at
+# check_limit)
+launcher_exit() {
+  (cd "$1" && unset MAVEN_ARGS MAVEN_OPTS MAVEN_BASEDIR && export MAVEN_SKIP_RC=1 &&
+    env ${launcher_args:+"MAVEN_ARGS=$launcher_args"} "$2" "${@:3}" validate </dev/null >/dev/null 2>&1)
+}
+
+# launcher_conformance: the spellings above through the call's arguments, then through the other two routes, which the
+# launcher and Maven read differently: a line of .mvn/maven.config (one argument per line, a carriage return ending a
+# line, nothing trimmed, a # line skipped) and a word of MAVEN_ARGS (split at spaces, tabs and newlines, quotes
+# removed, a backslash kept, by the launcher)
+launcher_conformance() {
+  local mvn dir=$work/launcher-conformance word rc bad="" content launcher_args=''
+  local cfgdir=$work/launcher-conformance-config
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  mkdir -p "$dir/.mvn"
+  for word in "${acting_spellings[@]}"; do
+    rc=0
+    launcher_exit "$dir" "$mvn" "$word" || rc=$?
+    [[ $rc == 0 ]] || bad="$bad [$word acted? exit $rc]"
+  done
+  rc=0
+  launcher_exit "$dir" "$mvn" '"-v' -q || rc=$?
+  [[ $rc == 0 ]] || bad="$bad [\"-v then -q acted? exit $rc]"
+  for word in "${inert_spellings[@]}"; do
+    rc=0
+    launcher_exit "$dir" "$mvn" "$word" || rc=$?
+    ((rc != 0)) || bad="$bad [$word did not fail? exit $rc]"
+  done
+  mkdir -p "$cfgdir/.mvn"
+  # a config line the launcher's Maven acts on (-v ends it with 0) or not (a leading space makes no option, and an empty
+  # .mvn/ has no POM to build); -l takes the next line for its log file, so -v acts after a value line and, the #
+  # line skipped, is -l's missing value after a comment
+  for content in '-v\n:acts' ' -v\n:inert' '-q\r-v\n:acts' '-l\nx\n-v\n:acts' '-l\n#x\n-v\n:inert'; do
+    printf '%b' "${content%:*}" >"$cfgdir/.mvn/maven.config"
+    rc=0
+    launcher_exit "$cfgdir" "$mvn" || rc=$?
+    if [[ ${content##*:} == acts ]]; then
+      [[ $rc == 0 ]] || bad="$bad [config '${content%:*}' acted? exit $rc]"
+    else
+      ((rc != 0)) || bad="$bad [config '${content%:*}' did not fail? exit $rc]"
+    fi
+  done
+  for content in '-""v:acts' "'-v':acts" $'-B\t-v:acts' $'-B\n-v:acts' '-\v:inert'; do
+    launcher_args=${content%:*} rc=0
+    launcher_exit "$dir" "$mvn" || rc=$?
+    if [[ ${content##*:} == acts ]]; then
+      [[ $rc == 0 ]] || bad="$bad [MAVEN_ARGS '$launcher_args' acted? exit $rc]"
+    else
+      ((rc != 0)) || bad="$bad [MAVEN_ARGS '$launcher_args' did not fail? exit $rc]"
+    fi
+  done
+  launcher_args=''
+  [[ -z $bad ]] || { echo "the launcher's reading differs from the lists:$bad"; return 1; }
+}
+
+# refuses_acting_spellings: mvn_checked.sh, with a stub for the launcher and each spelling as MAVEN_ARGS (in single
+# quotes, which the launcher's split removes), ends 1 on its refusal and never starts the launcher.
+refuses_acting_spellings() {
+  local dir=$work/refuses-acting word args bad="" rc err
+  mkdir -p "$dir/cwd" "$dir/base"
+  printf '#!/bin/sh\nexit 0\n' >"$dir/mvn"
+  chmod +x "$dir/mvn"
+  for word in "${acting_spellings[@]}"; do
+    [[ $word != *\'* ]] || { printf '%s\n' "acting_spellings holds a single quote, which the single-quoting below cannot take: $word"; return 1; }
+  done
+  for word in "${acting_spellings[@]}" '"-v then -q'; do
+    args=\'$word\'
+    [[ $word != '"-v then -q' ]] || args="'\"-v' -q"
+    rc=0
+    err=$(cd "$dir/cwd" && MAVEN_ARGS=$args MAVEN_BASEDIR=$dir/base MVN_LAUNCHER=$dir/mvn JAVA_VERSION=25 \
+      "$root/scripts/lib/mvn_checked.sh" 2>&1 >/dev/null) || rc=$?
+    [[ $rc == 1 && $err == *"mvn_checked.sh refuses"* ]] || bad="$bad [MAVEN_ARGS=$args: exit $rc]"
+  done
+  [[ -z $bad ]] || { echo "mvn_checked.sh let through:$bad"; return 1; }
+}
+
+# launcher_reviewed: the pinned Maven is the version mvn_checked.sh's refusals (refused_name there, acting_spellings
+# above) were reviewed against. The tarball is pinned by hash and its options change only with the version, so a bump
+# fails here until they are reviewed again.
+launcher_reviewed() {
+  local reviewed=3.10.2
+  [[ $(maven_version "$root") == "$reviewed" ]] ||
+    { echo "mvn_checked.sh's refusals were reviewed against Maven $reviewed: review them against the new Maven as scripts/lib/pinned_maven.sh's bumping note says, then raise reviewed= in launcher_reviewed"; return 1; }
 }
 
 # launcher_inputs: every variable the pinned bin/mvn expands (outside a comment) whose name starts with

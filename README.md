@@ -540,8 +540,22 @@ Vaadin parent's fails at `validate`, and so does a value of
 A script that calls `MVN_CMD` can no longer set the resolver's
 trusted-checksums keys or `devkit.jdk.range` with its own arguments: the
 wrapper's now come last and win. Drop any such argument it passes. `MVN_CMD`
-also refuses a `--` among its arguments or in `MAVEN_ARGS`. Builds on Linux
+also refuses a `--` among its arguments or in `MAVEN_ARGS`, in any
+spelling Maven reads as one (`-B--`, `--quiet=--`). Builds on Linux
 arm64 and on Intel macOS now verify brotli4j's per-platform native too.
+
+Every Maven call of the Java targets now refuses, before Maven starts, a Maven
+option in `MAVEN_ARGS` or `.mvn/maven.config` that let a target pass while a
+gate failed: `--fail-never` (`-fn`), `--non-recursive` (`-N`), `--projects`
+(`-pl`), `--resume-from` (`-rf`), `--version` (`-v`), `--help` (`-h`),
+`--encrypt-master-password` (`-emp`) and `--encrypt-password` (`-ep`), in any
+spelling Maven accepts (`--v`, `--projects=core`, `-vx`), and a word or line
+that starts or ends with a double quote. Remove such an option from a
+committed `.mvn/maven.config`, and write a quoted line without its quotes:
+each line is one argument as it stands (`-Dk=v w`, not `-Dk="v w"`). Narrow a
+target with `ONLY` instead, and use `MAVEN_ARGS=--fail-at-end` to see every
+failing module in one run. A script that calls `MVN_CMD` passes such an option
+as its own argument.
 
 Every Java target now refuses a project path that contains a backslash,
 before Maven runs: the Java build read it as a path separator, so it

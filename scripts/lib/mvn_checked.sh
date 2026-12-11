@@ -6,16 +6,40 @@
 # build when the bytes differ. The keys sit last on the command line, after the call's own
 # arguments: of two equal keys the last wins, and the command line beats MAVEN_ARGS and
 # .mvn/maven.config, so none of those can override them. Nor can they take the keys out of the
-# options: a token in double quotes right before the keys ends any argument that starts with a
-# double quote but does not end with one, which Maven 3.10.2 would otherwise join every later word
-# into, and a -- (after which Maven takes every word for a goal) among the call's arguments or the
-# words of MAVEN_ARGS (split on whitespace alone, quotes stripped) is refused. failIfMissing=false
-# lets what the file does not list (the project's own artifacts) through. record=false keeps a
-# record=true of MAVEN_ARGS, .mvn/maven.config or the call's arguments from writing what the build
-# resolves instead of verifying it. originAware=false keys the file by path, not by repository id,
-# so a mirror cannot bypass it. The basedir is absolute: a relative one resolves against the local
-# repository. A missing or empty file fails the build, which it would otherwise verify nothing
-# against. scripts/maven_checksums.sh records the file with the same keys plus record=true.
+# options: a token in double quotes right after the call's arguments (the end sentinel) ends any
+# argument that starts with a double quote but does not end with one, which Maven 3.10.2 would
+# otherwise join every later word into, and a token in double quotes first on the command line (the
+# start sentinel) is a backstop behind the refusal of a double quote at a word's edge: it ends a
+# double quote MAVEN_ARGS opens should this check's split and the launcher's ever differ, or a
+# mavenrc rewrite MAVEN_ARGS after the check. A -- in any spelling Maven reads as one (after which
+# Maven takes every word for a goal: --, or one after an option's first letter or its =, as -B-- or
+# --quiet=--) among the call's arguments or the words of MAVEN_ARGS is refused. The words of
+# MAVEN_ARGS are the ones the launcher makes of it: it splits at spaces, tabs and newlines, lets a
+# single or double quote group a word, and removes the quotes, so -""X is -X and "-v" is -v. A word
+# of MAVEN_ARGS or a line of the .mvn/maven.config Maven will read (the file in the nearest
+# directory with a .mvn directory, found as the launcher finds it from the working directory or the
+# POM or directory the first -f or --file among the call's own arguments names (the working
+# directory when the launcher cannot enter that directory), or in MAVEN_BASEDIR when set and not
+# empty; read only when a regular file or a link to one, and an unreadable one fails the call; one
+# argument per line, a line ending at a line feed or a carriage return, blank lines and lines
+# starting with # skipped, nothing trimmed) is refused when it starts or ends with a double quote,
+# which Maven joins with the words after it or strips, or when it is an option that lets a target
+# pass while a gate fails: --fail-never, which ignores every failure; --non-recursive, --projects
+# and --resume-from, which leave modules unbuilt; and --version, --help, --encrypt-master-password
+# and --encrypt-password, which end Maven before any goal runs. Every spelling Maven reads as one of
+# them is refused (with one or two dashes, with a value after =, as a one-letter option with more
+# text after it, or after another option's first letter or its =: -v, --v, -version, --projects=x,
+# -vx, -B-v, --quiet=-v), and the message names the option and where it was found, never the word
+# or its value. The call's own arguments are not checked for these: the scripts pass -N, -pl and
+# -f themselves. A -D word of MAVEN_ARGS or the config file is checked only for a double quote at
+# an edge, and -f there is not refused (#314).
+# failIfMissing=false lets what the file does not list (the project's own artifacts) through.
+# record=false keeps a record=true of MAVEN_ARGS, .mvn/maven.config or the call's arguments from
+# writing what the build resolves instead of verifying it. originAware=false keys the file by path,
+# not by repository id, so a mirror cannot bypass it. The basedir is absolute: a relative one
+# resolves against the local repository. A missing or empty file fails the build, which it would
+# otherwise verify nothing against. scripts/maven_checksums.sh records the file with the same keys
+# plus record=true.
 # -Ddevkit.jdk.range=[N,N+1) makes the parent's enforcer execution require the JDK major
 # JAVA_VERSION (the project Makefile's) names; it too sits last, which beats the POM's default,
 # MAVEN_ARGS and the call's arguments. The two logger keys raise maven-compiler-plugin's and
@@ -25,9 +49,9 @@
 # debug output, so a non-quiet call also sees those two loggers at WARN, and a project's own setting
 # of the same keys in MAVEN_ARGS or .mvn/maven.config is overridden; they go before the call's own
 # arguments, which may thus set them. Under -X or --debug (one of the call's arguments, or a word of
-# MAVEN_ARGS split on whitespace alone: Maven 3.10.2's launcher also groups quoted words and strips
-# the quotes, which this does not) they are left out, so the debug output is complete.
+# MAVEN_ARGS as the launcher splits it) they are left out, so the debug output is complete.
 set -euo pipefail
+shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match
 
 source=${BASH_SOURCE[0]}
 dir=$(cd "$(dirname "$source")/../../java/checksums" && pwd)
@@ -43,16 +67,188 @@ loggers=(
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler=warn
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd=warn
 )
-set -f # MAVEN_ARGS is split below, not globbed
-# shellcheck disable=SC2086 # MAVEN_ARGS is split on whitespace; the launcher's quote handling is not followed
-for word in ${MAVEN_ARGS:-} "$@"; do
-    case $word in -X | --debug) loggers=() ;; esac
-    [[ ${word//[\"\']/} != -- ]] || {
-        echo "ERROR: mvn_checked.sh refuses --, after which Maven would take its checksum keys for goals." >&2
-        exit 1
-    }
-done
+refuse() { # refuse TEXT: the message on stderr, then the end of the check's subshell
+    echo "ERROR: mvn_checked.sh $1" >&2
+    exit 1
+}
+# refused_name NAME: when NAME (an option without its dashes) is one the targets refuse, sets opt to
+# the option as the messages name it and kind to why it is refused
+refused_name() {
+    case $1 in
+        fn | fail-never) opt='--fail-never (-fn)' kind=fail ;;
+        N | non-recursive) opt='--non-recursive (-N)' kind=narrow ;;
+        pl | projects) opt='--projects (-pl)' kind=narrow ;;
+        rf | resume-from) opt='--resume-from (-rf)' kind=narrow ;;
+        v | version) opt='--version (-v)' kind=exit ;;
+        h | help) opt='--help (-h)' kind=exit ;;
+        emp | encrypt-master-password) opt='--encrypt-master-password (-emp)' kind=exit ;;
+        ep | encrypt-password) opt='--encrypt-password (-ep)' kind=exit ;;
+        *) return 1 ;;
+    esac
+}
+# spelled WORD: WORD, which starts with -, up to its first = and without up to two leading dashes, is
+# a refused option's name (none holds an = or starts with -)
+spelled() {
+    local name=${1%%=*}
+    name=${name#-}
+    refused_name "${name#-}"
+}
+# refused_word WORD: when Maven would read WORD, which starts with -, as a refused option, sets opt
+# and kind
+refused_word() {
+    local rest
+    spelled "$1" && return 0
+    # -Nx, -vx and -hx: Maven acts on the one-letter option and takes the rest as more options or
+    # ignores it
+    if [[ $1 != --* ]]; then
+        case ${1:1:1} in N | v | h) refused_name "${1:1:1}" && return 0 ;; esac
+    fi
+    # what follows the first = (--quiet=-v), and what follows a short option's first letter (-B-v)
+    if [[ $1 == *=* ]]; then
+        rest=${1#*=}
+        if [[ $rest == -* ]] && spelled "$rest"; then return 0; fi
+    fi
+    if [[ $1 != --* ]]; then
+        rest=${1:2}
+        if [[ $rest == -* ]] && spelled "$rest"; then return 0; fi
+    fi
+    return 1
+}
+# check_word WORD: the rules for a word of MAVEN_ARGS or a line of the config file, found in src
+# (the name of the source, for the messages) as noun (word or line)
+check_word() {
+    if [[ $1 == \"* || $1 == *\" ]]; then
+        # the config file is parsed on its own: a quote there joins only its later lines
+        local forced=''
+        [[ $src != MAVEN_ARGS ]] || forced='take in the arguments a target forces or '
+        refuse "refuses a $noun of $src that starts or ends with a double quote: Maven would join it with the arguments after it or strip the quote, which can ${forced}hide an option."
+    fi
+    [[ $1 == -* && $1 != -D* ]] || return 0
+    refused_word "$1" || return 0
+    case $kind in
+        fail) refuse "refuses $opt in $src: Maven would ignore every failure, so a failing gate would pass. Remove it; --fail-at-end still reports every failing module." ;;
+        narrow) refuse "refuses $opt in $src: Maven would leave modules unbuilt, so their gates would not run. Remove it; ONLY narrows a target to modules instead." ;;
+        *) refuse "refuses $opt in $src: Maven would end before any goal runs, so no gate would run. Remove it." ;;
+    esac
+}
+# scan_word WORD [UNQUOTED]: notes in want_debug that WORD is -X or --debug, and refuses UNQUOTED
+# (WORD, unless given: the call's own words are scanned without their quote characters) when Maven
+# would read it as a --, which GnuParser splits off -B--, -q--, -B=-- and --quiet=-- too, and after
+# which Maven takes every later word, the checksum keys included, for a goal
+scan_word() {
+    local w=${2-$1}
+    case $1 in -X | --debug) want_debug=1 ;; esac
+    if [[ $w == -- ]] ||
+        { [[ $w == -* && $w != -D* ]] &&
+            { [[ $w == *=* && ${w#*=} == -- ]] || [[ $w != --* && ${w:2} == -- ]]; }; }; then
+        refuse "refuses --, in any spelling Maven reads as one (-B--, --quiet=--), after which Maven would take its checksum keys for goals."
+    fi
+}
+# args_word WORD: scan_word and check_word for a word of MAVEN_ARGS
+args_word() {
+    scan_word "$1"
+    check_word "$1"
+}
+# The launcher's own lookup of the project base directory, command for command (bin/mvn of Maven
+# 3.10.2): the walk up from the working directory, or from what the first -f or --file argument
+# names, to the nearest directory with a .mvn directory. Like the launcher's, they run without
+# errexit: a failing cd leaves the base empty there too, which Maven reads as the working directory
+# (check_maven_args does the same).
+find_file_argument_basedir() (
+    set +e
+    basedir=$(pwd)
+    found_file_switch=0
+    for arg in "$@"; do
+        if [ ${found_file_switch} -eq 1 ]; then
+            if [ -d "${arg}" ]; then
+                basedir=$(cd "${arg}" && pwd -P)
+            elif [ -f "${arg}" ]; then
+                basedir=$(dirname "${arg}")
+                basedir=$(cd "${basedir}" && pwd -P)
+            fi
+            break
+        fi
+        if [[ $arg == -f || $arg == --file ]]; then
+            found_file_switch=1
+        fi
+    done
+    printf '%s\n' "${basedir}"
+)
+find_maven_basedir() (
+    set +e
+    basedir=$(find_file_argument_basedir "$@")
+    wdir="${basedir}"
+    while :; do
+        if [ -d "$wdir"/.mvn ]; then
+            basedir=$wdir
+            break
+        fi
+        if [ "$wdir" = '/' ]; then
+            break
+        fi
+        wdir=$(cd "$wdir/.."; pwd)
+    done
+    printf '%s\n' "${basedir}"
+)
+# check_maven_args ARG...: refuses what MAVEN_ARGS, ARG... and the config file Maven will read
+# hold that must not reach the launcher; prints debug when -X or --debug is among them. It runs in
+# a subshell of the caller, which exit ends.
+check_maven_args() {
+    local margs word='' in_word=false quote='' c i base cfg content line
+    want_debug=0 src=MAVEN_ARGS noun=word
+    # the launcher's split of MAVEN_ARGS, byte by byte (no backslash, no expansion)
+    margs=${MAVEN_ARGS:-}
+    for ((i = 0; i < ${#margs}; i++)); do
+        c=${margs:i:1}
+        if [[ -n $quote ]]; then
+            if [[ $c == "$quote" ]]; then quote=; else word+=$c; fi
+            continue
+        fi
+        case $c in
+            '"' | "'") quote=$c in_word=true ;;
+            ' ' | $'\t' | $'\n')
+                if [[ $in_word == true ]]; then
+                    args_word "$word"
+                    word='' in_word=false
+                fi
+                ;;
+            *) word+=$c in_word=true ;;
+        esac
+    done
+    if [[ $in_word == true ]]; then args_word "$word"; fi
+    for word in "$@"; do
+        scan_word "$word" "${word//[\"\']/}"
+    done
+    if [[ -n ${MAVEN_BASEDIR:-} ]]; then base=$MAVEN_BASEDIR; else base=$(find_maven_basedir "$@"); fi
+    # an empty base (a -f directory the lookup could not enter) is the working directory to Maven, which
+    # canonicalizes the empty project directory against the JVM's, this script's
+    [[ -n $base ]] || base=$(pwd)
+    cfg=$base/.mvn/maven.config
+    noun=line
+    if [[ $base == "$(pwd)" || $base == "$(pwd -P)" ]]; then
+        src=.mvn/maven.config
+    elif [[ -n ${MAVEN_BASEDIR:-} ]]; then
+        src="MAVEN_BASEDIR's .mvn/maven.config"
+    else
+        src='the .mvn/maven.config of another directory'
+    fi
+    if [[ -f $cfg ]]; then
+        # cat, not $(<file): under errexit, bash 5.2 ends the whole shell when that redirection fails,
+        # whatever follows ||
+        content=$(cat -- "$cfg" 2>/dev/null) || refuse "cannot read $src, which Maven would read."
+        content=${content//$'\r'/$'\n'}
+        while IFS= read -r line; do
+            [[ -z $line || $line == '#'* ]] || check_word "$line"
+        done <<<"$content"
+    fi
+    if [[ $want_debug == 1 ]]; then echo debug; fi
+}
+# LC_ALL=C: every split and match is bytewise, whatever the caller's locale; shopt nocasematch is
+# off above
+debug=$(LC_ALL=C; set -e; check_maven_args "$@") || exit 1
+[[ $debug != debug ]] || loggers=()
 exec "${MVN_LAUNCHER:?run through get_maven.sh}" \
+    '"-Ddevkit.args.start"' \
     ${loggers[@]+"${loggers[@]}"} \
     "$@" \
     '"-Ddevkit.args.end"' \

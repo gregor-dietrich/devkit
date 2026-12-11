@@ -1827,6 +1827,38 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   The resolver keys of [Plugin checksums](#plugin-checksums) override its
   own.
 
+- `MAVEN_ARGS` and `.mvn/maven.config` may not hold a Maven option that lets a
+  target pass while a gate fails: `--fail-never` (`-fn`), which ignores every
+  failure; `--non-recursive` (`-N`), `--projects` (`-pl`) and `--resume-from`
+  (`-rf`), which leave modules unbuilt (`ONLY` narrows a target instead); and
+  `--version` (`-v`), `--help` (`-h`), `--encrypt-master-password` (`-emp`) and
+  `--encrypt-password` (`-ep`), which end Maven before any goal runs.
+  `scripts/lib/mvn_checked.sh` refuses each before Maven starts, on every Maven
+  call of the targets, in every spelling Maven 3.10.2 reads as that option: with
+  one or two dashes (`--v`, `-version`), with a value after `=`
+  (`--projects=core`), as a one-letter option with more text after it (`-vx`),
+  or after another option's first letter or its `=` (`-B-v`, `--quiet=-v`). It
+  names the option and where it found it, never the word or a value. It also
+  refuses a word of `MAVEN_ARGS` or a line of `.mvn/maven.config` that starts or
+  ends with a double quote, a `-D` word included: Maven joins such a word with
+  the words after it or strips the quote, so an unterminated one in `MAVEN_ARGS`
+  could take in the arguments a target forces (`-DskipTests=false` among them),
+  and a quoted option would pass the check unseen. It reads `MAVEN_ARGS` as
+  Maven's launcher splits it (at spaces, tabs and newlines; single or double
+  quotes group a word and are removed) and `.mvn/maven.config` as Maven reads it
+  (one argument per line, a line ending at a line feed or a carriage return,
+  blank lines and lines starting with `#` skipped, nothing trimmed), from the
+  directory Maven's launcher takes it from: `MAVEN_BASEDIR` when set and not
+  empty, otherwise the nearest directory holding a `.mvn/` directory, upward
+  from the working directory or from the POM or directory that the first `-f` or
+  `--file` among the call's own arguments names (the working directory when the
+  launcher cannot enter that directory). It reads the file only when it is a
+  regular file or a link to one, as Maven does, and fails the target when it
+  cannot read it. The options a target or script passes as its own arguments
+  (`-N` in `make check`, `-pl` for `ONLY`) are not refused: a script that calls
+  `MVN_CMD` passes such an option that way. `--file` (`-f`) is not refused
+  (#314).
+
 - It commits the files the table above lists. `.mvn/jvm.config` carries
   the `jdk.compiler` `--add-exports` and `--add-opens` lines as devkit's
   `tests/fixtures/java-monolith/.mvn/jvm.config` lists them. The parent
@@ -1986,9 +2018,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   ignored `.mvn/maven.config` without stopping: `make gate` records nothing,
   so `pre-push` runs its own gate, and `pre-push` warns. A committed
   `.mvn/maven.config` or project property that sets one of the two JaCoCo
-  properties is left to review. Related routes are tracked in #362
-  (properties that weaken a gate without skipping it) and #370 (Maven
-  options such as `--fail-never` in `MAVEN_ARGS` or `.mvn/maven.config`).
+  properties is left to review.
 - Accepted: overrides the pins leave open.
   - These stay properties, set from any route: `error-prone.extra.args`,
     which can switch Error Prone and NullAway off through any route;
@@ -2021,9 +2051,11 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     an empty `-D` in `scripts/lib/forced_args.sh` or an accepted risk here.
     #379 tracks the names planning and review named without measuring them;
     the snapshot's other rows are not classified.
-    Outside the claim are Maven's own options (#370), dependency-check (see
-    `make audit`) and the tools' version properties (`-D<tool>.version`),
-    accepted under [Plugin checksums](#plugin-checksums).
+    Outside the claim are Maven's own options (refused where they weaken a
+    gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above;
+    `--file` is #314), dependency-check (see `make audit`) and the tools'
+    version properties (`-D<tool>.version`), accepted under
+    [Plugin checksums](#plugin-checksums).
 - Excluding generated sources is the consumer's: checkstyle
   `<sourceDirectories>`, PMD `<excludeRoots>`, the SpotBugs filter and
   `error-prone.extra.args`.
@@ -2248,23 +2280,25 @@ repository, fails the build with
   caller's. Nor can either take the keys out of Maven's options: a token in
   double quotes right after the call's arguments ends an argument that opens a
   double quote without closing it, which Maven would otherwise join the keys
-  into, and the wrapper refuses a `--` among the call's arguments or the words
-  of `MAVEN_ARGS` (split on whitespace alone, quotes stripped), after which
-  Maven would take the keys for goals. The wrapper
-  fails closed when the file is missing or empty. It also puts
+  into (another right before the logger keys ends one that `MAVEN_ARGS`
+  opens, a backstop behind the refusal of such a word in the bullet on
+  `MAVEN_ARGS` and `.mvn/maven.config` above), and the wrapper refuses a `--`
+  among the call's arguments or the words of `MAVEN_ARGS` (as Maven's
+  launcher splits them), alone or in any other spelling Maven reads as one
+  (after an option's first letter or its `=`, as `-B--` or `--quiet=--`),
+  after which Maven would take the keys for goals. The wrapper fails closed
+  when the file is missing or empty. It also puts
   `org.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler` and
   `org.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd` at `warn` on the
   command line: `-q` alone keeps ERROR only, so a failing build would name
   neither the javac warning `-Werror` fails on nor the PMD and CPD violations,
   and only per-logger keys survive `-q`. These two keys go on every call
   except one asking for debug output (`-X` or `--debug` as one of the call's
-  arguments or as a word of `MAVEN_ARGS` split on whitespace alone, where
-  Maven 3.10.2's launcher also groups quoted words and strips the quotes; one
-  in `.mvn/maven.config` does not count), where they are left out so that the
-  debug output is complete. A
-  non-quiet call therefore also sees those two loggers at `warn`, and a
-  project's own setting of these keys in `MAVEN_ARGS` or `.mvn/maven.config`
-  is overridden.
+  arguments or as a word of `MAVEN_ARGS` as Maven's launcher splits it; one in
+  `.mvn/maven.config` does not count), where they are left out so that the
+  debug output is complete. A non-quiet call therefore also sees those two
+  loggers at `warn`, and a project's own setting of these keys in
+  `MAVEN_ARGS` or `.mvn/maven.config` is overridden.
 - `failIfMissing` is off: an artifact the file does not list passes
   unchecked. That is:
   - a project's own artifact, unless it shares a recorded coordinate;
