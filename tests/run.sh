@@ -274,8 +274,11 @@
 #          each case of tests/fixtures/checkstyle-cases, in a copy below a
 #          src/test directory, to report the shared Checkstyle rules its
 #          directory is named after and nothing else, the allowed ones
-#          nothing, and the test exemptions of ConsoleOutput, LogManager,
-#          FinalLocalVariable and FinalParameters to pass their test cases,
+#          nothing, a module-info.java at the top of src/main/java and
+#          src/test/java to stay out of the report and one in
+#          src/main/java/probe/main/java to be in it, and the test
+#          exemptions of ConsoleOutput, LogManager, FinalLocalVariable
+#          and FinalParameters to pass their test cases,
 #          and find-sec-bugs to run: an XML parser open to external entities
 #          and a JBoss Logging call of an untrusted value to fail lint, the
 #          JAX-RS endpoint marker excluded, with no analysis error. Expect
@@ -1915,7 +1918,9 @@ JAVA
 # copy in DIR, holds for each case file exactly the rules its directory is named after (ids, or
 # check names where a rule has none), less the RULEs for a src/test file (the ones the run exempts
 # there), and none for allowed/. A file missing from the report fails, as does a number of case
-# files other than CASES.
+# files other than CASES, a module-info.java at the top of src/main/java or src/test/java that is
+# missing or in the report (the file filter must skip it), and the one in
+# src/main/java/probe/main/java missing from the report (the filter must check it).
 checkstyle_report() {
   python3 -I - "$@" <<'PY'
 import sys
@@ -1949,6 +1954,14 @@ for kind in ("main", "test"):
             problems.append(f"{kind}/{name}/{java.name}: expected {sorted(want)}, got {sorted(got)}")
 if checked != cases:
     problems.append(f"{checked} case files found, expected {cases}")
+for kind in ("main", "test"):
+    top = root / "src" / kind / "java" / "module-info.java"
+    if not top.is_file():
+        problems.append(f"{kind}/module-info.java: missing from the copy")
+    elif top.resolve() in found:
+        problems.append(f"{kind}/module-info.java: in the report, the file filter must skip it")
+if (root / "src" / "main" / "java" / "probe" / "main" / "java" / "module-info.java").resolve() not in found:
+    problems.append("probe/main/java/module-info.java: not in the report, the file filter must check it")
 sys.exit("\n".join(problems)) if problems else None
 PY
 }
@@ -1957,7 +1970,10 @@ PY
 # src/main/java/cases and src/test/java/cases. A directory named by a rule's id (by its check's
 # name where it has none), or by several joined with +, holds files that must each report those
 # rules and nothing else; allowed/ holds files that must report nothing. Only the shared Checkstyle
-# execution runs, through the pinned Maven and mvn_checked.sh, so the cases need not compile. The
+# execution runs, through the pinned Maven and mvn_checked.sh, so the cases need not compile. A
+# module declaration carrying @SuppressWarnings("all") sits at the top of the copy's src/main/java and
+# src/test/java, which the report must not list, and a class in a module-info.java in its
+# src/main/java/probe/main/java, which it must: the file filter's anchor reaches the src segment. The
 # copy sits below a src/test directory, as a checkout may: the kit's own exemption of
 # SuppressWarningsNullAway must still hold only for the copy's src/test, and the documented test
 # exemptions, in a second run, must pass the test/ cases there as well: ConsoleOutput and
@@ -1972,8 +1988,11 @@ checkstyle_cases() {
     { out=$(make_out "$dir" help) || { printf '%s\n' "$out"; return 1; }; } || return # links .devkit
   for kind in main test; do
     mkdir -p "$dir/src/$kind/java/cases" &&
-      cp -r "$root/tests/fixtures/checkstyle-cases/$kind/." "$dir/src/$kind/java/cases/" || return
+      cp -r "$root/tests/fixtures/checkstyle-cases/$kind/." "$dir/src/$kind/java/cases/" &&
+      printf '@SuppressWarnings("all")\nmodule cases {\n}\n' >"$dir/src/$kind/java/module-info.java" || return
   done
+  mkdir -p "$dir/src/main/java/probe/main/java" &&
+    printf 'class Probe {\n}\n' >"$dir/src/main/java/probe/main/java/module-info.java" || return
   checkstyle_only() {
     rm -rf "$dir/target"
     mvn_checked_in "$dir" "$dir" -B -q org.apache.maven.plugins:maven-checkstyle-plugin:check@checkstyle \

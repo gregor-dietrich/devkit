@@ -718,6 +718,10 @@ New rules:
   exempt that node in `checkstyle-xpath-suppressions.xml`.
 - `MatchXpath.SuppressLint`: `@SuppressLint`, which Error Prone reads as
   `@SuppressWarnings`.
+- `MatchXpath.Initializer`: an annotation named `Initializer`, from any package,
+  which NullAway reads as marking an initializer method, so the fields it
+  assigns count as initialized even if nothing calls it. Assign the field in the
+  constructor, or declare it `@Nullable`.
 - `RegexpMultiline.LogPlaceholder`: a conversion other than `%s`, `%n` and
   `%%` in the template literal of a `*f` call or of `logf` on `LOG` or
   Quarkus' `Log` (`%d`, `%,d`, `%.2f`, `%x`, `%S`, `%tY`). JBoss Logging
@@ -739,14 +743,25 @@ New rules:
 
 `RegexpSinglelineJava.SystemLogger` now also reports `System::getLogger` and
 whitespace around the dot. A file whose name only ends in `module-info.java`
-(`Xmodule-info.java`) is now checked like any other; only `module-info.java`
-itself is skipped.
+(`Xmodule-info.java`) is now checked like any other; the `module-info.java` at
+the top of `src/main/java` or `src/test/java` stays skipped, as the build
+refuses one there that holds no module declaration. One in a package directory,
+which can hold an ordinary class, is checked unless its package path ends in
+`src/main/java` or `src/test/java`, and `OuterTypeFilename` reports a class in
+it. A project with its module declaration in another source root now has
+that file checked, where `RegexpSinglelineJava.FullyQualifiedName` reports a
+type a `uses` or `provides` directive names by its qualified name: import it.
 
 `IllegalImport.SpotBugsSuppressWarnings` now reports the import of any
 `SuppressWarnings` but `java.lang`'s, where it reported SpotBugs' deprecated
 one only, so a suppression entry keyed on that id now exempts every such import
 in the files it names: narrow it or drop it.
 `MatchXpath.SuppressWarningsLiteral` now also reports `@SuppressWarnings("")`.
+`MatchXpath.ToolNamedAnnotation` now also reports a project-declared annotation
+named `NullUnmarked` or `Initializer`, which NullAway honours by its simple
+name, also as the container of a repeatable annotation (measured for
+`NullUnmarked`). A suppression entry keyed on that id now exempts those
+declarations too in the files it names: narrow it or drop it.
 A generated source directory Checkstyle reads, such as
 `target/generated-sources/annotations`, may now fail `make lint`, `test`,
 `coverage` and `install`, as generated code commonly carries a `*Generated*`

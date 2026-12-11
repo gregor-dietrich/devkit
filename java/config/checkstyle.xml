@@ -26,19 +26,29 @@
     <property name="severity" value="error" />
 
     <property name="fileExtensions" value="java, properties, xml" />
-    <!-- Excludes all 'module-info.java' files; a file whose name only ends in it is checked.
-         No rule reads it. Measured (#329): an annotation on the module declaration silences
-         nothing in the module's classes: @SuppressWarnings there (NullAway, an Error Prone
+    <!-- Excludes the 'module-info.java' at the top of src/main/java or src/test/java, which can only
+         hold the module declaration: measured in a project without one (#374), an ordinary class
+         there fails compile, and in src/test/java testCompile. A file whose name only ends in it is
+         checked, and so is one in a package directory, which can hold an ordinary class: javac
+         compiles it wherever the main sources use no dependency's type, also in a modular project,
+         and every gate but Checkstyle read it (measured, #374); OuterTypeFilename reports any type
+         in it. No rule needs to read the module declaration. Measured (#329): an annotation on it
+         silences nothing in the module's classes: @SuppressWarnings there (NullAway, an Error Prone
          check, a javac lint, "all") and @SuppressFBWarnings leave javac, Error Prone, NullAway
          and SpotBugs reporting, JSpecify's @NullUnmarked does not target a module, and a
          dependency's that does left NullAway reporting. javac honours @SuppressWarnings there
          only for a warning on the module declaration itself, such as requires-automatic, by its
-         own key ("all" does not reach it): a single-site suppression like any other. Not
-         measured: a class written in a file of this name in a package directory, which plain
-         javac compiles (#374). -->
+         own key ("all" does not reach it): a single-site suppression like any other. Known limit:
+         the filter skips any module-info.java whose directory path ends in src/main/java or
+         src/test/java, so also one in a package whose path ends in those segments
+         (com.acme.src.main.java), or below a source root configured so they are package
+         directories (#256). A module-info.java at the top of another source root is checked,
+         where a type named by its qualified name in a uses or provides directive is reported
+         by RegexpSinglelineJava.FullyQualifiedName (import it: measured to pass every gate, #374);
+         requires, exports and opens draw no report. -->
     <!-- See https://checkstyle.org/config_filefilters.html -->
     <module name="BeforeExecutionExclusionFileFilter">
-        <property name="fileNamePattern" value="[\\/]module-info\.java$" />
+        <property name="fileNamePattern" value="[\\/]src[\\/](main|test)[\\/]java[\\/]module-info\.java$" />
     </module>
     <!-- https://checkstyle.org/config_filters.html#SuppressionFilter -->
     <!-- optional=false: the file exists and is load-bearing (it carries the project's own exemptions), so
@@ -190,14 +200,16 @@
              that mentions one is not reported. Each matches an annotation by the last part of its
              name as the source writes it (for SuppressWarnings also by its qualifier), or a
              declaration by its name. Known limits: an annotation a tool honours under a name no
-             rule lists gets past them (a method annotation named Initializer for NullAway is to be
-             measured, #373). Accepted: javac writes a repeated annotation to the class file as its
-             container, so a dependency's repeatable annotation whose container is named after a
-             tool gets past the rule for that name, which reads the name the source writes (for
-             NullUnmarked, to be measured, #375). It takes an annotation type built for it in a
-             dependency: the project's sources cannot declare one (ToolNamedAnnotation), Checkstyle
-             reads only those, and devkit does not vet the project's dependency graph
-             (docs/contract.md). -->
+             rule lists gets past them (one NullAway reads by its qualified name: #382; see the
+             record of @Contract below MatchXpath.Initializer).
+             Accepted: javac writes a repeated annotation to the class file as its container, so a
+             dependency's repeatable annotation whose container is named after a tool gets past the
+             rule for that name, which reads the name the source writes (measured for NullUnmarked,
+             #375: NullAway went silent). It takes an annotation type built for it in a dependency:
+             the project's sources cannot declare one (ToolNamedAnnotation), Checkstyle reads only
+             those, and devkit does not vet the project's dependency graph (docs/contract.md). A
+             check over the compiled class files would see a container of CLASS or RUNTIME
+             retention (#372). -->
         <!-- PMD.UnusedImports is the name UnnecessaryImport had before PMD 7, and
              PMD.DuplicatedCode names CPD's duplication finding -->
         <module name="MatchXpath">
@@ -281,7 +293,7 @@
         </module>
         <!-- NullAway recognises @NullUnmarked by its simple name and treats the annotated code as
              unannotated, which switches it off there; JSpecify's or a project-declared one
-             alike -->
+             alike (ToolNamedAnnotation bans declaring one) -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.NullUnmarked" />
             <property name="query"
@@ -289,6 +301,28 @@
             <message key="matchxpath.match"
                 value="Do not switch NullAway off — state the nullness with @Nullable instead." />
         </module>
+        <!-- NullAway reads a method annotation named Initializer, from any package, as marking an
+             initializer, so the non-null fields the method assigns count as initialized even when
+             nothing calls it, which is the effect of NullAway.Init. Measured (#373): a
+             project-declared one (ToolNamedAnnotation bans declaring one), a dependency's and
+             NullAway's own each silenced NullAway's field-initialization error. A method
+             overriding a dependency's method that carries one is an initializer too, with no
+             annotation in the source (measured, #373): accepted with the dependency's repeatable
+             containers above, as devkit does not vet the dependency graph. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.Initializer" />
+            <property name="query"
+                value="//ANNOTATION/(IDENT | DOT/IDENT[last()])[@text='Initializer']" />
+            <message key="matchxpath.match"
+                value="Do not mark an initializer for NullAway — assign the field in the constructor, or declare it @Nullable." />
+        </module>
+        <!-- Accepted: NullAway trusts @Contract by its simple name, and devkit does not turn on its
+             CheckContracts, under which it would still check only null/!null results. A clause the
+             method does not hold therefore lets a caller's dereference pass. Measured (#373):
+             SpotBugs still reports one after a null -> fail clause for a @Nullable parameter or
+             return value, but not for a Map.get result, and not after a null -> false clause.
+             Accepted because the contract stands on the method declaration, where review reads it,
+             and a ban would also report JetBrains' @Contract in code that uses it truthfully. -->
         <!-- Error Prone and NullAway honour android.annotation.SuppressLint as they do
              @SuppressWarnings, and a project can declare it, so it would get past the bans on
              SuppressWarnings values. Measured (#329): @SuppressLint("NullAway") silenced
@@ -307,13 +341,16 @@
              detector. SpotBugsSuppressWarnings and GeneratedAnnotation report most uses of such a
              name, but a project-declared SuppressWarnings used by its simple name in its own
              package reads as java.lang's, and any of them can be the container of a repeatable
-             annotation, so declaring one is banned. -->
+             annotation, so declaring one is banned. So is declaring NullUnmarked or Initializer,
+             which NullAway reads by their simple name on the source's symbols, where javac puts a
+             repeated annotation's container; measured for NullUnmarked (#375): a project-declared
+             container silenced NullAway. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.ToolNamedAnnotation" />
             <property name="query"
-                value="//ANNOTATION_DEF/IDENT[matches(@text, 'Generated|Suppress(FB)?Warnings$')]" />
+                value="//ANNOTATION_DEF/IDENT[matches(@text, 'Generated|Suppress(FB)?Warnings$') or @text = ('NullUnmarked', 'Initializer')]" />
             <message key="matchxpath.match"
-                value="Do not declare an annotation named *Generated*, *SuppressWarnings or *SuppressFBWarnings — JaCoCo or SpotBugs would exempt the code it marks." />
+                value="Do not declare an annotation named *Generated*, *SuppressWarnings, *SuppressFBWarnings, NullUnmarked or Initializer — JaCoCo, SpotBugs or NullAway would exempt the code it marks." />
         </module>
         <!-- JaCoCo leaves out of the coverage check every class and method carrying an annotation
              retained in the class file whose name contains Generated, a dependency's (Lombok's, a
