@@ -470,7 +470,12 @@ branch". Its advice now names every base by its full ref, such as
 Like Maven, the refreshed hooks and `make gate` read a `.mvn/maven.config` for
 a `-f` only when it is a regular file or a link to one: a FIFO there no longer
 blocks them, and a directory there no longer counts, where bash fails to read
-it, as naming another root POM.
+it, as naming another root POM. The refreshed hooks turn `nocasematch` off,
+as `pre-push` and `make gate` already did, so an exported
+`BASHOPTS=nocasematch` no longer folds case in `pre-commit`'s
+`make lint-repo` or in the notices, where it gave a branch such as `Main`
+the stale-base notice's fast-forward advice meant for the default branch
+`main`.
 
 `make tag` now refuses a tree that `git status` cannot read all of: anything
 it prints on stderr (an unreadable directory, a failing clean filter, an

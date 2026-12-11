@@ -63,12 +63,16 @@ render() {
     [[ $1 != pre-commit && $1 != pre-push ]] || tail=' || exit $?'
     # The function removal comes first, as in scripts/gate.sh: an inherited git
     # could end the hook below without a gate. The lookup uses `command git`, so
-    # a function the removal could not remove (a readonly one) cannot end the
-    # hook either; the part then fails closed on it.
+    # a git function the removal could not remove (a readonly one) cannot end
+    # the hook here either. What $BASH_ENV, which runs first, defines can still
+    # end or steer it (docs/contract.md, "Git hooks"). nocasematch goes off
+    # next, as in scripts/gate.sh, for every part: the notices compare names
+    # too.
     # shellcheck disable=SC2016 # the hook expands these, not this script
     printf '%s\n' '#!/bin/bash' "$stamp" \
         "# Self-contained copy written by 'make hooks'; 'make check' says when it is stale." \
         'while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)' \
+        'shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match' \
         'root="$(command git rev-parse --show-toplevel 2> /dev/null)" || exit 0' \
         '[[ -f "$root/devkit.toml" && -f "$root/Makefile" ]] || exit 0'
     for part in $(parts "$1"); do

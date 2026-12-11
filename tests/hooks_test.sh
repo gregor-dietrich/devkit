@@ -734,6 +734,16 @@ case_stale_base() {
   [[ $rc == 0 && $out == *"WARNING: the checked-out branch does not contain origin/main ("* &&
     $out == *"git rebase refs/remotes/origin/main."* ]]
 }
+case_stale_base_nocasematch() { # a branch Main is not the default branch main under an exported BASHOPTS=nocasematch; main is deleted first, so a case-insensitive file system can hold Main
+  fresh
+  install
+  behind
+  g switch -q --detach
+  g branch -q -D main
+  say env BASHOPTS=nocasematch git switch -c Main
+  [[ $rc == 0 && $out == *"WARNING: Main does not contain origin/main"* &&
+    $out == *"rebase it: git rebase refs/remotes/origin/main."* && $out != *--ff-only* ]]
+}
 case_stale_base_silent() { # on a current base, and on a detached HEAD
   fresh
   install
@@ -2082,7 +2092,7 @@ case_pre_push_functions() { # the hook removes inherited shell functions before 
   ! plain BASH_ENV="$bash_env" /bin/bash -c 'git rev-parse --show-toplevel' || return 1
   say env BASH_ENV="$bash_env" git push -q origin main
   [[ $rc == 0 && $out != *skipping* ]] && logged "$both" || return 1
-  # One that stays (readonly) cannot end the hook with success: its parts fail closed on it.
+  # One that stays (readonly) and fails the lookup cannot end the hook with success: its parts fail closed on it.
   gated || return 1
   printf 'git%s\nreadonly -f git\n' "$hide_top" >"$bash_env"
   ! plain BASH_ENV="$bash_env" /bin/bash -c 'git rev-parse --show-toplevel' || return 1
@@ -2722,6 +2732,7 @@ t "the pin notice drops control characters and C1 bytes, in C and UTF-8 locales"
 t "the pin notice is silent when matched and on a file checkout" case_pin_silent
 t "the pin notice ignores a devkit.toml symlink" case_pin_symlinked_toml
 t "stale base: warns when the base tip is missing from HEAD, and names a branch whose name the filter would change \"the checked-out branch\"" case_stale_base
+t "stale base: under an exported BASHOPTS=nocasematch, a branch Main behind origin/main gets the rebase advice, not the default branch's" case_stale_base_nocasematch
 t "stale base: silent on a current base and a detached HEAD" case_stale_base_silent
 t "stale base: a base name holding a C1 byte is named origin/HEAD in both warnings, a branch name holding one (a branch made only of such bytes too) \"the checked-out branch\" in the stale-base warning, the advice names refs/remotes/origin/HEAD, the comparison and the reflog path keep the raw names, and a base that is a tree prints nothing, in C and UTF-8 locales" case_stale_base_inert
 t "stale base: a base name holding é is printed as is (the advice names refs/remotes/origin/tr<name>), one holding ß or Ā (at the edges of 0x80-0x9F) is named origin/HEAD, in C and UTF-8 locales" case_stale_base_kept_names

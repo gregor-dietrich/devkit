@@ -28,11 +28,10 @@
 # Inherited shell functions go first, as in scripts/gate.sh (which says why).
 # The rendered preamble has already removed them, so in a hook this loop finds
 # only the ones that stay and leftover lists them; it is kept identical to
-# gate.sh's.
+# gate.sh's. The preamble has also turned nocasematch off, which gate.sh does
+# after its copy.
 while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)
 leftover=$(declare -F)
-
-shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match
 
 # pathspec_git ARG...: git with the caller's pathspec switches off, so a path or
 # glob means what it says (the GIT_*_PATHSPECS variables are read as booleans).

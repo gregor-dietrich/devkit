@@ -965,13 +965,20 @@ one is missing or stale. A hook it did not write is never overwritten.
   exported any more, a command in a recipe they run: a recipe that calls an
   exported function fails under `make gate`, `pre-commit` and `pre-push` where
   a plain `make` finds it. Every installed hook asks git for the top level
-  past any function (`command git`), so no function can let `pre-push` pass
-  without a gate. `$BASH_ENV` itself still applies to every recipe, and it ran before
-  the removal, so `make gate` records nothing while it is set (any value
-  counts: bash expands it before sourcing it) and `pre-push` warns on it when
-  it runs its gate; a function that cannot be removed (a `readonly -f` one)
-  counts the same way, and `pre-push` then runs its gate on a recorded HEAD
-  too.
+  past any function named `git` (`command git`), so no such function ends the
+  hook before its parts run. `$BASH_ENV` itself still applies to every
+  recipe, and it ran before the removal, so `make gate` records nothing while
+  it is set (any value counts: bash expands it before sourcing it) and
+  `pre-push` warns on it when it runs its gate; a function that cannot be
+  removed (a `readonly -f` one) counts the same way, and `pre-push` then runs
+  its gate on a recorded HEAD too. Beyond that, `$BASH_ENV` is the user's own
+  code, run before anything a hook does, and can end or steer any hook: with
+  `exit 0`, an alias, a readonly function, or one named after a builtin the
+  removal calls (`declare`, `read`, `unset`), which keeps every other
+  function. After the removal, each installed hook turns `nocasematch` off,
+  as `make gate` does, so an exported `BASHOPTS=nocasematch` folds no
+  comparison in a gate, a notice or a recipe they run, where a plain `make`
+  keeps it.
 
 - `make gate` runs the push gate, `make lint-repo test` with `MAKEFLAGS`,
   `MFLAGS`, `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so an outer
