@@ -686,8 +686,18 @@ New rules:
   rules that match names there. A raw ASCII control character, or an escape of a
   character javac ignores (`\u0001`, `\u200b`), is not reported: it splits the
   name for Checkstyle, whose parse then fails in most positions. A known limit
-  remains, as before this release: where the parse does not fail, the name
-  compiles as itself and the only report is `MethodName`'s.
+  remains: where the parse does not fail, such as in a constructor's own name,
+  the name goes unreported, except in the name of an annotation on a
+  constructor, which `MatchXpath.SplitName` reports.
+- `MatchXpath.SplitName`: a method named like the class, enum or record that
+  declares it. An escape or a raw ASCII control character that splits the name
+  of an annotation on a constructor makes Checkstyle read an annotation, a
+  return type and such a method, while javac gives the constructor the whole
+  annotation: the annotation got past the annotation bans, and a suppression
+  entry for `MethodName` silenced the only report. Remove that character. A
+  method so named without one already fails `MethodName`: rename it.
+  Suppressing it as well as `MethodName` for a file lets such an annotation
+  past the annotation bans there.
 - `MatchXpath.SpotBugsSuppressWarnings`: an annotation SpotBugs honours as its
   own suppression by the end of its name: any `SuppressWarnings` but
   `java.lang`'s used by a qualified name, also with a comment or a line break
@@ -717,8 +727,15 @@ New rules:
   `long` prints the same digits. Format any other value (`%.2f`, `%,d`, `%x`,
   `%S`, `%tY`) before passing it, with an explicit locale where the formatting
   takes one. Among the forms the rule does not read: a template held in a
-  constant or a variable, or written as a text block, and a call through a
-  static import; the rule's comment lists the rest.
+  constant or a variable, or written as a text block; the rule's comment lists
+  the rest.
+- `IllegalImport.QuarkusLogStatic`: a static import of Quarkus' `Log`
+  methods (`import static io.quarkus.logging.Log.infof;`), the wildcard
+  included. `RegexpMultiline.LogConcatenation` and
+  `RegexpMultiline.LogPlaceholder` read a call on `LOG` or on `Log`, so a
+  call through such an import got past them. Import
+  `io.quarkus.logging.Log` and call `Log.infof(…)`. An entry keyed
+  `checks="IllegalImport"` covers this rule too: key it on the id it means.
 
 `RegexpSinglelineJava.SystemLogger` now also reports `System::getLogger` and
 whitespace around the dot. A file whose name only ends in `module-info.java`
@@ -739,8 +756,9 @@ annotation; excluding it is the project's (docs/contract.md, Parent POM).
 `RegexpSinglelineJava.LocalDateTimeNow` now also report a method reference
 (`LOG::infov`, `LocalDate::now`) and whitespace around the dot.
 `RegexpSinglelineJava.LogMessageFormat` also reports a static import of one of
-Quarkus' `Log` methods (`import static io.quarkus.logging.Log.infov;`) and a
-call with a comment before its parenthesis. `LocalDate::now` and
+Quarkus' `Log` `*v` methods (`import static io.quarkus.logging.Log.infov;`,
+which `IllegalImport.QuarkusLogStatic` reports too) and a call with a comment
+before its parenthesis. `LocalDate::now` and
 `LocalDateTime::now` are reported wherever they stand, also where the reference
 would take a zone or a clock: pass the argument in a lambda there. A type whose
 name only ends in `LocalDate` or `LocalDateTime` (`OwnLocalDate.now()`) is no
@@ -748,6 +766,15 @@ longer reported by the two date rules.
 `NoWhitespaceAfter` is new and reports whitespace after the dot of a qualified
 name or a member select, which the formatter removes except after
 `@formatter:off`.
+
+`RegexpSinglelineJava.SystemLogger`, `RegexpSinglelineJava.ConsoleOutput`,
+`RegexpSinglelineJava.LogMessageFormat`, `RegexpSinglelineJava.LocalDateNow`
+and `RegexpSinglelineJava.LocalDateTimeNow` now also report type arguments
+between the dot or `::` and the method name (`System::<Object>getLogger`,
+`System.<Object>console()`, `IO.<Object>println(…)`,
+`Throwable::<Object>printStackTrace`, `LOG::<Object>infov`,
+`LocalDate::<Object>now`), which javac compiles although the methods are not
+generic. Drop the type arguments and follow the rule's message.
 
 `make audit` (Maven) hands dependency-check the name of the variable that
 holds the NVD key, `NVD_API_KEY`, instead of the key, so the Maven model, and

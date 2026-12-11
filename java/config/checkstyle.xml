@@ -93,12 +93,13 @@
          attacker-controlled text rather than the text; no linter enforces that.
 
          Checker-level (RegexpMultiline), so that calls wrapped across lines are caught.
-         Keys on the logger field LOG and on Quarkus' static Log. Known limits: a message held in a
-         variable, or starting with a variable after the Throwable, is not caught, nor is a call
-         through a static import of Quarkus' Log methods (#347), and LOG.infof(TEMPLATE, "a" + b) is
-         reported although the concatenation is an argument. Accepted, as for LogMessageFormat: a
-         line break between LOG and the dot gets past it (the formatter's join_wrapped_lines rejoins
-         it outside @formatter:off). -->
+         Keys on the logger field LOG and on Quarkus' static Log, whose methods
+         IllegalImport.QuarkusLogStatic keeps from being imported statically. Known limits: a
+         message held in a variable, or starting with a variable after the Throwable, is not
+         caught, nor are type arguments before the method name (LOG.<T>infof, #378), and
+         LOG.infof(TEMPLATE, "a" + b) is reported although the concatenation is an argument.
+         Accepted, as for LogMessageFormat: a line break between LOG and the dot gets past
+         it (the formatter's join_wrapped_lines rejoins it outside @formatter:off). -->
     <module name="RegexpMultiline">
         <property name="id" value="RegexpMultiline.LogConcatenation" />
         <property name="fileExtensions" value="java" />
@@ -116,8 +117,8 @@
          joined by +. Reports any conversion but %s (with flags, width, precision or an argument
          index, %<s included), %n and %%. Known limits: a template held in a constant or a
          variable, or written as a text block, is not read, nor is one after a Throwable written as
-         a call with arguments or a new expression, in logf's FQCN overload, in a call through a
-         static import (#347), or after a line break before the dot (accepted, as in
+         a call with arguments or a new expression, in logf's FQCN overload, after type arguments
+         before the method name (#378), or after a line break before the dot (accepted, as in
          LogConcatenation). A constant or call template followed by a literal holding %
          (LOG.warnf(TEMPLATE, "95% full")) is reported, as is the Java-legal < after a flag
          (%-<10s). -->
@@ -357,14 +358,36 @@
              where it is suppressed, such a name gets past them. Known limit: Checkstyle ends a
              name at a raw ASCII control character and at the backslash of an escape, so one of
              those inside a name (U+0001, \u0001, \u200b) splits the name in two and is not
-             reported. In most positions that fails Checkstyle's parse; where it does not, javac
-             reads the whole name, and the only report is MethodName's. -->
+             reported. In most positions that fails Checkstyle's parse. Where it does not, the split
+             name goes unreported (measured: a constructor's own name, an implicitly typed lambda
+             parameter, an instanceof type), except in the name of an annotation on a constructor,
+             where Checkstyle reads a method named like its type, which MatchXpath.SplitName below
+             reports. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.InvisibleCharacterInName" />
             <property name="query"
                 value="//IDENT[matches(@text, '[^\p{L}\p{Nd}\p{Nl}\p{Mn}\p{Mc}\p{Pc}\p{Sc}]')]" />
             <message key="matchxpath.match"
                 value="Remove the invisible character from this name — javac ignores it, so the name compiles as one Checkstyle does not read." />
+        </module>
+        <!-- InvisibleCharacterInName's backstop: an escape or a raw ASCII control character that
+             splits the name of an annotation on a constructor leaves Checkstyle reading an
+             annotation, a return type and a method named like its type, while javac gives the
+             constructor the whole annotation. Measured (#328): with a suppression entry for
+             MethodName, which reports the same declaration, NullAway's report on such a
+             constructor was gone under @NullUnmarked and SpotBugs' under a bare
+             @SuppressFBWarnings; an entry keyed checks="MethodName" does not reach this rule. Where
+             it is suppressed as well as MethodName, such an annotation gets past the annotation
+             bans. The query cannot tell a split constructor from a method so named, so it reports
+             such a method in a class, an enum or a record either way; an anonymous class, an enum
+             constant's body and an interface declare no constructor, and a method there is not
+             reported by this rule. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.SplitName" />
+            <property name="query"
+                value="//METHOD_DEF[IDENT/@text = ../../IDENT/@text][../../self::CLASS_DEF or ../../self::ENUM_DEF or ../../self::RECORD_DEF]" />
+            <message key="matchxpath.match"
+                value="Do not declare a method named like its type — Checkstyle reads a constructor as one when an escape or a raw ASCII control character splits the name of an annotation on it, which hides the annotation from the annotation bans; remove that character, or rename the method." />
         </module>
         <module name="OuterTypeFilename" />
         <!-- Imports instead of fully qualified class names. A name counts once the dotted run from
@@ -425,8 +448,9 @@
              assume. The JDK ships java.util.logging and System.Logger, and SLF4J and Commons
              Logging resolve through transitive Quarkus dependencies, so nothing but this rule
              stops one from being imported by accident.
-             Quarkus' static io.quarkus.logging.Log is a supported facade and not banned. The
-             managers behind a logger have a rule of their own, IllegalImport.LogManager below. -->
+             Quarkus' static io.quarkus.logging.Log is a supported facade and not banned; a static
+             import of its methods is (IllegalImport.QuarkusLogStatic below). The managers behind a
+             logger have a rule of their own, IllegalImport.LogManager below. -->
         <module name="IllegalImport">
             <property name="id" value="IllegalImport.Logging" />
             <!-- The whole SLF4J and Commons Logging packages, not just the logger and its factory:
@@ -458,13 +482,28 @@
             <message key="import.illegal"
                 value="Use org.jboss.logging.Logger instead; a test that captures log output may exempt its test sources from IllegalImport.LogManager." />
         </module>
+        <!-- LogConcatenation and LogPlaceholder read a call on LOG or on Quarkus' static Log, so a
+             call through a static import of Log's methods gets past them: hence no static import of
+             its members, the wildcard included. It reads the syntax tree, so a comment or a line
+             break inside the imported name does not get past it. Where it is suppressed, such calls
+             get past those rules. -->
+        <module name="IllegalImport">
+            <property name="id" value="IllegalImport.QuarkusLogStatic" />
+            <property name="regexp" value="true" />
+            <property name="illegalPkgs" value="" />
+            <property name="illegalClasses" value="^io\.quarkus\.logging\.Log\..+$" />
+            <message key="import.illegal"
+                value="Call Quarkus'' Log methods as Log.infof(…), not through a static import — the log-template checks read only calls on Log." />
+        </module>
         <!-- System.Logger needs no import. A text rule like ConsoleOutput below: one pattern covers
-             member selects, method references and static imports, and a tree query would report a
-             local variable named System as well. Known limits, accepted: a comment or a line break
-             between System and the member gets past it. -->
+             member selects, method references and static imports, also with type arguments before
+             the method name (System::<T>getLogger), and a tree query would report a local variable
+             named System as well. Known limits, accepted: a comment or a line break between System
+             and the member gets past it, and so do type arguments holding a semicolon, a slash or
+             a hyphen, as for ConsoleOutput below. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.SystemLogger" />
-            <property name="format" value="\bSystem\s*(?:\.|::)\s*(getLogger|Logger(?:Finder)?)\b" />
+            <property name="format" value="\bSystem\s*(?:\.|::)\s*(?:&lt;[^;/-]*>\s*)?(getLogger|Logger(?:Finder)?)\b" />
             <property name="ignoreComments" value="true" />
             <property name="message" value="Use org.jboss.logging.Logger instead." />
         </module>
@@ -474,25 +513,30 @@
              file descriptors, IO.print, IO.println and IO.readln (which prints its prompt), the
              no-argument printStackTrace (one given a stream is caught as the stream, and one given a
              PrintWriter renders the trace without printing it) and dumpStack, method references and
-             static imports included. A project whose tests may print exempts its test sources in its
-             checkstyle-suppressions.xml. It stays a text rule: one pattern covers member selects,
-             method references and static imports, a tree query would report a local variable named
-             System as well, and consumers' test exemptions name this id. Known limits, accepted: a
-             comment or a line break between the two parts of a name it lists (System and .out, IO
-             and .println) gets past it. -->
+             static imports included, also with type arguments before the method name
+             (IO.<T>println, System::<T>console). A project whose tests may print exempts its test
+             sources in its checkstyle-suppressions.xml. It stays a text rule: one pattern covers
+             member selects, method references and static imports, a tree query would report a
+             local variable named System as well, and consumers' test exemptions name this id.
+             Known limits, accepted: a comment or a line break between the two parts of a name it
+             lists (System and .out, IO and .println) gets past it, and so do type arguments
+             holding a semicolon, a slash or a hyphen, which only a comment or an annotation's
+             arguments put there (@Size(min = -1)). The type arguments end at one of those, so the
+             pattern cannot run past a statement, across a comment onto a name it would then hide,
+             or across an argument list onto a lambda's arrow. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.ConsoleOutput" />
             <property name="format"
-                value="\b(System|FileDescriptor)\s*\.\s*(out|err)\b|\bSystem\s*(?:\.|::)\s*console\b|\bIO\s*(?:\.|::)\s*(?:print(?:ln)?|readln)\b|\bprintStackTrace\s*\(\s*\)|::\s*printStackTrace\b|\bdumpStack\b" />
+                value="\b(System|FileDescriptor)\s*\.\s*(out|err)\b|\bSystem\s*(?:\.|::)\s*(?:&lt;[^;/-]*>\s*)?console\b|\bIO\s*(?:\.|::)\s*(?:&lt;[^;/-]*>\s*)?(?:print(?:ln)?|readln)\b|\bprintStackTrace\s*\(\s*\)|::\s*(?:&lt;[^;/-]*>\s*)?printStackTrace\b|\bdumpStack\b" />
             <property name="ignoreComments" value="true" />
             <property name="message"
                 value="Do not write to the console — log through org.jboss.logging.Logger, an exception as the Throwable argument, e.g. LOG.errorf(e, &quot;… %s&quot;, value)." />
         </module>
         <!-- Google style 3.3.1; a wildcard import would also get past the illegalClasses of the
              IllegalImport rules above, which match single classes. Only IllegalImport.Logging,
-             IllegalImport.LogManager and IllegalImport.Sun catch one themselves (the wildcard
-             clauses of the first two, and the illegalPkgs of Logging and Sun for a package);
-             AvoidStarImport covers the rest -->
+             IllegalImport.LogManager, IllegalImport.QuarkusLogStatic and IllegalImport.Sun catch
+             one themselves (the wildcard clauses of the first two, QuarkusLogStatic's pattern, and
+             the illegalPkgs of Logging and Sun for a package); AvoidStarImport covers the rest -->
         <module name="AvoidStarImport" />
         <!-- A module import is a wildcard import of every package a module exports, its
              transitive requirements included (java.sql brings java.logging), and AvoidStarImport
@@ -520,32 +564,37 @@
         </module>
         <!-- The *v variants take MessageFormat patterns ({0}); the contract's convention is printf
              style, and mixing the two silently prints the pattern instead of the value. A method
-             reference and a static import of one of Quarkus' Log methods are reported as well.
+             reference, type arguments before the method name (LOG.<T>infov) and a static import of
+             one of Quarkus' *v Log methods (which IllegalImport.QuarkusLogStatic reports too) are
+             reported as well.
              Known limits, accepted: a comment or a line break between LOG and the method name gets
-             past it. -->
+             past it, and so do type arguments holding a semicolon, a slash or a hyphen, as for
+             ConsoleOutput above. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LogMessageFormat" />
-            <property name="format" value="\b(?:LOG|Log)\s*(?:\.|::)\s*(infov|debugv|warnv|errorv|tracev|fatalv|logv)\b" />
+            <property name="format" value="\b(?:LOG|Log)\s*(?:\.|::)\s*(?:&lt;[^;/-]*>\s*)?(infov|debugv|warnv|errorv|tracev|fatalv|logv)\b" />
             <property name="ignoreComments" value="true" />
             <property name="message"
                 value="Use the *f methods (infof, debugf, …) with printf-style %s placeholders instead of the *v MessageFormat-style methods." />
         </module>
         <!-- LocalDate.now() and LocalDateTime.now() read the system's time zone; the two rules
-             below report the call without arguments and the method reference, the latter wherever
-             it stands, as the text does not say which overload it means. Error Prone's
-             JavaTimeDefaultTimeZone fails the call at compile as well, also across a line break,
-             and does not report the method reference. Known limits, accepted: a comment or a line
-             break between the type and now, or between the parentheses, gets past them. -->
+             below report the call without arguments and the method reference, also with type
+             arguments before now (LocalDate::<T>now), the reference wherever it stands, as the text
+             does not say which overload it means. Error Prone's JavaTimeDefaultTimeZone fails the
+             call at compile as well, also across a line break, and does not report the method
+             reference. Known limits, accepted: a comment or a line break between the type and now,
+             or between the parentheses, gets past them, and so do type arguments holding a
+             semicolon, a slash or a hyphen, as for ConsoleOutput above. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LocalDateNow" />
-            <property name="format" value="\bLocalDate\s*(?:\.\s*now\(\s*\)|::\s*now\b)" />
+            <property name="format" value="\bLocalDate\s*(?:\.\s*(?:&lt;[^;/-]*>\s*)?now\(\s*\)|::\s*(?:&lt;[^;/-]*>\s*)?now\b)" />
             <property name="ignoreComments" value="true" />
             <property name="message"
                 value="Use LocalDate.now(ZoneId.systemDefault()) instead for explicit timezone handling; in place of a method reference, a lambda that passes the zone or the clock." />
         </module>
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.LocalDateTimeNow" />
-            <property name="format" value="\bLocalDateTime\s*(?:\.\s*now\(\s*\)|::\s*now\b)" />
+            <property name="format" value="\bLocalDateTime\s*(?:\.\s*(?:&lt;[^;/-]*>\s*)?now\(\s*\)|::\s*(?:&lt;[^;/-]*>\s*)?now\b)" />
             <property name="ignoreComments" value="true" />
             <property name="message"
                 value="Use LocalDateTime.now(ZoneId.systemDefault()) instead for explicit timezone handling; in place of a method reference, a lambda that passes the zone or the clock." />

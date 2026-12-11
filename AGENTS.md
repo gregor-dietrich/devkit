@@ -79,9 +79,10 @@ break a gate silently.
   code runs in every Vaadin build);
   the rules of `java/config/checkstyle.xml` that keep a consumer's code from
   silencing a gate (the annotation bans, the bans on the NOPMD, CPD and
-  `SuppressMatchType` markers, `RegexpMultiline.UnicodeEscapedAscii` and
-  `MatchXpath.InvisibleCharacterInName`, which they rely on, and the file
-  filter; a change to its other rules takes one reviewer);
+  `SuppressMatchType` markers, `RegexpMultiline.UnicodeEscapedAscii`,
+  `MatchXpath.InvisibleCharacterInName` and `MatchXpath.SplitName`, which
+  they rely on, and the file filter; a change to its other rules takes one
+  reviewer);
   `scripts/java/parent_check.py`, which keeps Maven from looking a parent up
   remotely;
   `scripts/java/version_check.py`, whose own copy of the
