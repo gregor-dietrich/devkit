@@ -2835,10 +2835,18 @@ launcher_checks() {
   git -C "$config" add .mvn/maven.config && git -C "$config" commit -q -m config
   check "java-monolith: --non-recursive in a committed .mvn/maven.config fails make lint before Maven, naming the option and the file" \
     make_says fail "$config" lint "refuses --non-recursive (-N) in .mvn/maven.config"
+  local jvmcfg=$work/jvm-config-refused
+  setup "$root/tests/fixtures/java-monolith" "$jvmcfg"
+  printf '%s\n' -version >>"$jvmcfg/.mvn/jvm.config"
+  git -C "$jvmcfg" add .mvn/jvm.config && git -C "$jvmcfg" commit -q -m jvm-config
+  check "java-monolith: -version in a committed .mvn/jvm.config fails make test before Maven, naming the option and the file" \
+    make_says fail "$jvmcfg" test "refuses -version in .mvn/jvm.config"
   check "scripts: the pinned Maven launcher acts on each spelling in the conformance lists, as an argument, a .mvn/maven.config line or a MAVEN_ARGS word, and fails on each of the inert and rejected ones" \
     launcher_conformance
   check "scripts: mvn_checked.sh refuses, from MAVEN_ARGS, every spelling the pinned launcher acts on" \
     refuses_acting_spellings
+  check "scripts: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case and mvn_checked.sh refuses it without starting the launcher" \
+    jvm_config_conformance
   check "scripts: the pinned Maven is the version mvn_checked.sh's refusals were reviewed against" \
     launcher_reviewed
 }
@@ -2941,9 +2949,65 @@ refuses_acting_spellings() {
   [[ -z $bad ]] || { echo "mvn_checked.sh let through:$bad"; return 1; }
 }
 
+# jvm_config_conformance: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case (its
+# NUL and backslash cases where /bin/sh strips or expands them), and mvn_checked.sh refuses every
+# one without starting the launcher while letting java-monolith's .mvn/jvm.config through.
+jvm_config_conformance() {
+  local mvn dir=$work/jvm-config-conformance argfile=$work/jvm-config-conformance-argfile
+  local stub=$work/jvm-config-conformance-stub stub_log=$work/jvm-config-conformance-stub.log
+  local launcher_args='' bad="" rc err has_nul=0 has_bs=0
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  mkdir -p "$dir/.mvn"
+  printf '%s\n' -version >"$argfile"
+  cat >"$stub" <<'EOF'
+#!/bin/sh
+printf 'ran\n' >"$STUB_LOG"
+EOF
+  chmod +x "$stub"
+  ! /bin/sh -c 'test "$(printf "a\0b")" = ab' >/dev/null 2>&1 || has_nul=1
+  [[ $(/bin/sh -c 'echo "\\0163"' 2>/dev/null) != s ]] || has_bs=1
+
+  check_jvm_case() {
+    local label=$1 bytes=$2 check_real=$3
+    printf '%b' "$bytes" >"$dir/.mvn/jvm.config"
+    if (( check_real )); then
+      rc=0
+      launcher_exit "$dir" "$mvn" || rc=$?
+      [[ $rc == 0 ]] || bad="$bad [real launcher '$label': exit $rc]"
+    fi
+    : >"$stub_log"
+    rc=0
+    err=$(cd "$dir" && unset MAVEN_ARGS MAVEN_OPTS && MAVEN_BASEDIR='' MVN_LAUNCHER=$stub STUB_LOG=$stub_log JAVA_VERSION=25 \
+      "$root/scripts/lib/mvn_checked.sh" 2>&1 >/dev/null) || rc=$?
+    [[ $rc == 1 && $err == *"mvn_checked.sh refuses"* && ! -s $stub_log ]] ||
+      bad="$bad [mvn_checked.sh '$label': exit $rc stub=$([[ -s $stub_log ]] && echo ran || echo no) err=$err]"
+  }
+
+  check_jvm_case '-version' '-version\n' 1
+  check_jvm_case '--dry-run' '--dry-run\n' 1
+  check_jvm_case '-Xlog:help' '-Xlog:help\n' 1
+  check_jvm_case '-XX:StartFlightRecording:help' '-XX:StartFlightRecording:help\n' 1
+  check_jvm_case '@argfile' "@${argfile//\\/\\\\}\\n" 1
+  check_jvm_case '-Xmx64m CR -version' '-Xmx64m\r-version\n' 1
+  check_jvm_case 'NUL byte' '-ver\000sion\n' "$has_nul"
+  check_jvm_case 'backslash escape' '-ver\\0163ion\n' "$has_bs"
+  unset -f check_jvm_case
+
+  cp "$root/tests/fixtures/java-monolith/.mvn/jvm.config" "$dir/.mvn/jvm.config"
+  : >"$stub_log"
+  rc=0
+  err=$(cd "$dir" && unset MAVEN_ARGS MAVEN_OPTS && MAVEN_BASEDIR='' MVN_LAUNCHER=$stub STUB_LOG=$stub_log JAVA_VERSION=25 \
+    "$root/scripts/lib/mvn_checked.sh" 2>&1 >/dev/null) || rc=$?
+  [[ $rc == 0 && -s $stub_log ]] ||
+    bad="$bad [java-monolith jvm.config: exit $rc stub=$([[ -s $stub_log ]] && echo ran || echo no) err=$err]"
+
+  [[ -z $bad ]] || { echo "jvm_config_conformance failed:$bad"; return 1; }
+}
+
 # launcher_reviewed: the pinned Maven is the version mvn_checked.sh's refusals (refused_name there, acting_spellings
-# above) were reviewed against. The tarball is pinned by hash and its options change only with the version, so a bump
-# fails here until they are reviewed again.
+# above, and .mvn/jvm.config's concat_lines / unquoted $MAVEN_OPTS in bin/mvn) were reviewed against. The tarball is
+# pinned by hash and its options and launcher script change only with the version, so a bump fails here until they
+# are reviewed again.
 launcher_reviewed() {
   local reviewed=3.10.2
   [[ $(maven_version "$root") == "$reviewed" ]] ||

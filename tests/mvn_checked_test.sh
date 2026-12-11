@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Hermetic tests for scripts/lib/mvn_checked.sh's JAVA_VERSION handling, logger keys, argument
-# order, refusal of -- (in every spelling Maven reads as one) and of the Maven options in MAVEN_ARGS
-# and .mvn/maven.config that let a gate fail unseen: a stub MVN_LAUNCHER logs its arguments. No
-# Maven, no network. Every case runs in a scratch directory with MAVEN_BASEDIR at another, so the
-# launcher's walk up from the working directory never runs, unless the case sets MAVEN_BASEDIR empty
-# and names its own project directory. Prints PASS/FAIL per case.
+# order, refusal of -- (in every spelling Maven reads as one), of the Maven options in MAVEN_ARGS
+# and .mvn/maven.config that let a gate fail unseen, and of the JVM options and launcher hazards in
+# .mvn/jvm.config: a stub MVN_LAUNCHER logs its arguments. No Maven, no network. Every case runs in
+# a scratch directory with MAVEN_BASEDIR at another, so the launcher's walk up from the working
+# directory never runs, unless the case sets MAVEN_BASEDIR empty and names its own project
+# directory. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -327,6 +328,231 @@ tn "an empty .mvn/maven.config line passes" cfg_passes '\n-B\n\n'
 tn "a -D value that looks like an option passes in .mvn/maven.config" cfg_passes '-Dx=-v\n'
 tn "-T and 1C on separate .mvn/maven.config lines pass" cfg_passes '-T\n1C\n'
 tn "an empty .mvn/maven.config passes" cfg_passes ''
+
+# mkjvmproj CONTENT: sets proj to a new directory in the scratch directory whose .mvn/jvm.config
+# holds CONTENT (printf %b)
+mkjvmproj() {
+  proj=$(mktemp -d "$work/p.XXXXXX")
+  mkdir "$proj/.mvn"
+  printf '%b' "$1" >"$proj/.mvn/jvm.config"
+}
+# jvm_refused CONTENT MATCH [SOURCE]: with a project directory holding CONTENT as its
+# .mvn/jvm.config as the working directory, exit 1 naming MATCH as found in SOURCE (default:
+# .mvn/jvm.config), the launcher never run
+jvm_refused() {
+  mkjvmproj "$1"
+  cwd=$proj MAVEN_BASEDIR='' run 25 "$script"
+  [[ $rc == 1 && $err == *"refuses $2 in ${3:-.mvn/jvm.config}: "* && ! -s $LOG ]]
+}
+# jvm_secret_refused CONTENT MATCH SECRET: jvm_refused that also checks SECRET is not printed
+jvm_secret_refused() {
+  jvm_refused "$1" "$2" && [[ $err != *"$3"* ]]
+}
+for opt in -version --version -fullversion --full-version -Xinternalversion \
+  -help --help -h '-?' -X --help-extra --dry-run --list-modules -d \
+  --describe-module --validate-modules -jar -m --module -Xshare:dump \
+  -XX:AOTMode=create -XX:+PrintFlagsInitial -XX:+PrintSharedArchiveAndExit \
+  -XX:+JVMCIPrintProperties; do
+  tn "a .mvn/jvm.config holding '$opt' is refused as $opt" jvm_refused "$opt" "$opt"
+done
+tn "the value of --describe-module=java.base in .mvn/jvm.config is not printed" \
+  jvm_secret_refused '--describe-module=java.base' '--describe-module' 'java.base'
+tn "the value of --module=SECRET_MOD in .mvn/jvm.config is not printed" \
+  jvm_secret_refused '--module=SECRET_MOD' '--module' 'SECRET_MOD'
+tn "a .mvn/jvm.config holding '--source 25' is refused as --source" jvm_refused '--source 25' '--source'
+tn "a .mvn/jvm.config holding '--source=25' is refused as --source" jvm_refused '--source=25' '--source'
+while IFS='|' read -r word opt; do
+  tn "a .mvn/jvm.config holding '$word' is refused as $opt without printing its path" \
+    jvm_secret_refused "$word" "$opt" 'SECRET_PATH'
+done <<'EOF'
+@SECRET_PATH|@argfile
+-XX:VMOptionsFile=SECRET_PATH|-XX:VMOptionsFile
+-XX:Flags=SECRET_PATH|-XX:Flags
+-Xoptionsfile=SECRET_PATH|-Xoptionsfile
+-javaagent:SECRET_PATH|-javaagent
+-agentpath:SECRET_PATH|-agentpath
+-agentlib:SECRET_PATH|-agentlib
+-XrunSECRET_PATH|-Xrun
+EOF
+for opt in -Xlog:help -XX:StartFlightRecording:help -XX:StartFlightRecording=help; do
+  tn "a .mvn/jvm.config holding '$opt' is refused as a help option" \
+    jvm_refused "$opt" 'a help option (-...:help or -...=help)'
+done
+tn "the value of -Xfoo=SECRET_VAL:help in .mvn/jvm.config is not printed" \
+  jvm_secret_refused '-Xfoo=SECRET_VAL:help' 'a help option (-...:help or -...=help)' 'SECRET_VAL'
+for sep in ' ' '\t' '\r' '\r\n'; do
+  tn "a .mvn/jvm.config holding '-Xmx64m${sep}-version' is refused as -version" \
+    jvm_refused "-Xmx64m${sep}-version" '-version'
+done
+tn "a .mvn/jvm.config holding a NUL byte is refused" jvm_refused '-ver\000sion' 'a NUL byte'
+tn 'a .mvn/jvm.config holding -ver\0163ion is refused as a backslash' jvm_refused '-ver\\0163ion' 'a backslash'
+tn 'a .mvn/jvm.config holding -Dfoo=a\b is refused as a backslash' jvm_refused '-Dfoo=a\\b' 'a backslash'
+for word in '-[v]ersion' '-versio*' '-versio?' '--add-exports foo*'; do
+  tn "a .mvn/jvm.config holding '$word' is refused as a glob character" \
+    jvm_refused "$word" 'a glob character (*, ? or [)'
+done
+jvm_passes() { # jvm_passes CONTENT: a .mvn/jvm.config holding CONTENT (printf %b) passes
+  mkjvmproj "$1"
+  cwd=$proj MAVEN_BASEDIR='' argv_is yes '' compile
+}
+# shellcheck disable=SC2016 # literal MAVEN_PROJECTBASEDIR references in jvm.config
+tn 'a .mvn/jvm.config referencing ${MAVEN_PROJECTBASEDIR} on a safe path passes' \
+  jvm_passes '-XX:HeapDumpPath=${MAVEN_PROJECTBASEDIR}/h\n'
+# shellcheck disable=SC2016 # literal MAVEN_PROJECTBASEDIR reference in jvm.config
+tn 'a .mvn/jvm.config referencing $MAVEN_PROJECTBASEDIR on a safe path passes' \
+  jvm_passes '-XX:HeapDumpPath=$MAVEN_PROJECTBASEDIR/h\n'
+jvm_basedir_split() {
+  local dir
+  dir=$(mktemp -d "$work/p.XXXXXX")/'bad -version'
+  mkdir -p "$dir/.mvn"
+  printf '%s\n' "$1" >"$dir/.mvn/jvm.config"
+  cwd=$dir MAVEN_BASEDIR='' run 25 "$script"
+  [[ $rc == 1 && $err == *"refuses -version in .mvn/jvm.config: "* && ! -s $LOG ]]
+}
+# shellcheck disable=SC2016 # literal MAVEN_PROJECTBASEDIR reference in jvm.config
+tn 'a project path containing " -version" splits ${MAVEN_PROJECTBASEDIR} and is refused as -version' \
+  jvm_basedir_split '-XX:HeapDumpPath=${MAVEN_PROJECTBASEDIR}'
+# shellcheck disable=SC2016 # literal MAVEN_PROJECTBASEDIR reference in jvm.config
+tn 'a project path containing " -version" splits $MAVEN_PROJECTBASEDIR and is refused as -version' \
+  jvm_basedir_split '-XX:HeapDumpPath=$MAVEN_PROJECTBASEDIR'
+jvm_basedir_meta() {
+  local dir
+  dir=$(mktemp -d "$work/bad${1}dir.XXXXXX")
+  mkdir "$dir/.mvn"
+  printf '%s\n' "$2" >"$dir/.mvn/jvm.config"
+  if [[ -n $3 ]]; then
+    cwd=$dir MAVEN_BASEDIR='' run 25 "$script"
+    [[ $rc == 1 && $err == *"refuses a MAVEN_PROJECTBASEDIR reference in .mvn/jvm.config while the project path holds a sed metacharacter: "* && ! -s $LOG ]]
+  else
+    cwd=$dir MAVEN_BASEDIR='' argv_is yes '' compile
+  fi
+}
+# shellcheck disable=SC2016 # literal MAVEN_PROJECTBASEDIR references in jvm.config
+tn 'a project path containing | refuses ${MAVEN_PROJECTBASEDIR} in .mvn/jvm.config' \
+  jvm_basedir_meta '|' '-XX:HeapDumpPath=${MAVEN_PROJECTBASEDIR}/h' refuse
+# shellcheck disable=SC2016 # literal MAVEN_PROJECTBASEDIR reference in jvm.config
+tn 'a project path containing & refuses $MAVEN_PROJECTBASEDIR in .mvn/jvm.config' \
+  jvm_basedir_meta '&' '-XX:HeapDumpPath=$MAVEN_PROJECTBASEDIR/h' refuse
+tn 'a project path containing | passes when .mvn/jvm.config does not reference MAVEN_PROJECTBASEDIR' \
+  jvm_basedir_meta '|' '-Xmx1g' ''
+tn 'a project path containing & passes when .mvn/jvm.config does not reference MAVEN_PROJECTBASEDIR' \
+  jvm_basedir_meta '&' '-Xmx1g' ''
+for word in 'Ok.java' 'com.example.Main' '# comment' '# -version' '-cp . Main'; do
+  tn "a .mvn/jvm.config holding '$word' is refused as a bare argument" \
+    jvm_refused "$word" 'a bare argument'
+done
+tn "a trailing --add-exports at EOF in .mvn/jvm.config is refused" \
+  jvm_refused '--add-exports' 'a trailing option without its value'
+tn "a .mvn/jvm.config holding '--add-exports -Xmx1g' is refused as a module option without its value" \
+  jvm_refused '--add-exports -Xmx1g' 'a module option without its value'
+tn "a .mvn/jvm.config holding '--add-exports -version' is refused as -version" \
+  jvm_refused '--add-exports -version' '-version'
+jvm_basedir_label() {
+  mkjvmproj '-version\n'
+  MAVEN_BASEDIR=$proj run 25 "$script"
+  [[ $rc == 1 && $err == *"refuses -version in MAVEN_BASEDIR's .mvn/jvm.config: "* && ! -s $LOG ]]
+}
+tn "MAVEN_BASEDIR's .mvn/jvm.config is read and named as such" jvm_basedir_label
+jvm_parent_label() {
+  mkjvmproj '-version\n'
+  mkdir "$proj/sub"
+  cwd=$proj/sub MAVEN_BASEDIR='' run 25 "$script"
+  [[ $rc == 1 && $err == *"refuses -version in the .mvn/jvm.config of another directory: "* && ! -s $LOG ]]
+}
+tn "a parent directory's .mvn/jvm.config is read when the working directory has no .mvn/" jvm_parent_label
+jvm_shadowed() {
+  mkjvmproj '-version\n'
+  mkdir -p "$proj/sub/.mvn"
+  cwd=$proj/sub MAVEN_BASEDIR='' argv_is yes '' compile
+}
+tn "the working directory's own .mvn/ shadows a parent's .mvn/jvm.config" jvm_shadowed
+jvm_f_dir() {
+  mkjvmproj '-version\n'
+  touch "$proj/pom.xml"
+  MAVEN_BASEDIR='' run 25 "$script" "$1" "$proj${2:+/$2}" compile
+  [[ $rc == 1 && $err == *"refuses -version in the .mvn/jvm.config of another directory: "* && ! -s $LOG ]]
+}
+tn "-f DIR moves the .mvn/jvm.config lookup to DIR" jvm_f_dir -f
+tn "-f DIR/pom.xml moves the .mvn/jvm.config lookup to DIR" jvm_f_dir -f pom.xml
+tn "--file DIR moves the .mvn/jvm.config lookup to DIR" jvm_f_dir --file
+jvm_f_clean() {
+  mkjvmproj '-version\n'
+  local bad=$proj
+  mkjvmproj '\n'
+  cwd=$bad MAVEN_BASEDIR='' argv_is yes '' -f "$proj" compile
+}
+tn "-f to a project with a clean .mvn/jvm.config passes though the working directory's is bad" jvm_f_clean
+jvm_f_missing() {
+  mkjvmproj '-version\n'
+  cwd=$proj MAVEN_BASEDIR='' run 25 "$script" -f "$proj/none" compile
+  [[ $rc == 1 && $err == *"refuses -version in .mvn/jvm.config: "* && ! -s $LOG ]]
+}
+tn "a -f naming a missing file leaves the .mvn/jvm.config lookup at the working directory" jvm_f_missing
+jvm_empty_base() {
+  mkjvmproj '-version\n'
+  local bad=-d status=0
+  if [[ $1 == noaccess ]]; then bad=noaccess; fi
+  mkdir "$proj/$bad"
+  [[ $1 != noaccess ]] || chmod 000 "$proj/$bad"
+  cwd=$proj MAVEN_BASEDIR='' argv_is yes '' -f "$bad" compile || status=$?
+  [[ $1 != noaccess ]] || chmod 700 "$proj/$bad"
+  return "$status"
+}
+tn "a -f naming a directory called -d leaves raw_base empty, so cwd's bad .mvn/jvm.config is not read" jvm_empty_base dash
+if [[ $(id -u) == 0 ]]; then
+  echo "SKIP a -f naming a directory without search permission leaves raw_base empty for .mvn/jvm.config (running as root: mode 000 still enters)"
+else
+  tn "a -f naming a directory without search permission leaves raw_base empty, so cwd's bad .mvn/jvm.config is not read" jvm_empty_base noaccess
+fi
+jvm_symlinked_cwd() {
+  mkjvmproj '-version\n'
+  touch "$proj/pom.xml"
+  ln -s "$proj" "$proj.link"
+  cwd=$proj.link MAVEN_BASEDIR='' run 25 "$script" -f pom.xml compile
+  [[ $rc == 1 && $err == *"refuses -version in .mvn/jvm.config: "* && ! -s $LOG ]]
+}
+tn "a symlinked working directory's own .mvn/jvm.config is not labelled another directory" jvm_symlinked_cwd
+jvm_skipped() {
+  mkjvmproj ''
+  rm "$proj/.mvn/jvm.config"
+  case $1 in fifo) mkfifo "$proj/.mvn/jvm.config" ;; dir) mkdir "$proj/.mvn/jvm.config" ;; esac
+  cwd=$proj MAVEN_BASEDIR='' argv_is yes '' compile
+}
+tn "a FIFO at .mvn/jvm.config is skipped" jvm_skipped fifo
+tn "a directory at .mvn/jvm.config is skipped" jvm_skipped dir
+jvm_unreadable() {
+  mkjvmproj '-Xmx1g\n'
+  chmod 000 "$proj/.mvn/jvm.config"
+  cwd=$proj MAVEN_BASEDIR='' run 25 "$script"
+  chmod 600 "$proj/.mvn/jvm.config"
+  [[ $rc == 1 && $err == *"cannot read .mvn/jvm.config, which Maven would read."* && $err != *"$proj"* && ! -s $LOG ]]
+}
+if [[ $(id -u) == 0 ]]; then
+  echo "SKIP an unreadable .mvn/jvm.config is refused (running as root: mode 000 still reads)"
+else
+  tn "an unreadable .mvn/jvm.config is refused, its path not printed" jvm_unreadable
+fi
+jvm_passes_fixture() {
+  mkjvmproj ''
+  cp "$root/tests/fixtures/java-monolith/.mvn/jvm.config" "$proj/.mvn/jvm.config"
+  cwd=$proj MAVEN_BASEDIR='' argv_is yes '' compile
+}
+tn "java-monolith's .mvn/jvm.config passes" jvm_passes_fixture
+for opt in \
+  '--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED' \
+  '--add-reads java.base=ALL-UNNAMED' \
+  '--add-reads=java.base=ALL-UNNAMED' \
+  '--add-modules java.se' \
+  '--add-modules=java.se' \
+  '--limit-modules java.se' \
+  '--limit-modules=java.se' \
+  '--enable-native-access ALL-UNNAMED' \
+  '--enable-native-access=ALL-UNNAMED' \
+  '-Xmx1g -Dfile.encoding=UTF-8 -Dfoo=help -Dprop=[1,2) -Dfilter=*.xml -showversion --disable-@files'; do
+  tn "a .mvn/jvm.config holding '$opt' passes" jvm_passes "$opt\n"
+done
+tn "an empty .mvn/jvm.config passes" jvm_passes ''
+tn "a whitespace-only .mvn/jvm.config passes" jvm_passes '   \t\r\n'
 
 [[ $fails == 0 ]] || {
   echo "$fails case(s) failed"

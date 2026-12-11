@@ -14,8 +14,9 @@
 # release's bin/mvn, how it reads the ones launcher_inputs lists as screened, and the Java-side
 # facts launcher_inputs' harmless list and comment rest on (MAVEN_CONFIG, env.MAVEN_REPO_CENTRAL),
 # then raise `reviewed=` in tests/run.sh's launcher_inputs. Review scripts/lib/mvn_checked.sh
-# against the new release: its split of MAVEN_ARGS and its base directory lookup against bin/mvn,
-# its reading of .mvn/maven.config against MavenCli.cli, and its refused spellings (refused_name,
+# against the new release: its split of MAVEN_ARGS, its base directory lookup and its reading and
+# expansion of .mvn/jvm.config (concat_lines and unquoted $MAVEN_OPTS) against bin/mvn, its
+# reading of .mvn/maven.config against MavenCli.cli, and its refused spellings (refused_name,
 # scan_word's spellings of --, and tests/run.sh's acting_spellings and inert_spellings) against
 # CLIManager.parse, both in maven-embedder; then raise `reviewed=` in tests/run.sh's
 # launcher_reviewed.

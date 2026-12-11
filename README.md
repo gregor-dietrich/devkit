@@ -557,6 +557,18 @@ target with `ONLY` instead, and use `MAVEN_ARGS=--fail-at-end` to see every
 failing module in one run. A script that calls `MVN_CMD` passes such an option
 as its own argument.
 
+Every Maven call of the Java targets also now refuses, before Maven starts, a
+`.mvn/jvm.config` holding a JVM exit or main-class option (`-version`,
+`--dry-run`, `-jar`, `--module`, `--source`, `-Xlog:help` and the rest), an
+options file (`@argfile`, `-XX:VMOptionsFile=`, `-XX:Flags=`,
+`-Xoptionsfile=`), an agent (`-javaagent:`, `-agentpath:`, `-agentlib:`,
+`-Xrun`), a bare argument outside a module option's value (including `#`
+comments, which `bin/mvn` never stripped), a NUL byte, a backslash, or a glob
+character (`*`, `?`, `[`) outside a `-D` word. Inline any `@argfile` options
+directly into `.mvn/jvm.config` and remove any `#` comment lines; the required
+`jdk.compiler` `--add-exports` and `--add-opens` lines, `-Xmx` and `-D` system
+properties stay allowed.
+
 Every Java target now refuses a project path that contains a backslash,
 before Maven runs: the Java build read it as a path separator, so it
 compiled nothing, ran no test and still passed. Move such a checkout to a

@@ -1859,6 +1859,31 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `MVN_CMD` passes such an option that way. `--file` (`-f`) is not refused
   (#314).
 
+- `.mvn/jvm.config` may not hold a JVM option that ends `java` or replaces
+  Maven's main class before any goal runs, reads options from another file, or
+  loads an agent: every `exit_re` option listed under [Git hooks](#git-hooks)
+  (alone or followed by `=`), `--source`, `@argfile`, `-XX:VMOptionsFile=`,
+  `-XX:Flags=`, `-Xoptionsfile=`, `-javaagent:`, `-agentpath:`, `-agentlib:`,
+  `-Xrun`, and any non-`-D` `-...:help` or `-...=help` option (`-Xlog:help`,
+  `-XX:StartFlightRecording:help`). `scripts/lib/mvn_checked.sh` refuses each
+  before Maven starts, on every Maven call of the targets, naming the option
+  class and where it found the file, never the word, value or directory path.
+  It locates `.mvn/jvm.config` as Maven 3.10.2's `bin/mvn` does (`MAVEN_BASEDIR`
+  when non-empty, else the `find_maven_basedir` walk without falling back from
+  an empty base to the working directory), reads only a regular file or a link
+  to one, fails when it cannot read it, joins `\r` and `\n` to spaces without
+  stripping `#` lines, substitutes `${MAVEN_PROJECTBASEDIR}` and
+  `$MAVEN_PROJECTBASEDIR`, and splits on spaces and tabs. To match `bin/mvn`'s
+  `/bin/sh` `echo`, `sed` and unquoted `$MAVEN_OPTS` expansion fail-closed, it
+  also refuses NUL bytes, backslashes, glob characters (`*`, `?`, `[`) outside
+  `-D` words, a `$MAVEN_PROJECTBASEDIR` reference when the project path holds a
+  `sed` metacharacter (`|`, `&`, `\` or newline), a bare argument not
+  immediately following a space-taking module option (`--add-exports`,
+  `--add-opens`, `--add-reads`, `--add-modules`, `--limit-modules`,
+  `--enable-native-access`), and such an option left without a value at the end
+  of the file. `-D` system properties and the `jdk.compiler` `--add-exports` /
+  `--add-opens` lines stay allowed.
+
 - It commits the files the table above lists. `.mvn/jvm.config` carries
   the `jdk.compiler` `--add-exports` and `--add-opens` lines as devkit's
   `tests/fixtures/java-monolith/.mvn/jvm.config` lists them. The parent
@@ -2051,11 +2076,11 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     an empty `-D` in `scripts/lib/forced_args.sh` or an accepted risk here.
     #379 tracks the names planning and review named without measuring them;
     the snapshot's other rows are not classified.
-    Outside the claim are Maven's own options (refused where they weaken a
-    gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above;
-    `--file` is #314), dependency-check (see `make audit`) and the tools'
-    version properties (`-D<tool>.version`), accepted under
-    [Plugin checksums](#plugin-checksums).
+    Outside the claim are Maven's own options and `.mvn/jvm.config` JVM exit,
+    file and agent options (refused where they weaken a gate, by the bullets on
+    `MAVEN_ARGS`/`.mvn/maven.config` and `.mvn/jvm.config` above; `--file` is
+    #314), dependency-check (see `make audit`) and the tools' version properties
+    (`-D<tool>.version`), accepted under [Plugin checksums](#plugin-checksums).
 - Excluding generated sources is the consumer's: checkstyle
   `<sourceDirectories>`, PMD `<excludeRoots>`, the SpotBugs filter and
   `error-prone.extra.args`.
@@ -2324,10 +2349,10 @@ repository, fails the build with
   Maven: code in Maven's JVM can replace the resolver components that do
   the checking, so an unlisted core extension (`.mvn/extensions.xml`), a jar
   on `maven.ext.class.path` (set through any `-D`), a Java agent
-  (`-javaagent:` in a JVM options variable or `.mvn/jvm.config`), a build
-  extension or plugin the project adds, or a plugin the parent manages whose
-  version the project overrides with a literal `<version>` can defeat
-  verification of the listed tools too.
+  (`-javaagent:` in a JVM options variable; `MVN_CMD` refuses it in
+  `.mvn/jvm.config`), a build extension or plugin the project adds, or a
+  plugin the parent manages whose version the project overrides with a literal
+  `<version>` can defeat verification of the listed tools too.
 - A per-platform native, an artifact whose id ends in the platform it is
   built for and which a build resolves only for its own platform, through a
   profile the build machine's OS activates (brotli4j's `native-<os>-<arch>`),

@@ -2143,7 +2143,14 @@ case_jvm_screen_parity() { # the hook stays self-contained, so the two copies mu
   # does scripts/hooks.sh itself, at its top level.
   grep -qF "'$removal'" "$root/scripts/hooks.sh" && grep -qxF "$removal" "$root/scripts/hooks.sh" || return 1
   # Every listed helper was extracted: a name changed in both files drops out.
-  [[ $(grep -c '_re=' <<<"$a") == 4 && $(grep -cE '^(while IFS= read -r fn; |leftover=)' <<<"$a") == 2 && $(grep -cE '^[a-z_]+\(\) \{' <<<"$a") == "${#names[@]}" && $a == "$b" ]]
+  [[ $(grep -c '_re=' <<<"$a") == 4 && $(grep -cE '^(while IFS= read -r fn; |leftover=)' <<<"$a") == 2 && $(grep -cE '^[a-z_]+\(\) \{' <<<"$a") == "${#names[@]}" && $a == "$b" ]] || return 1
+  local gate_exit checked_exit gate_file checked_file
+  gate_exit=$(grep '^exit_re=' "$root/scripts/gate.sh") || return 1
+  checked_exit=$(grep '^exit_re=' "$root/scripts/lib/mvn_checked.sh") || return 1
+  [[ $gate_exit == exit_re=\'?*\' && $(grep -c '^exit_re=' <<<"$gate_exit") == 1 && $(grep -c '^exit_re=' <<<"$checked_exit") == 1 && $gate_exit == "$checked_exit" ]] || return 1
+  gate_file=$(sed -n "s/^file_re='\\([^']*\\)'$/\\1/p" "$root/scripts/gate.sh")
+  checked_file=$(sed -n "s/^jvm_file_re='\\([^']*\\)'$/\\1/p" "$root/scripts/lib/mvn_checked.sh")
+  [[ -n $gate_file && -n $checked_file && $(grep -c '^file_re=' "$root/scripts/gate.sh") == 1 && $(grep -c '^jvm_file_re=' "$root/scripts/lib/mvn_checked.sh") == 1 && $gate_file == "-D|$checked_file" ]]
 }
 case_status_override_copies() { # the status override of strictly_clean is held verbatim by the status reads that copy it
   local override spec
@@ -2712,7 +2719,7 @@ t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
-t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically" case_jvm_screen_parity
+t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and mvn_checked.sh's JVM options regexes match gate.sh's" case_jvm_screen_parity
 t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
 t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate removes an inherited shell function, exported or from BASH_ENV, that hides an untracked file, and no stage sees one; it records nothing under BASH_ENV or a function that stays" case_gate_functions
