@@ -104,17 +104,21 @@
 
          Checker-level (RegexpMultiline), so that calls wrapped across lines are caught.
          Keys on the logger field LOG and on Quarkus' static Log, whose methods
-         IllegalImport.QuarkusLogStatic keeps from being imported statically. Known limits: a
-         message held in a variable, or starting with a variable after the Throwable, is not
-         caught, nor are type arguments before the method name (LOG.<T>infof, #378), and
+         IllegalImport.QuarkusLogStatic keeps from being imported statically, also with type
+         arguments before the method name (LOG.<T>infof). Known limits: a message held in a
+         variable, or starting with a variable after the Throwable, is not caught, and
          LOG.infof(TEMPLATE, "a" + b) is reported although the concatenation is an argument.
          Accepted, as for LogMessageFormat: a line break between LOG and the dot gets past
-         it (the formatter's join_wrapped_lines rejoins it outside @formatter:off). -->
+         it (the formatter's join_wrapped_lines rejoins it outside @formatter:off), and so do
+         type arguments holding a line break, a semicolon, a slash or a hyphen (the last three
+         as for ConsoleOutput below; excluding line breaks keeps an unclosed < in a comment
+         from spanning onto a later line, and Error Prone's UnnecessaryTypeArgument fails
+         type arguments on non-generic methods at compile time). -->
     <module name="RegexpMultiline">
         <property name="id" value="RegexpMultiline.LogConcatenation" />
         <property name="fileExtensions" value="java" />
         <property name="format"
-            value="\b(?:LOG|Log)\.(?:(?:trace|debug|info|warn|error|fatal)f?\(\s*|logf?\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;|(?:(?:String|MessageFormat)\.)?format\())?(?:(?:(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;)\s*\+\s*)+[^&quot;\s]|[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\)|\[[^\]]*\])*\s*\+|(?:(?:String|MessageFormat)\.)?format\(|(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;|[A-Za-z_][A-Za-z0-9_.]*)\s*\.(?:formatted|concat)\()" />
+            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:trace|debug|info|warn|error|fatal)f?\(\s*|logf?\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;|(?:(?:String|MessageFormat)\.)?format\())?(?:(?:(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;)\s*\+\s*)+[^&quot;\s]|[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\)|\[[^\]]*\])*\s*\+|(?:(?:String|MessageFormat)\.)?format\(|(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;|[A-Za-z_][A-Za-z0-9_.]*)\s*\.(?:formatted|concat)\()" />
         <property name="message"
             value="Do not concatenate or pre-format a log message — use the *f methods (infof, debugf, …) with printf-style %s placeholders so the message template is preserved." />
     </module>
@@ -127,16 +131,16 @@
          joined by +. Reports any conversion but %s (with flags, width, precision or an argument
          index, %<s included), %n and %%. Known limits: a template held in a constant or a
          variable, or written as a text block, is not read, nor is one after a Throwable written as
-         a call with arguments or a new expression, in logf's FQCN overload, after type arguments
-         before the method name (#378), or after a line break before the dot (accepted, as in
-         LogConcatenation). A constant or call template followed by a literal holding %
-         (LOG.warnf(TEMPLATE, "95% full")) is reported, as is the Java-legal < after a flag
-         (%-<10s). -->
+         a call with arguments or a new expression, in logf's FQCN overload, or after a line break
+         before the dot or type arguments holding a line break, a semicolon, a slash or a hyphen
+         (accepted, as in LogConcatenation). A constant or call template followed by a literal
+         holding % (LOG.warnf(TEMPLATE, "95% full")) is reported, as is the Java-legal < after a
+         flag (%-<10s). -->
     <module name="RegexpMultiline">
         <property name="id" value="RegexpMultiline.LogPlaceholder" />
         <property name="fileExtensions" value="java" />
         <property name="format"
-            value="\b(?:LOG|Log)\.(?:(?:trace|debug|info|warn|error|fatal)f\(\s*|logf\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;))?(?:&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+&quot;\s*\+\s*)*&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[^sn%]" />
+            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:trace|debug|info|warn|error|fatal)f\(\s*|logf\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;))?(?:&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+&quot;\s*\+\s*)*&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[^sn%]" />
         <property name="message"
             value="Use only %s placeholders in a log template (and %n, %%): JBoss Logging formats any other conversion with the JVM''s default locale, so %d prints the server''s digits." />
     </module>

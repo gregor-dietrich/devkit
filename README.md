@@ -838,13 +838,15 @@ name or a member select, which the formatter removes except after
 `@formatter:off`.
 
 `RegexpSinglelineJava.SystemLogger`, `RegexpSinglelineJava.ConsoleOutput`,
-`RegexpSinglelineJava.LogMessageFormat`, `RegexpSinglelineJava.LocalDateNow`
-and `RegexpSinglelineJava.LocalDateTimeNow` now also report type arguments
-between the dot or `::` and the method name (`System::<Object>getLogger`,
+`RegexpSinglelineJava.LogMessageFormat`, `RegexpSinglelineJava.LocalDateNow`,
+`RegexpSinglelineJava.LocalDateTimeNow`, `RegexpMultiline.LogConcatenation` and
+`RegexpMultiline.LogPlaceholder` now also report type arguments between the dot
+or `::` and the method name (`System::<Object>getLogger`,
 `System.<Object>console()`, `IO.<Object>println(…)`,
 `Throwable::<Object>printStackTrace`, `LOG::<Object>infov`,
-`LocalDate::<Object>now`), which javac compiles although the methods are not
-generic. Drop the type arguments and follow the rule's message.
+`LocalDate::<Object>now`, `LOG.<Object>infof(…)`), which javac compiles
+although the methods are not generic. Drop the type arguments and follow the
+rule's message.
 
 `make audit` (Maven) hands dependency-check the name of the variable that
 holds the NVD key, `NVD_API_KEY`, instead of the key, so the Maven model, and

@@ -5,8 +5,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import org.jboss.logging.Logger;
 
 class ExplicitTypeArguments {
+
+  private static final Logger LOG = Logger.getLogger(ExplicitTypeArguments.class);
 
   List<String> empty() {
     return Collections.<String>emptyList();
@@ -22,5 +25,18 @@ class ExplicitTypeArguments {
 
   Consumer<PrintWriter> choice(final boolean flag) {
     return flag ? Objects::<PrintWriter>requireNonNull : w -> printStackTrace(w);
+  }
+
+  void validLogTemplate(final long n) {
+    LOG.<Object>infof("Imported %s rows", n);
+  }
+
+  void lambdaAfterLog() {
+    run(LOG.<Object>isTraceEnabled(), w -> infof("a" + w));
+  }
+
+  void commentBeforeComparison(final int a, final String y) {
+    // LOG.<x
+    foo(a > infof("a" + y));
   }
 }
