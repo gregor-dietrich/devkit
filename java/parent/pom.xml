@@ -353,17 +353,21 @@
                  NullAway); a module that must not compile them sets its own <skipMain> in the
                  plugin's configuration (docs/contract.md, Parent POM). -->
             <skipMain>false</skipMain>
-            <!-- Literals, each the plugin's own default: maven.compiler.failOnError and
-                 .showWarnings, from -D, .mvn/maven.config or a project property, do not let a
-                 failed or a warning compile pass. fork is pinned off because a forked javac
-                 runs whatever maven.compiler.executable names, so a wrapper dropping -Werror
-                 and Error Prone would pass; a project that forks javac sets its own <fork>
-                 in the plugin's configuration, and its own <executable> beside it, since a
-                 forked javac takes maven.compiler.executable from every route again
+            <!-- Literals, each the plugin's own default: maven.compiler.failOnError,
+                 .showWarnings, .useIncrementalCompilation and lastModGranularityMs, from -D,
+                 .mvn/maven.config or a project property, do not let a failed or a warning
+                 compile pass or let a stale target/ skip modified sources and their
+                 dependents. fork is pinned off because a forked javac runs whatever
+                 maven.compiler.executable names, so a wrapper dropping -Werror and Error
+                 Prone would pass; a project that forks javac sets its own <fork> in the
+                 plugin's configuration, and its own <executable> beside it, since a forked
+                 javac takes maven.compiler.executable from every route again
                  (docs/contract.md, Parent POM). -->
             <failOnError>true</failOnError>
             <showWarnings>true</showWarnings>
             <fork>false</fork>
+            <useIncrementalCompilation>true</useIncrementalCompilation>
+            <staleMillis>0</staleMillis>
             <parameters>true</parameters>
             <!-- A consumer that adds arguments or processor paths declares
                  combine.children="append" on the list; without it Maven merges the lists by
@@ -423,15 +427,28 @@
           <version>${surefire-plugin.version}</version>
           <configuration>
             <argLine>-Xshare:off -XX:+EnableDynamicAgentLoading @{argLine}</argLine>
-            <!-- Literals, so that disableXmlReport, excludesFile and includesFile, from -D,
-                 .mvn/maven.config or a project property, do not hide or drop a test. The two
-                 files are an empty list, devkit's java/config/empty-list.txt: an empty -D of
-                 either is read as the project directory ("Is a directory"), and a nonexistent
-                 file fails the build. A module that wants other values redeclares the plugin
-                 with its own <configuration> (docs/contract.md, Parent POM). -->
+            <!-- Literals, so that disableXmlReport, enableAssertions, excludesFile, includesFile
+                 and systemPropertiesFile, from -D, .mvn/maven.config or a project property, do
+                 not hide or drop a test, drop assertions, or inject properties into the test
+                 JVM. promoteUserPropertiesToSystemProperties has no user property; it is false,
+                 not its default, so that -D user properties are not copied into the test JVM's
+                 system properties (JUnit Platform parameters among them). The three files are
+                 an empty list, devkit's java/config/empty-list.txt: an empty -D of excludesFile
+                 or includesFile is read as the project directory ("Is a directory"), an empty
+                 -D of systemPropertiesFile emits a warning on every run, and a nonexistent
+                 systemPropertiesFile only warns, which -q hides. A module that wants other
+                 values redeclares the plugin with its own <configuration> (docs/contract.md,
+                 Parent POM). -->
             <disableXmlReport>false</disableXmlReport>
+            <enableAssertions>true</enableAssertions>
+            <!-- forkCount, the plugin's own default: -DforkCount=0 runs the tests inside
+                 Maven's JVM, where every -D that JVM gets is a system property JUnit Platform
+                 reads. A project that wants other forks sets it in its own <configuration>. -->
+            <forkCount>1</forkCount>
+            <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
             <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
             <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
+            <systemPropertiesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</systemPropertiesFile>
             <systemPropertyVariables>
               <!-- Quarkus logs through the JBoss LogManager. A project without it on the test
                    classpath gets a harmless ClassNotFoundException trace on stderr, after
@@ -440,6 +457,10 @@
               <!-- jacoco-maven-plugin writes the coverage report; quarkus-jacoco's own would show
                    0%. A project that wants it sets this to true in its own configuration. -->
               <quarkus.jacoco.report>false</quarkus.jacoco.report>
+              <!-- Keep Quarkus test runs quiet without relying on user-property promotion. A
+                   project that wants the output sets these to true in its own configuration. -->
+              <quarkus.log.console.enabled>false</quarkus.log.console.enabled>
+              <quarkus.log.file.enabled>false</quarkus.log.file.enabled>
               <maven.home>${maven.home}</maven.home>
             </systemPropertyVariables>
           </configuration>
@@ -460,10 +481,14 @@
             otherwise inherit only implicitly via the argLine property, and would lose
             silently the moment any explicit argLine is added here. -->
             <argLine>-Xshare:off -XX:+EnableDynamicAgentLoading @{argLine}</argLine>
-            <!-- Literals mirroring surefire's. -->
+            <!-- Literals mirroring surefire's, forkCount included. -->
             <disableXmlReport>false</disableXmlReport>
+            <enableAssertions>true</enableAssertions>
+            <forkCount>1</forkCount>
+            <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
             <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
             <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
+            <systemPropertiesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</systemPropertiesFile>
             <systemPropertyVariables>
               <!-- Where a Quarkus native build puts the runner that @QuarkusIntegrationTest
                    starts. -->
@@ -473,6 +498,10 @@
               <!-- jacoco-maven-plugin writes the coverage report; quarkus-jacoco's own would show
                    0%. A project that wants it sets this to true in its own configuration. -->
               <quarkus.jacoco.report>false</quarkus.jacoco.report>
+              <!-- Keep Quarkus test runs quiet without relying on user-property promotion. A
+                   project that wants the output sets these to true in its own configuration. -->
+              <quarkus.log.console.enabled>false</quarkus.log.console.enabled>
+              <quarkus.log.file.enabled>false</quarkus.log.file.enabled>
               <maven.home>${maven.home}</maven.home>
             </systemPropertyVariables>
           </configuration>
@@ -528,12 +557,18 @@
                      a previous run's THIRD-PARTY.txt is newer than the (flattened) project
                      file: a failed build then turns green on the next one that does not clean. -->
                 <force>true</force>
-                <!-- Literals, so that license.excludedScopes, .useMissingFile, .missingFile,
-                     .includedScopes, .excludedArtifacts, .licenseMergesFile and .overrideFile,
-                     from -D, .mvn/maven.config or a project property, do not weaken the gate; a
-                     module that wants other values redeclares the plugin with its own
-                     <configuration> inside add-third-party (docs/contract.md, Parent POM).
-                     excludedScopes and useMissingFile are the plugin's defaults.
+                <!-- Literals, so that license.excludedScopes, .useMissingFile,
+                     .useRepositoryMissingFiles, .missingFile, .includedScopes,
+                     .includeTransitiveDependencies, .excludeTransitiveDependencies,
+                     .includeOptional, .excludedArtifacts, .licenseMergesFile,
+                     .artifactFiltersUrl and .overrideFile, from -D, .mvn/maven.config or a
+                     project property, do not weaken the gate; a module that wants other values
+                     redeclares the plugin with its own <configuration> inside add-third-party
+                     (docs/contract.md, Parent POM).
+                     excludedScopes, useMissingFile, includeTransitiveDependencies,
+                     excludeTransitiveDependencies and includeOptional are the plugin's
+                     defaults, and useRepositoryMissingFiles keeps missing-file entries from
+                     repository artifacts from bypassing missing-license checks.
                      missingFile is the path the plugin reads whether useMissingFile is set or
                      not, and overrideFile the path it reads by default: pinning it makes
                      -Dlicense.overrideUrl fail ("You can't use both overrideFile and
@@ -542,13 +577,20 @@
                      either would exclude every dependency. licenseMergesFile is an empty list,
                      devkit's java/config/empty-list.txt, because an empty -D of it is read as the
                      project directory ("Is a directory") and a nonexistent file fails the build;
-                     pinning it makes -Dlicense.licenseMergesUrl fail the same way. -->
+                     pinning it makes -Dlicense.licenseMergesUrl fail the same way.
+                     artifactFiltersUrl uses the file:// URI to empty-list.txt, since an empty
+                     -D fails with "URI is not absolute". -->
                 <excludedScopes>system</excludedScopes>
                 <useMissingFile>false</useMissingFile>
+                <useRepositoryMissingFiles>false</useRepositoryMissingFiles>
                 <missingFile>${project.basedir}/src/license/THIRD-PARTY.properties</missingFile>
                 <includedScopes>compile,provided,runtime,test,system</includedScopes>
+                <includeTransitiveDependencies>true</includeTransitiveDependencies>
+                <excludeTransitiveDependencies>false</excludeTransitiveDependencies>
+                <includeOptional>true</includeOptional>
                 <excludedArtifacts>^$</excludedArtifacts>
                 <licenseMergesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</licenseMergesFile>
+                <artifactFiltersUrl>file://${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</artifactFiltersUrl>
                 <overrideFile>${project.basedir}/src/license/override-THIRD-PARTY.properties</overrideFile>
                 <!-- A literal: license.skipAddThirdParty, from -D, .mvn/maven.config or a
                      project property, does not switch the gate off; a module that must not run
@@ -695,6 +737,10 @@
             <failThreshold>Low</failThreshold>
             <maxAllowedViolations>0</maxAllowedViolations>
             <maxRank>20</maxRank>
+            <!-- Literal, the plugin's own default: spotbugs.outputXmlFilename, from -D,
+                 .mvn/maven.config or a project property, cannot be absolute or climb out with
+                 ../, which would make modules share one file under a parallel (-T) build. -->
+            <spotbugsXmlOutputFilename>spotbugsXml.xml</spotbugsXmlOutputFilename>
             <!-- find-sec-bugs' detectors, under the same threshold and filters. SpotBugs resolves
                  the jar through Maven's resolver, so java/checksums verifies it. A project adding a
                  detector of its own declares <plugins combine.children="append">: Maven merges by
@@ -802,15 +848,24 @@
                  (scripts/lib/mvn_checked.sh). -->
             <printFailingErrors>true</printFailingErrors>
             <!-- Literals, each the plugin's own default: pmd.failurePriority,
-                 pmd.maxAllowedViolations, minimumPriority and pmd.suppressMarker, from -D,
-                 .mvn/maven.config or a project property, do not weaken the gate. The
-                 marker is NOPMD, which devkit's Checkstyle bans in source; a module that wants
-                 other values redeclares the plugin with its own <configuration> (docs/contract.md,
-                 Parent POM). -->
+                 pmd.maxAllowedViolations, minimumPriority, pmd.suppressMarker,
+                 pmd.analysisCache, pmd.analysisCacheLocation and aggregate, from -D,
+                 .mvn/maven.config or a project property, do not weaken the gate or point the
+                 analysis cache outside target/. The marker is NOPMD, which devkit's
+                 Checkstyle bans in source; a module that wants other values redeclares the
+                 plugin with its own <configuration> (docs/contract.md, Parent POM). -->
             <failurePriority>5</failurePriority>
             <maxAllowedViolations>0</maxAllowedViolations>
             <minimumPriority>5</minimumPriority>
             <suppressMarker>NOPMD</suppressMarker>
+            <analysisCache>false</analysisCache>
+            <analysisCacheLocation>${project.build.directory}/pmd/pmd.cache</analysisCacheLocation>
+            <aggregate>false</aggregate>
+            <!-- Literal, the plugin's own default: pmd.rulesetsTargetDirectory, from -D,
+                 .mvn/maven.config or a project property, cannot be absolute or climb out with
+                 ../, which would make modules share one directory under a parallel (-T)
+                 build. -->
+            <rulesetsTargetDirectory>${project.build.directory}/pmd/rulesets</rulesetsTargetDirectory>
           </configuration>
           <executions>
             <execution>
@@ -883,16 +938,28 @@
                  (the default) still fails the build, naming the rule and the line. -->
             <includeTestSourceDirectory>true</includeTestSourceDirectory>
             <!-- Literals, each the plugin's own default: checkstyle.failOnViolation,
-                 .maxAllowedViolations, .violationSeverity and .includes, from -D,
-                 .mvn/maven.config or a project property, do not weaken the gate (an empty -D
-                 of includes would check no file at all, so it is pinned here and not forced
-                 empty by scripts/lib/forced_args.sh); a module that wants other values
-                 redeclares the plugin with its own <configuration> (docs/contract.md, Parent
-                 POM). -->
+                 .maxAllowedViolations, .violationSeverity, .includes, .includeResources,
+                 .includeTestResources, .resourceIncludes, .excludeGeneratedSources and
+                 .output.format, from -D, .mvn/maven.config or a project property, do not
+                 weaken the gate (an empty -D of includes would check no file at all, and an
+                 empty checkstyle.output.format otherwise leaves both executions passing with
+                 no output file, so they are pinned here and not forced empty by
+                 scripts/lib/forced_args.sh); a module that wants other values redeclares the
+                 plugin with its own <configuration> (docs/contract.md, Parent POM). -->
             <failOnViolation>true</failOnViolation>
             <maxAllowedViolations>0</maxAllowedViolations>
             <violationSeverity>error</violationSeverity>
             <includes>**\/*.java</includes>
+            <includeResources>true</includeResources>
+            <includeTestResources>true</includeTestResources>
+            <resourceIncludes>**/*.properties</resourceIncludes>
+            <excludeGeneratedSources>false</excludeGeneratedSources>
+            <outputFileFormat>xml</outputFileFormat>
+            <!-- Literal, the plugin's own default: checkstyle.output.file, from -D,
+                 .mvn/maven.config or a project property, cannot be absolute or climb out with
+                 ../, which would make modules share one file under a parallel (-T) build. The
+                 project execution sets its own outputFile. -->
+            <outputFile>${project.build.directory}/checkstyle-result.xml</outputFile>
           </configuration>
         </plugin>
         <plugin>

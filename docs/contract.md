@@ -1417,6 +1417,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     Vaadin parent later does not break);
   - the project's path contains `\`, which the Java build reads as a path
     separator, so it would compile nothing, run no test and still pass;
+  - the project's path contains `#`, `?` or `%`, which `license-maven-plugin`'s
+    `file://` `artifactFiltersUrl` URI built from the project directory would
+    truncate or misparse;
   - any project pom sets `devkit.spotbugs.filters` or `devkit.pmd.ruleset`,
     hooks of the derived parents, not override points (a `-D` on the command
     line, in `MAVEN_ARGS` or in `.mvn/maven.config` is not refused here, as for
@@ -1603,10 +1606,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 - It sets `project.build.sourceEncoding` and `project.reporting.outputEncoding`
   to `UTF-8`, the encoding the shared configs read; a project's own
   `<properties>` override them.
-- Surefire and failsafe set `quarkus.jacoco.report=false` in the test JVM:
-  jacoco-maven-plugin writes the coverage report, and quarkus-jacoco's own
-  would show 0%. A project that wants it back sets the property to `true` in
-  its own `<systemPropertyVariables>`.
+- Surefire and failsafe set `quarkus.jacoco.report=false`,
+  `quarkus.log.console.enabled=false` and `quarkus.log.file.enabled=false` in
+  the test JVM: jacoco-maven-plugin writes the coverage report (quarkus-jacoco's
+  own would show 0%), and Quarkus test runs stay quiet in every surefire and
+  failsafe run without relying on user-property promotion. A project that
+  wants any of them back sets it to `true` in its own
+  `<systemPropertyVariables>`.
 - It configures the compiler (`-Werror`, `-Xlint:all` minus `classfile`,
   Error Prone with NullAway; `@SuppressWarnings("serial")` or
   `("this-escape")` silences one site, and a module where the construct is
@@ -1966,7 +1972,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `force` (`true`, so that every build runs the license checks, not only the
   first after a clean), `failOnMissing`, `failOnBlacklist`, `skipAddThirdParty`,
   `excludedGroups` and `includedLicenses` (`add-third-party`, which also pins
-  the seven settings listed below; a project adds names to the allowlist as
+  the settings listed below; a project adds names to the allowlist as
   `<includedLicenses combine.children="append">` with one `<includedLicense>`
   per name, which replaces the parent's list
   without the attribute and belongs in the execution, as a plugin-level or
@@ -1998,30 +2004,63 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 - The gates' thresholds and selectors are literals too, so the user property
   of each of these parameters is ignored, whether set with `-D`, in
   `.mvn/maven.config` or as a project property. At plugin level, each the
-  plugin's own default, its widest setting or an empty list:
+  plugin's own default, its widest setting or an empty list (except
+  `promoteUserPropertiesToSystemProperties`, last below):
   - compiler: `failOnError` `true`, `showWarnings` `true`, `fork` `false` (a
-    forked javac runs whatever `maven.compiler.executable` names, so a
-    wrapper that drops `-Werror` and Error Prone would pass; a project that
-    forks javac sets `<fork>` and `<executable>` in its own compiler
-    configuration, since a forked javac takes `maven.compiler.executable` from
-    every route again);
+    forked javac runs whatever `maven.compiler.executable` names, so a wrapper
+    that drops `-Werror` and Error Prone would pass; a project that forks javac
+    sets `<fork>` and `<executable>` in its own compiler configuration, since a
+    forked javac takes `maven.compiler.executable` from every route again),
+    `useIncrementalCompilation` `true`, `staleMillis` `0` (user property
+    `lastModGranularityMs`; so a stale `target/` still recompiles modified
+    sources and their dependents);
   - Checkstyle: `failOnViolation` `true`, `maxAllowedViolations` `0`,
-    `violationSeverity` `error`, `includes` `**\/*.java`;
+    `violationSeverity` `error`, `includes` `**\/*.java`, `includeResources`
+    `true`, `includeTestResources` `true`, `resourceIncludes` `**/*.properties`,
+    `excludeGeneratedSources` `false`, `outputFileFormat` `xml` (an empty
+    `checkstyle.output.format` otherwise leaves both executions passing with no
+    output file), `outputFile`
+    `${project.build.directory}/checkstyle-result.xml` (the `project` execution
+    keeps its own; an absolute or `../` value could make modules share one file
+    under a parallel `-T` build);
   - SpotBugs: `failOnError` `true`, `failThreshold` `Low`,
-    `maxAllowedViolations` `0`, `maxRank` `20`;
+    `maxAllowedViolations` `0`, `maxRank` `20`, `spotbugsXmlOutputFilename`
+    `spotbugsXml.xml` (the user property is `spotbugs.outputXmlFilename`; an
+    absolute or `../` value could make modules share one file under `-T`);
   - PMD, which CPD shares: `failurePriority` `5`, `maxAllowedViolations` `0`,
-    `minimumPriority` `5`, `suppressMarker` `NOPMD`;
-  - surefire and failsafe: `disableXmlReport` `false`, and `excludesFile` and
-    `includesFile` both the empty file `java/config/empty-list.txt` of devkit
-    (an empty `-D` of them is read as the project directory and fails the
-    build, and a nonexistent file fails it too).
+    `minimumPriority` `5`, `suppressMarker` `NOPMD`, `analysisCache` `false`,
+    `analysisCacheLocation` `${project.build.directory}/pmd/pmd.cache`,
+    `aggregate` `false`, `rulesetsTargetDirectory`
+    `${project.build.directory}/pmd/rulesets` (an absolute or `../` value could
+    make modules share one directory under `-T`);
+  - surefire and failsafe: `disableXmlReport` `false`, `enableAssertions`
+    `true`, `forkCount` `1` (`-DforkCount=0` runs the tests inside Maven's JVM,
+    where every `-D` that JVM gets is a system property JUnit Platform reads;
+    a project that wants other forks sets `<forkCount>` in its own
+    configuration), and `excludesFile`, `includesFile` and
+    `systemPropertiesFile` all the empty file `java/config/empty-list.txt` of
+    devkit (an empty `-D` of `excludesFile` or `includesFile` fails the build
+    reading the project directory, and an empty `systemPropertiesFile` warns on
+    every run; a nonexistent `systemPropertiesFile` only warns, which `-q`
+    hides);
+  - `promoteUserPropertiesToSystemProperties`, which has no user property and
+    is `false` there, not its default, so that `-D` user properties in
+    `MAVEN_ARGS` or `.mvn/maven.config`, such as JUnit Platform configuration
+    parameters, are not copied into the test JVM's system properties; a module
+    that needs one forwards it in its own `<systemPropertyVariables>`.
 
   In license's `add-third-party` execution: `excludedScopes` `system`,
-  `useMissingFile` `false`, `missingFile`
+  `useMissingFile` `false`, `useRepositoryMissingFiles` `false` (so missing-file
+  entries from repository artifacts cannot bypass the missing-license checks),
+  `missingFile`
   `${project.basedir}/src/license/THIRD-PARTY.properties`, `includedScopes`
   `compile,provided,runtime,test,system`, `excludedArtifacts` `^$` (an empty
-  value of either of these two excludes every dependency), `licenseMergesFile`
-  the empty file `java/config/empty-list.txt`, and `overrideFile`
+  value of either of these two excludes every dependency),
+  `includeTransitiveDependencies` `true`, `excludeTransitiveDependencies`
+  `false`, `includeOptional` `true`, `licenseMergesFile` the empty file
+  `java/config/empty-list.txt`, `artifactFiltersUrl` that same file as a
+  `file://` URI (an empty `-D` fails with `URI is not absolute`), and
+  `overrideFile`
   `${project.basedir}/src/license/override-THIRD-PARTY.properties`, the path
   the plugin reads by default; in JaCoCo's `check` execution: `haltOnFailure`
   `true`. A plugin-level value of one of these is ignored. A module that must
@@ -2056,18 +2095,27 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   to pin (their default is unset), so a `MAVEN_ARGS`, `.mvn/maven.config` or
   project value of one is ignored there; the list is in
   `scripts/lib/forced_args.sh`:
-  - `make lint`: `checkstyle.excludes`, `checkstyle.violation.ignore`,
-    `checkstyle.suppressions.location`, `spotbugs.onlyAnalyze`,
-    `spotbugs.visitors`, `spotbugs.omitVisitors`, `spotbugs.chooseVisitors`,
-    `spotbugs.includeFilterFile`, `spotbugs.includeFilterFiles`,
-    `spotbugs.excludeFilterFiles`, `pmd.excludeFromFailureFile` and
-    `spotlessFiles`;
+  - `make lint`: `checkstyle.excludes`, `checkstyle.resourceExcludes`,
+    `checkstyle.violation.ignore`, `checkstyle.suppressions.location`,
+    `spotbugs.onlyAnalyze`, `spotbugs.visitors`, `spotbugs.omitVisitors`,
+    `spotbugs.chooseVisitors`, `spotbugs.includeFilterFile`,
+    `spotbugs.includeFilterFiles`, `spotbugs.excludeFilterFiles`,
+    `spotbugs.excludeBugsFile`, `spotbugs.excludeBugsFiles`,
+    `spotbugs.userPrefs`, `spotbugs.jvmArgs`, `spotbugs.pluginList`,
+    `pmd.excludeFromFailureFile` and `spotlessFiles`;
   - `make test` and `make coverage`, those and `test`, `it.test`, `groups`,
-    `excludedGroups`, `surefire.excludes`, `surefire.includes`,
+    `excludedGroups`, `jvm`, `maven.test.additionalClasspath` (whose `-D`
+    beats a module's own `<additionalClasspathElements>`, so these targets
+    ignore that setting: a module that needs more on its test classpath adds a
+    test-scoped dependency), `surefire.excludes`, `surefire.includes`,
     `failsafe.excludes`, `failsafe.includes`, `surefire.excludeJUnit5Engines`,
     `failsafe.excludeJUnit5Engines`, `surefire.includeJUnit5Engines`,
     `failsafe.includeJUnit5Engines`, `license.includedGroups`,
-    `license.includedArtifacts` and `license.excludedTypes`.
+    `license.includedArtifacts`, `license.excludedTypes`,
+    `license.missingLicensesFileArtifact`, `maven.surefire.debug` and
+    `maven.failsafe.debug` (surefire and failsafe append any value but `true`
+    to the forked test JVM's command line, so a `-D` there would reach JUnit
+    Platform).
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it reads
@@ -2119,27 +2167,50 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   - The hooks' pair of executions refuses a value that is not the derived
     parents', but a `-D` can still apply devkit's own Vaadin relaxations
     reactor-wide, to a module that is not a Vaadin one.
-  - The claim covers the names listed above.
-    `tests/gate_properties.txt` records every user property of the gate goals
-    (compiler, surefire, failsafe, JaCoCo, Checkstyle, SpotBugs, PMD, Spotless,
-    license and enforcer) with each parameter's name, and the java part of
-    `tests/run.sh` fails when a plugin bump adds, removes, renames or
-    re-defaults one, until the snapshot is regenerated; the failure names the
-    rows and asks that each be classified: a literal in `java/parent/pom.xml`,
-    an empty `-D` in `scripts/lib/forced_args.sh` or an accepted risk here.
-    #379 tracks the names planning and review named without measuring them;
-    the snapshot's other rows are not classified.
-    Outside the claim are Maven's own options (refused where they weaken a
-    gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above; `--file`
-    is #314), JVM options (the bullet on `.mvn/jvm.config` above refuses the
-    ones it lists, and that list is a denylist: archive and restore options
-    are unmeasured, #404, and `-XX:OnError` and `-XX:OnOutOfMemoryError` pass,
-    #400; a JVM options variable can still carry them, #396), dependency-check
-    (see `make audit`) and the tools' version properties
-    (`-D<tool>.version`), accepted under [Plugin checksums](#plugin-checksums).
+  - `argLine` in surefire and failsafe: the parent's literal `<argLine>` blocks
+    `-DargLine` from `MAVEN_ARGS` and `.mvn/maven.config`, but keeps
+    `@{argLine}` for JaCoCo's agent, so a consumer pom's
+    `<properties><argLine>` still reaches the test JVM. That edit sits in a
+    reviewed pom beside `<configuration><argLine>`, and changing JaCoCo's
+    `propertyName` would break every consumer following the `@{argLine}`
+    contract above.
+- Classified as not weakening a gate while #379 was worked (neither pinned
+  nor forced; no regression case repeats the classification):
+  `maven.test.additionalClasspathDependencies`, `surefire.suiteXmlFiles` and
+  `failsafe.suiteXmlFiles` fail closed on property values (the suite files
+  only while the test classpath has no TestNG); `surefire.skipAfterFailureCount`
+  and `failsafe.skipAfterFailureCount` truncate a failing run without turning
+  it green; and `checkstyle.suppression.expression`,
+  `checkstyle.output.rules.file`, PMD's `format` and SpotBugs'
+  `spotbugs.noClassOk` leave every gate enforcing.
+- Accepted, and left unforced because its `-D` beats a module's own
+  `<classpathDependencyExcludes>`: `maven.test.dependency.excludes`. Measured:
+  excluding the JUnit engine still runs the tests (`tests/run.sh`'s java part
+  repeats it), and excluding a dependency the tests use fails them. Not
+  measured: excluding a test dependency whose resources make the tests
+  stricter.
+- The claim covers the names listed above.
+  `tests/gate_properties.txt` records every user property of the gate goals
+  (compiler, surefire, failsafe, JaCoCo, Checkstyle, SpotBugs, PMD, Spotless,
+  license and enforcer) with each parameter's name, and the java part of
+  `tests/run.sh` fails when a plugin bump adds, removes, renames or
+  re-defaults one, until the snapshot is regenerated; the failure names the
+  rows and asks that each be classified: a literal in `java/parent/pom.xml`,
+  an empty `-D` in `scripts/lib/forced_args.sh` or an accepted risk here.
+  The snapshot's other rows are not classified; #395 tracks
+  classifying them.
+  Outside the claim are Maven's own options (refused where they weaken a
+  gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above; `--file`
+  is #314), JVM options (the bullet on `.mvn/jvm.config` above refuses the
+  ones it lists, and that list is a denylist: archive and restore options
+  are unmeasured, #404, and `-XX:OnError` and `-XX:OnOutOfMemoryError` pass,
+  #400; a JVM options variable can still carry them, #396), dependency-check
+  (see `make audit`) and the tools' version properties (`-D<tool>.version`),
+  accepted under [Plugin checksums](#plugin-checksums).
 - Excluding generated sources is the consumer's: checkstyle
-  `<sourceDirectories>`, PMD `<excludeRoots>`, the SpotBugs filter and
-  `error-prone.extra.args`.
+  `<sourceDirectories>` or, in the plugin's configuration,
+  `<excludeGeneratedSources>true</excludeGeneratedSources>`, PMD
+  `<excludeRoots>`, the SpotBugs filter and `error-prone.extra.args`.
 - The property names above and the execution ids are contract: a renamed
   one silently ignores a consumer's override. The ids are `prepare-agent`,
   `report` and `check` (JaCoCo), `pmd-check` and `cpd-check` (PMD),

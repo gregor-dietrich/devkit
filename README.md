@@ -553,6 +553,41 @@ Vaadin parent's fails at `validate`, and so does a value of
 `pmd.extraAssertMethodNames` holding anything but ASCII letters, digits, `_`,
 `$`, commas and white space: a method name with any other character fails too.
 
+Surefire and failsafe now pin `promoteUserPropertiesToSystemProperties` to
+`false`, so `-D` user properties passed via `MAVEN_ARGS`, `.mvn/maven.config`
+or a bare `mvn test` are no longer promoted into the test JVM's system
+properties. `make test` and `make coverage` also pass an empty
+`-Dmaven.surefire.debug=` and `-Dmaven.failsafe.debug=`, and both plugins pin
+`forkCount` to `1`, so a `-D` user property no longer reaches the test JVM by
+promotion, through those two properties (which append any value but `true` to
+the forked JVM's command line) or in-process under `-DforkCount=0`: a JUnit
+Platform parameter such as `junit.jupiter.conditions.deactivate` is closed on
+each of these routes. A `junit-platform.properties` in the test resources is
+the project's own code and still applies, and so does a pom's
+`<properties><argLine>` (docs/contract.md, Parent POM). A module whose tests
+read a `-D` property forwards it explicitly in its own
+`<systemPropertyVariables>` (or re-enables
+`<promoteUserPropertiesToSystemProperties>true</…>` in its pom). A project
+that sets `forkCount`, `maven.surefire.debug` or `maven.failsafe.debug`
+by any route moves it into the plugin's `<configuration>` (`<forkCount>`,
+`<debugForkedProcess>`). The parent also pins Checkstyle's `outputFile`,
+SpotBugs' `spotbugsXmlOutputFilename` and PMD's `rulesetsTargetDirectory` to
+their defaults, so a project that sets `checkstyle.output.file`,
+`spotbugs.outputXmlFilename` or `pmd.rulesetsTargetDirectory` moves it into
+the plugin's `<configuration>` too. `make test` and `make coverage` also pass
+an empty `-Dmaven.test.additionalClasspath=`, which overrides a module's own
+`<additionalClasspathElements>`: such a module adds a test-scoped dependency
+instead.
+Quarkus' `quarkus.log.console.enabled=false` and
+`quarkus.log.file.enabled=false` moved from `make test` and `make coverage`
+into the parent's `<systemPropertyVariables>`, so bare `mvn test` inherits them
+too unless overridden there. A module that opts into license's
+`<useMissingFile>true</useMissingFile>` and wants repository missing files now
+sets `<useRepositoryMissingFiles>true</useRepositoryMissingFiles>` beside it in
+`add-third-party`. Every Java target also refuses a project path containing
+`#`, `?` or `%` (`license-maven-plugin`'s `artifactFiltersUrl` is a `file://`
+URI built from it). Move such a checkout to a path without one.
+
 A script that calls `MVN_CMD` can no longer set the resolver's
 trusted-checksums keys or `devkit.jdk.range` with its own arguments: the
 wrapper's now come last and win. Drop any such argument it passes. `MVN_CMD`

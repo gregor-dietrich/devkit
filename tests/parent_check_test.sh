@@ -1152,6 +1152,13 @@ proj="$work/q\"x" expect "a project path with '\"' fails" 14 "the project path $
 proj="$work/bs\\x" project "$(parent)$own"
 proj="$work/bs\\x" expect "a project path with '\\' fails, as the Java build would read it as a path separator" 14 \
   "the project path $work/bs\\x contains '\\'"
+proj="$work/hash#x" project "$(parent)$own"
+proj="$work/hash#x" expect "a project path with '#' fails, as license's file:// URI would truncate it" 14 \
+  "the project path $work/hash#x contains '#'"
+proj="$work/q?x" project "$(parent)$own"
+proj="$work/q?x" expect "a project path with '?' fails" 14 "the project path $work/q?x contains '?'"
+proj="$work/pct%x" project "$(parent)$own"
+proj="$work/pct%x" expect "a project path with '%' fails" 14 "the project path $work/pct%x contains '%'"
 project "$(parent)$own<profiles><profile><id>p</id>$hook</profile></profiles>"
 expect "a root profile setting devkit.pmd.ruleset fails" 14 \
   "<devkit.pmd.ruleset> in pom.xml is a hook of devkit's derived parents, not an override point; remove it." "$dk"

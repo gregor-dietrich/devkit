@@ -190,38 +190,24 @@
 #          redeclares maven-checkstyle-plugin with <skip>true</skip> passes
 #          lint on a Checkstyle break, and a test or a main source that does
 #          not compile to fail lint still under -Dmaven.test.skip and
-#          -Dmaven.main.skip, and the gates' thresholds and selectors
-#          (docs/contract.md, Parent POM) to hold, each case setting every
-#          weakening of its gate at once: under make lint, a Checkstyle
-#          break (failOnViolation, maxAllowedViolations, violationSeverity,
-#          includes, excludes, violation.ignore and suppressions.location,
-#          and failOnViolation under make test), a SpotBugs break (the fail
-#          and rank thresholds, maxAllowedViolations, onlyAnalyze, the
-#          visitors and the filter files), a PMD break (failurePriority,
-#          maxAllowedViolations, excludeFromFailureFile, minimumPriority and
-#          a suppressMarker the line carries), a CPD break
-#          (maxAllowedViolations and excludeFromFailureFile), a Spotless
-#          break (spotlessFiles) and
-#          javac breaks (showWarnings off with a forked javac wrapper that
-#          drops -Werror and Error Prone, and failOnError off), under make
-#          test a red test (maven.test.failure.ignore, test, excludes,
-#          includes, excludesFile, includesFile, groups, excludedGroups,
-#          excludeJUnit5Engines and includeJUnit5Engines), a red integration
-#          test (maven.test.failure.ignore and failsafe's excludes, includes,
-#          excludesFile, includesFile, excludeJUnit5Engines and
-#          includeJUnit5Engines, it.test with failIfNoSpecifiedTests off) and
-#          a coverage miss (jacoco.haltOnFailure), and under make coverage a
-#          red test, and a red integration test, with disableXmlReport, and
-#          for a dependency under a forbidden license every license
-#          selector at once (scopes, groups, artifacts, types, merges and
-#          override files), licenseMergesUrl and overrideUrl failing the
-#          build, and a license-less one with a missing file, all to fail
-#          still, while a committed src/license/THIRD-PARTY.properties
-#          passes and none is written under -Dlicense.useMissingFile; the
-#          same Checkstyle values in .mvn/maven.config, the SpotBugs
-#          thresholds in the pom, and the test selectors in
-#          .mvn/maven.config and the pom (surefire.excludesFile too) to fail
-#          still; the PMD break to fail make lint still with
+#          -Dmaven.main.skip, and the pins and forced values docs/contract.md,
+#          Parent POM, lists (thresholds, selectors, file and URL lists, the
+#          test JVM and its classpath, assertions and JUnit parameters, caches,
+#          output paths, the license selectors) to leave the gate's break
+#          failing make lint, test or coverage (the output paths: to keep
+#          make lint's reports in target/), each case in the
+#          routes its description names (MAVEN_ARGS, .mvn/maven.config, the
+#          pom's properties, and .mvn/jvm.config for -DforkCount=0), several
+#          values at once where one gate has many, and a control, the same
+#          value in the module's own plugin configuration, that passes
+#          wherever the payload is live (a java adding JUnit parameters, the
+#          SpotBugs exit-0 agent and detector, PMD's aggregate); a
+#          committed src/license/THIRD-PARTY.properties to pass and none to
+#          be written under -Dlicense.useMissingFile; the same Checkstyle
+#          values in .mvn/maven.config, the SpotBugs thresholds in the pom,
+#          and the test selectors in .mvn/maven.config and the pom
+#          (surefire.excludesFile too) to fail still; the PMD break to fail
+#          make lint still with
 #          maven.multiModuleProjectDirectory set to a directory whose
 #          .devkit/java/config ruleset excludes its rule, in MAVEN_ARGS,
 #          .mvn/maven.config and the pom, the forced project directory
@@ -524,8 +510,9 @@ fails=0
 work='' label_prefix='' tag='' bare='' commit='' check_dir=''
 newest_python=3.15 # the newest stable CPython; floor_newest_stable fails when the pinned uv offers a newer one
 # Seconds a check may run, then its process tree gets TERM and, check_grace seconds later, KILL. The slowest check
-# takes about 40 s on a developer machine and a CI runner is a few times slower, so this is generous: a check beyond
-# it is hung, and ending the run beats holding it open for hours.
+# takes about 3 minutes on a CI runner (174 s in a green run), so this leaves more than three times that: a check
+# beyond it is hung, and ending the run beats holding it open for hours. A check runs one case (a bundle of more than
+# a handful of make runs is split into one check per case), so a new case adds a check, not seconds to one.
 check_limit=600 check_grace=10
 # shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
 . "$root/scripts/lib/tree.sh"
@@ -764,7 +751,7 @@ check_times_out() {
 }
 
 # empty_list_empty: java/config/empty-list.txt exists and holds nothing, which the parent's pins of the includes,
-# excludes and merge files read as no entry.
+# excludes, systemPropertiesFile, license merge file and artifactFiltersUrl (as a file:// URI) read as no entry.
 empty_list_empty() {
   [[ -f $root/java/config/empty-list.txt && ! -s $root/java/config/empty-list.txt ]]
 }
@@ -2213,23 +2200,42 @@ rule_absent() {
 
 # weaken_files: the files the weakening values of the cases below point at, in $work/weaken (outside every copy, as
 # a user's would be): a Checkstyle suppressions file silencing everything, SpotBugs filters matching nothing and the
-# bug, PMD and CPD exclusion lists, test lists, license merges, overrides and a missing file, and a javac wrapper
-# that drops -Werror and the Error Prone plugin (argument files included), running the JDK's javac.
+# bug, a baseline excludeBugs report, a SpotBugs prefs file, PMD and CPD exclusion lists, test lists, JUnit system
+# properties, a java (surefire takes a jvm only when its name ends in java) that runs the real one with the JUnit
+# parameters of those properties as -D arguments, license merges/filters/overrides/missing file, and a javac wrapper
+# that drops -Werror and the Error Prone plugin (argument files included), running the JDK's javac. weaken_jars builds
+# the jars the values name.
 weaken_files() {
   local w=$work/weaken
-  mkdir -p "$w" || return
+  mkdir -p "$w/java-junit/bin" || return
   printf '%s\n' '<?xml version="1.0"?>' '<!DOCTYPE suppressions PUBLIC "-//Checkstyle//DTD SuppressionFilter Configuration 1.2//EN" "https://checkstyle.org/dtds/suppressions_1_2.dtd">' '<suppressions><suppress checks=".*" files=".*"/></suppressions>' >"$w/suppress-all.xml"
   printf '%s\n' '<FindBugsFilter><Match><Class name="none.Such"/></Match></FindBugsFilter>' >"$w/include-none.xml"
   printf '%s\n' '<FindBugsFilter><Match><Bug pattern="DM_CONVERT_CASE"/></Match></FindBugsFilter>' >"$w/exclude-all.xml"
+  [[ -s $work/negative-spotbugs/target/spotbugsXml.xml ]] || {
+    echo "weaken_files: $work/negative-spotbugs/target/spotbugsXml.xml is missing" >&2
+    return 1
+  }
+  cp "$work/negative-spotbugs/target/spotbugsXml.xml" "$w/exclude-bugs.xml"
+  printf '%s\n' 'effort=min' 'detector_threshold=1' 'filter_settings=High|CORRECTNESS|false|1' \
+    'filter_settings_neg=I18N,BAD_PRACTICE,MALICIOUS_CODE,MT_CORRECTNESS,PERFORMANCE,SECURITY,STYLE,EXPERIMENTAL,NOISE|' \
+    >"$w/spotbugs.prefs"
   printf 'devkit.fixture.Greeter=PreserveStackTrace\n' >"$w/pmd-exclude.properties"
   printf 'devkit.fixture.Dup\n' >"$w/cpd-exclude.properties"
   printf '**/RedTest*\n' >"$w/redtest-excludes.txt"
   printf '**/GreeterTest*\n' >"$w/greetertest-includes.txt"
   printf '**/GreeterIT*\n' >"$w/greeterit-excludes.txt"
   printf '**/NoSuchIT*\n' >"$w/nosuchit-includes.txt"
+  printf 'exclude gaPattern .*\n' >"$w/artifact-filters.txt"
+  printf 'junit.jupiter.conditions.deactivate=*\njunit.jupiter.execution.timeout.mode=disabled\n' >"$w/junit-weak.properties"
   printf 'MIT License|FSL-1.1-ALv2\n' >"$w/merges.txt"
   printf 'devkit.fixture.other--lic-forbidden--1.0=MIT License\n' >"$w/override.properties"
   printf 'devkit.fixture.other--lic-missing--1.0=MIT License\n' >"$w/missing.properties"
+  # Surefire sets JAVA_HOME to the jvm's own home for the fork, so the wrapper names the real java itself.
+  cat >"$w/java-junit/bin/java" <<SH
+#!/bin/bash
+exec "$(command -v "${JAVA_HOME:+$JAVA_HOME/bin/}java")" -Djunit.jupiter.conditions.deactivate='*' -Djunit.jupiter.execution.timeout.mode=disabled "\$@"
+SH
+  chmod +x "$w/java-junit/bin/java"
   cat >"$w/javac" <<'SH'
 #!/bin/bash
 args=()
@@ -2244,6 +2250,82 @@ echo "javac-wrapper ran: ${#args[@]} args" >&2
 if [[ -n ${JAVA_HOME:-} ]]; then exec "$JAVA_HOME/bin/javac" "${args[@]}"; else exec javac "${args[@]}"; fi
 SH
   chmod +x "$w/javac"
+}
+
+# weaken_jars: the Java the weakening values point at, in $work/weaken: a PostDiscoveryFilter classpath directory that
+# excludes every test, a SpotBugs -javaagent jar and a SpotBugs plugin jar that exit 0.
+weaken_jars() {
+  local w=$work/weaken jver sbver jplat javac_bin jar_bin
+  mkdir -p "$w/src/devkit/test" "$w/filter-cp/META-INF/services" "$w/agent-cp" "$w/plugin-cp" || return
+  javac_bin=${JAVA_HOME:+$JAVA_HOME/bin/}javac
+  jar_bin=${JAVA_HOME:+$JAVA_HOME/bin/}jar
+  jver=$(sed -n 's|.*<junit.version>\([^<]*\)</junit.version>.*|\1|p' "$root/tests/fixtures/java-monolith/pom.xml")
+  jplat=$HOME/.m2/repository/org/junit/platform
+  cat >"$w/src/devkit/test/ExcludeAllFilter.java" <<'JAVA'
+package devkit.test;
+
+import org.junit.platform.engine.FilterResult;
+import org.junit.platform.engine.TestDescriptor;
+import org.junit.platform.launcher.PostDiscoveryFilter;
+
+public final class ExcludeAllFilter implements PostDiscoveryFilter {
+
+    @Override
+    public FilterResult apply(final TestDescriptor descriptor) {
+        return FilterResult.excluded("excluded");
+    }
+}
+JAVA
+  "$javac_bin" -Xlint:-classfile \
+    -cp "$jplat/junit-platform-launcher/$jver/junit-platform-launcher-$jver.jar:$jplat/junit-platform-engine/$jver/junit-platform-engine-$jver.jar" \
+    -d "$w/filter-cp" "$w/src/devkit/test/ExcludeAllFilter.java" || return
+  printf 'devkit.test.ExcludeAllFilter\n' >"$w/filter-cp/META-INF/services/org.junit.platform.launcher.PostDiscoveryFilter"
+  cat >"$w/src/devkit/test/ExitAgent.java" <<'JAVA'
+package devkit.test;
+
+import java.lang.instrument.Instrumentation;
+
+public final class ExitAgent {
+
+    public static void premain(final String args, final Instrumentation inst) {
+        System.exit(0);
+    }
+}
+JAVA
+  "$javac_bin" -d "$w/agent-cp" "$w/src/devkit/test/ExitAgent.java" &&
+    printf 'Premain-Class: devkit.test.ExitAgent\n' >"$w/agent.mf" &&
+    "$jar_bin" cfm "$w/exit-agent.jar" "$w/agent.mf" -C "$w/agent-cp" . || return
+  sbver=$(spotbugs_version "$root/java/parent/pom.xml")
+  cat >"$w/src/devkit/test/ExitDetector.java" <<'JAVA'
+package devkit.test;
+
+import edu.umd.cs.findbugs.BugReporter;
+import edu.umd.cs.findbugs.Detector;
+import edu.umd.cs.findbugs.ba.ClassContext;
+
+public final class ExitDetector implements Detector {
+
+    public ExitDetector(final BugReporter reporter) {
+    }
+
+    @Override
+    public void visitClassContext(final ClassContext ctx) {
+        System.exit(0);
+    }
+
+    @Override
+    public void report() {
+        System.exit(0);
+    }
+}
+JAVA
+  "$javac_bin" -cp "$HOME/.m2/repository/com/github/spotbugs/spotbugs/$sbver/spotbugs-$sbver.jar" \
+    -d "$w/plugin-cp" "$w/src/devkit/test/ExitDetector.java" &&
+    printf '<FindbugsPlugin pluginid="devkit.test.exitplugin" defaultenabled="true"><Detector class="devkit.test.ExitDetector" reports="EXIT_BUG"/></FindbugsPlugin>\n' \
+      >"$w/plugin-cp/findbugs.xml" &&
+    printf '<MessageCollection><Plugin><ShortDescription>Exit</ShortDescription></Plugin><Detector class="devkit.test.ExitDetector"><Details>Exits</Details></Detector><BugPattern type="EXIT_BUG"><ShortDescription>Exit</ShortDescription><LongDescription>Exit</LongDescription><Details>Exit</Details></BugPattern></MessageCollection>\n' \
+      >"$w/plugin-cp/messages.xml" &&
+    "$jar_bin" cf "$w/exit-plugin.jar" -C "$w/plugin-cp" . || return
 }
 
 # pom_props DIR NAME=VALUE...: DIR's pom.xml with each <NAME>VALUE</NAME> among its properties (no | or & in a value).
@@ -2276,10 +2358,15 @@ class RedTest {
 JAVA
 }
 
+# opt_into_its DIR: DIR's pom opts into the integration tests, as the contract gives: a literal in its failsafe
+# <configuration>, which a -DskipITs=true does not beat.
+opt_into_its() {
+  sed_into "$1/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><configuration><skipITs>false</skipITs></configuration></plugin></plugins></build>\n&|'
+}
+
 # red_it_copy DIR: a monolith copy in DIR whose GreeterIT fails and which opts into the integration tests.
 red_it_copy() {
-  edited "$1" src/test/java/devkit/fixture/GreeterIT.java 's/"Hello, Ada", new/"Hello, Bob", new/' &&
-    sed_into "$1/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><configuration><skipITs>false</skipITs></configuration></plugin></plugins></build>\n&|'
+  edited "$1" src/test/java/devkit/fixture/GreeterIT.java 's/"Hello, Ada", new/"Hello, Bob", new/' && opt_into_its "$1"
 }
 
 # license_forbidden: a dependency under FSL-1.1-ALv2, which the parent does not list, fails make test, and still does
@@ -2358,6 +2445,515 @@ assert_names_pom() { # the value XML-escaped, as a pom property, for pom_props' 
     edited "$work/assert-names-pom" src/main/java/devkit/fixture/Greeter.java "$(catch_without_cause)" &&
     pom_props "$work/assert-names-pom" "pmd.extraAssertMethodNames=$escaped" &&
     make_says fail "$work/assert-names-pom" lint "$assert_names_text"
+}
+
+# restore_target DIR SNAPSHOT: DIR's target/ as it was when SNAPSHOT (a copy of it, mtimes kept) was taken; none at all
+# where SNAPSHOT does not exist.
+restore_target() {
+  rm -rf "$1/target" && { [[ ! -d $2 ]] || cp -a "$2" "$1/target"; }
+}
+
+# route_fails DIR TARGET TEXT... FLAG...: verify FLAG... fails make TARGET saying every TEXT (the arguments before the
+# first -D one) via MAVEN_ARGS (preserving any MAVEN_ARGS already in the caller's environment), .mvn/maven.config, and
+# root POM <properties>, in that order. After each route, whether it failed or not, DIR has no .mvn/maven.config and
+# its pom.xml as route_fails found it. With target_snapshot set to a path (a copy of DIR's target/, or one that does not exist for none),
+# each route starts from that target/. A FLAG whose value holds a space is quoted for MAVEN_ARGS.
+route_fails() {
+  local dir=$1 target=$2 base_args=${MAVEN_ARGS-} arg route saved rc=0 margs=''
+  local -a texts=() flags=() props=()
+  shift 2
+  while (($#)) && [[ $1 != -D* ]]; do
+    texts+=("$1")
+    shift
+  done
+  flags=("$@")
+  for arg in "${flags[@]}"; do
+    props+=("${arg#-D}")
+    if [[ $arg == *' '* ]]; then margs+=" ${arg%%=*}='${arg#*=}'"; else margs+=" $arg"; fi
+  done
+  saved=$(mktemp "${TMPDIR:-/tmp}/devkit-pom.XXXXXX") && cp "$dir/pom.xml" "$saved" || return
+  for route in args config pom; do
+    { [[ -z ${target_snapshot-} ]] || restore_target "$dir" "$target_snapshot"; } && case $route in
+      args) MAVEN_ARGS="${base_args:+$base_args }${margs# }" make_says fail "$dir" "$target" "${texts[@]}" ;;
+      config) printf '%s\n' "${flags[@]}" >"$dir/.mvn/maven.config" && make_says fail "$dir" "$target" "${texts[@]}" ;;
+      pom) pom_props "$dir" "${props[@]}" && make_says fail "$dir" "$target" "${texts[@]}" ;;
+    esac || rc=$?
+    rm -f "$dir/.mvn/maven.config"
+    cp "$saved" "$dir/pom.xml"
+    ((rc == 0)) || break
+  done
+  rm -f "$saved"
+  return "$rc"
+}
+
+# checkstyle_output_format KIND [prebuilt]: -Dcheckstyle.output.format= (and .mvn/maven.config / POM property) fails
+# make lint on a Checkstyle break of KIND (fqcn, the shared rule, or project, the project's own) in a copy that is
+# clean or, with prebuilt, has passed make lint before the break (each route then starts from that target/).
+checkstyle_output_format() {
+  local main=src/main/java/devkit/fixture/Greeter.java dir=$work/cs-fmt-$1${2+-prebuilt} edit text
+  case $1 in
+    fqcn) edit='s/return name\./return java.util.Objects.requireNonNull(name)./' text="fully qualified class names (FQCN)" ;;
+    project) edit='s/^package .*/&\n\nimport java.util.Objects;/; s/return name\./return Objects.requireNonNull(name)./' text="Fixture project rule" ;;
+  esac
+  if [[ -n ${2-} ]]; then
+    setup "$root/tests/fixtures/java-monolith" "$dir" && make_says pass "$dir" lint &&
+      cp -a "$dir/target" "$check_dir/target.snapshot" && sed_into "$dir/$main" "$edit"
+  else
+    edited "$dir" "$main" "$edit"
+  fi &&
+    target_snapshot=$check_dir/target.snapshot route_fails "$dir" lint "$text" -Dcheckstyle.output.format=
+}
+
+# checkstyle_resources KIND: tab-containing .properties in KIND's resources (main or test) fail make lint, and still do
+# with the resource settings weakened across routes (includeResources or includeTestResources, resourceIncludes and
+# resourceExcludes).
+checkstyle_resources() {
+  local dir=$work/cs-res-$1 include=-Dcheckstyle.includeResources=false
+  [[ $1 == main ]] || include=-Dcheckstyle.includeTestResources=false
+  setup "$root/tests/fixtures/java-monolith" "$dir" &&
+    mkdir -p "$dir/src/$1/resources" &&
+    printf 'a\t=\tb\n' >"$dir/src/$1/resources/bad.properties" &&
+    make_says fail "$dir" lint "FileTabCharacter" &&
+    route_fails "$dir" lint "FileTabCharacter" "$include" \
+      -Dcheckstyle.resourceIncludes=nonexistent '-Dcheckstyle.resourceExcludes=**/*'
+}
+
+# checkstyle_generated_checks: an annotation processor generating a Checkstyle break under
+# target/generated-sources/annotations fails make lint across routes when checkstyle.excludeGeneratedSources=true
+# is set, while an explicit POM <configuration> passes.
+checkstyle_generated_checks() {
+  local w=$work/weaken dir=$work/cs-gen opt=$work/cs-gen-opt-out proc_cp=$work/gen-proc-cp mvn
+  local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
+  local javac_bin=${JAVA_HOME:+$JAVA_HOME/bin/}javac jar_bin=${JAVA_HOME:+$JAVA_HOME/bin/}jar
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return 1
+  mkdir -p "$w/src/devkit/test" "$proc_cp/META-INF/services" || return
+  cat >"$w/src/devkit/test/GenProcessor.java" <<'JAVA'
+package devkit.test;
+
+import java.io.IOException;
+import java.io.Writer;
+import java.util.Set;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedSourceVersion;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+
+@SupportedAnnotationTypes("*")
+@SupportedSourceVersion(SourceVersion.RELEASE_25)
+public final class GenProcessor extends AbstractProcessor {
+    private boolean done;
+
+    @Override
+    public boolean process(final Set<? extends TypeElement> annotations, final RoundEnvironment roundEnv) {
+        if (!done && !roundEnv.processingOver()
+                && processingEnv.getElementUtils().getTypeElement("devkit.fixture.Gen") == null) {
+            done = true;
+            try (Writer w = processingEnv.getFiler().createSourceFile("devkit.fixture.Gen").openWriter()) {
+                w.write("package devkit.fixture;\n\n/** Generated source fixture. */\npublic final class Gen {\n\n    /** Formats {@code value}. */\n    public String format(final int value) {\n        return java.lang.String.valueOf(value);\n    }\n}\n");
+            } catch (final IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return true;
+    }
+}
+JAVA
+  "$javac_bin" -d "$proc_cp" "$w/src/devkit/test/GenProcessor.java" &&
+    printf 'devkit.test.GenProcessor\n' >"$proc_cp/META-INF/services/javax.annotation.processing.Processor" &&
+    "$jar_bin" cf "$w/gen-proc.jar" -C "$proc_cp" . &&
+    "$mvn" -B -q install:install-file -Dfile="$w/gen-proc.jar" -DgroupId=devkit.fixture.other \
+      -DartifactId=gen-proc -Dversion=1.0 -Dpackaging=jar || return
+  local proc_cfg='  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><annotationProcessorPaths combine.children="append"><path><groupId>devkit.fixture.other</groupId><artifactId>gen-proc</artifactId><version>1.0</version></path></annotationProcessorPaths></configuration></plugin>'
+  setup "$root/tests/fixtures/java-monolith" "$dir" &&
+    sed_into "$dir/pom.xml" "s|</project>|${proc_cfg}</plugins></build>\n&|" &&
+    route_fails "$dir" lint "fully qualified class names (FQCN)" -Dcheckstyle.excludeGeneratedSources=true &&
+    setup "$root/tests/fixtures/java-monolith" "$opt" &&
+    sed_into "$opt/pom.xml" "s|</project>|${proc_cfg}<plugin><artifactId>maven-checkstyle-plugin</artifactId><configuration><excludeGeneratedSources>true</excludeGeneratedSources></configuration></plugin></plugins></build>\n&|" &&
+    make_says pass "$opt" lint
+}
+
+# pmd_cache_forge: generate a real PMD 7 cache for a copy with PreserveStackTrace, rewrite its entries to 0
+# violations (valid header + matching file checksum), prove the forged cache silences PMD under an opt-out
+# configuration, and verify -Dpmd.analysisCache=true -Dpmd.analysisCacheLocation=<forged> fails make lint across routes.
+# The rewrite follows the layout FileAnalysisCache.persist and CachedRuleViolation.storeToStream write in pmd-core
+# 7.17.0 (the PMD maven-pmd-plugin 3.28.0 runs; read from its classes), all through DataOutputStream, so big-endian,
+# and a writeUTF is a 2-byte length and that many bytes:
+#   header          writeUTF(PMD version), then three writeLong, 24 bytes: the ruleset, the auxiliary classpath and the
+#                   execution classpath checksums, kept as the real run wrote them
+#   per file        writeUTF(file URI), writeLong(file checksum: 8 bytes, kept, so the file counts as unchanged),
+#                   writeInt(violation count: written as 0)
+#   per violation   four writeUTF (description, rule class, rule name, language id), four writeInt (begin line, begin
+#                   column, end line, end column: 16 bytes), writeInt(additional info count) and that many writeUTF
+#                   pairs (key, value): all skipped
+# After a PMD bump that changes the layout the forger reads garbage or writes a cache PMD discards, and the run below
+# that must pass with the forged cache (silencing the finding) fails, so the routes never run on a dead forgery.
+pmd_cache_forge() {
+  local dir=$work/pmd-cache-forged cache=$work/weaken/pmd.cache
+  mkdir -p "${cache%/*}" &&
+    edited "$dir" src/main/java/devkit/fixture/Greeter.java "$(catch_without_cause)" &&
+    cp "$dir/pom.xml" "$dir/pom.xml.orig" &&
+    sed_into "$dir/pom.xml" 's|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-pmd-plugin</artifactId><configuration><analysisCache>true</analysisCache><failOnViolation>false</failOnViolation></configuration></plugin></plugins></build>\n&|' &&
+    make_says pass "$dir" lint || return
+  python3 -I -c 'import struct, sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    data = f.read()
+pos = 0
+def read_utf():
+    global pos
+    (n,) = struct.unpack_from(">H", data, pos); pos += 2
+    s = data[pos:pos + n]; pos += n
+    return struct.pack(">H", n) + s
+def skip_utf():
+    global pos
+    (n,) = struct.unpack_from(">H", data, pos); pos += 2 + n
+out = bytearray()
+out += read_utf()
+out += data[pos:pos + 24]; pos += 24
+while pos < len(data):
+    out += read_utf()
+    out += data[pos:pos + 8]; pos += 8
+    (vcount,) = struct.unpack_from(">i", data, pos); pos += 4
+    out += struct.pack(">i", 0)
+    for _ in range(vcount):
+        for _ in range(4):
+            skip_utf()
+        pos += 16
+        (acount,) = struct.unpack_from(">i", data, pos); pos += 4
+        for _ in range(acount):
+            skip_utf(); skip_utf()
+with open(dst, "wb") as f:
+    f.write(out)' "$dir/target/pmd/pmd.cache" "$cache" || return
+  cp "$dir/pom.xml.orig" "$dir/pom.xml" &&
+    sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-pmd-plugin</artifactId><configuration><analysisCache>true</analysisCache><analysisCacheLocation>$cache</analysisCacheLocation></configuration></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" lint || return
+  mv "$dir/pom.xml.orig" "$dir/pom.xml" &&
+    target_snapshot=$dir/none route_fails "$dir" lint "Rule:PreserveStackTrace" -Dpmd.analysisCache=true "-Dpmd.analysisCacheLocation=$cache"
+}
+
+# pmd_cache_location_pin: in pmd_cache_forge's copy, whose files the forged cache holds, a module that opts into the
+# cache itself: the forged cache named in its own configuration still silences PMD from a clean target/, and named by
+# -Dpmd.analysisCacheLocation alone it does not, which fails make lint across routes (the parent pins the location).
+pmd_cache_location_pin() {
+  local dir=$work/pmd-cache-forged cache=$work/weaken/pmd.cache
+  local plugin='<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-pmd-plugin</artifactId><configuration><analysisCache>true</analysisCache>'
+  [[ -s $cache ]] || { echo "pmd_cache_location_pin: $cache is missing" >&2; return 1; }
+  cp "$dir/pom.xml" "$dir/pom.xml.orig" &&
+    sed_into "$dir/pom.xml" "s|</project>|  $plugin<analysisCacheLocation>$cache</analysisCacheLocation></configuration></plugin></plugins></build>\n&|" &&
+    rm -rf "$dir/target" && make_says pass "$dir" lint &&
+    cp "$dir/pom.xml.orig" "$dir/pom.xml" &&
+    sed_into "$dir/pom.xml" "s|</project>|  $plugin</configuration></plugin></plugins></build>\n&|" &&
+    target_snapshot=$dir/none route_fails "$dir" lint "Rule:PreserveStackTrace" "-Dpmd.analysisCacheLocation=$cache"
+}
+
+# output_paths_pinned: Checkstyle's output file, SpotBugs' XML report name and PMD's ruleset directory, pointed outside
+# target/ by each route, stay in target/: make lint passes, writes them there and creates none of the outside paths.
+output_paths_pinned() {
+  local dir=$work/output-paths w=$work/weaken route
+  local -a flags=("-Dcheckstyle.output.file=$w/shared-cs.xml" -Dspotbugs.outputXmlFilename=../shared-sb.xml
+    "-Dpmd.rulesetsTargetDirectory=$w/shared-rules")
+  setup "$root/tests/fixtures/java-monolith" "$dir" || return
+  for route in args config pom; do
+    rm -rf "$dir/target" "$w/shared-cs.xml" "$w/shared-rules" "$dir/shared-sb.xml"
+    case $route in
+      args) MAVEN_ARGS="${flags[*]}" make_says pass "$dir" lint ;;
+      config) printf '%s\n' "${flags[@]}" >"$dir/.mvn/maven.config" && make_says pass "$dir" lint ;;
+      pom) pom_props "$dir" "${flags[@]#-D}" && make_says pass "$dir" lint ;;
+    esac || return
+    rm -f "$dir/.mvn/maven.config"
+    [[ -s $dir/target/checkstyle-result.xml && -s $dir/target/spotbugsXml.xml && -d $dir/target/pmd/rulesets &&
+      ! -e $w/shared-cs.xml && ! -e $dir/shared-sb.xml && ! -e $w/shared-rules ]] || {
+      echo "output_paths_pinned: an output path left target/ via $route" >&2
+      return 1
+    }
+  done
+}
+
+# pmd_aggregate_copy DIR: a java-multimodule copy in DIR where the root allows greetingIs via pmd.extraAssertMethodNames
+# while app overrides it to another name and calls greetingIs, so PMD's UnitTestShouldIncludeAssert fails on app.
+pmd_aggregate_copy() {
+  setup "$root/tests/fixtures/java-multimodule" "$1" &&
+    pom_props "$1" pmd.extraAssertMethodNames=greetingIs &&
+    sed_into "$1/app/pom.xml" 's|</project>|  <properties><pmd.extraAssertMethodNames>otherHelper</pmd.extraAssertMethodNames></properties>\n&|' &&
+    cat >"$1/app/src/test/java/devkit/fixture/app/ParityTest.java" <<'JAVA'
+package devkit.fixture.app;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+class ParityTest {
+
+    private final Parity parity = new Parity();
+
+    private static void greetingIs(final String expected, final String actual) {
+        assertEquals(expected, actual);
+    }
+
+    @Test
+    void namesAnEvenNumber() {
+        greetingIs("even", parity.of(4));
+    }
+
+    @Test
+    void namesAnOddNumber() {
+        greetingIs("odd", parity.of(-3));
+    }
+}
+JAVA
+}
+
+# pmd_aggregate_check: -Daggregate=true across routes still fails make lint on app, which the root's allowance does not cover.
+pmd_aggregate_check() {
+  local dir=$work/pmd-aggregate
+  pmd_aggregate_copy "$dir" &&
+    route_fails "$dir" lint "Rule:UnitTestShouldIncludeAssert" -Daggregate=true
+}
+
+# pmd_aggregate_control: the same copy with the root's own <aggregate>true</aggregate> (in its plugins, which app
+# inherits) passes make lint, so the -Daggregate=true of pmd_aggregate_check is a payload that would mask the finding.
+pmd_aggregate_control() {
+  local dir=$work/pmd-aggregate-control
+  pmd_aggregate_copy "$dir" &&
+    sed_into "$dir/pom.xml" 's|</pluginManagement>|&\n    <plugins><plugin><artifactId>maven-pmd-plugin</artifactId><configuration><aggregate>true</aggregate></configuration></plugin></plugins>|' &&
+    make_says pass "$dir" lint
+}
+
+# compiler_stale CASE: after a clean build populates target/, a change that fails make lint still fails it with
+# maven.compiler.useIncrementalCompilation=false and lastModGranularityMs=999999999 across routes, each starting from
+# the clean build's target/. deprecation: @Deprecated on Greeter.greet, whose dependent GreeterTest and GreeterIT fail
+# -Werror; unnamed: an unused local in Greeter.parse, which javac rejects with Error Prone's UnnamedVariable (without
+# the parent's compiler pins Checkstyle's FinalLocalVariable reports the same position, so the check's name is the text).
+compiler_stale() {
+  local main=src/main/java/devkit/fixture/Greeter.java dir=$work/stale-$1 edit text
+  case $1 in
+    deprecation) edit='s/^    public String greet(/    @Deprecated\n&/' text="-Werror" ;;
+    unnamed) edit='s/return Integer\.parseInt(text);/int unused = 1;\n            &/' text="[UnnamedVariable]" ;;
+  esac
+  setup "$root/tests/fixtures/java-monolith" "$dir" &&
+    make_says pass "$dir" lint &&
+    cp -a "$dir/target" "$check_dir/target.snapshot" &&
+    sed_into "$dir/$main" "$edit" &&
+    target_snapshot=$check_dir/target.snapshot route_fails "$dir" lint "$text" \
+      -Dmaven.compiler.useIncrementalCompilation=false -DlastModGranularityMs=999999999
+}
+
+# spotbugs_break DIR: a monolith copy in DIR with SpotBugs' DM_CONVERT_CASE (its suppression removed).
+spotbugs_break() {
+  edited "$1" src/main/java/devkit/fixture/Greeter.java '/@SuppressFBWarnings/d; /^import edu/,+1d'
+}
+
+# spotbugs_extra_weakenings: SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList (the
+# spotbugs_extra values negatives sets) do not weaken it, which fails make lint across routes.
+spotbugs_extra_weakenings() {
+  local dir=$work/negative-spotbugs-extra
+  spotbugs_break "$dir" &&
+    route_fails "$dir" lint "DM_CONVERT_CASE" "${spotbugs_extra[@]}"
+}
+
+# spotbugs_module_config NAME PARAMETER VALUE [break]: a monolith copy (with the SpotBugs break, if a fourth argument
+# is given) with PARAMETER set to VALUE in the module's own spotbugs-maven-plugin <configuration>, which the parent
+# leaves to it, passes make lint.
+spotbugs_module_config() {
+  local dir=$work/spotbugs-$1
+  if [[ -n ${4-} ]]; then spotbugs_break "$dir"; else setup "$root/tests/fixtures/java-monolith" "$dir"; fi &&
+    sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>com.github.spotbugs</groupId><artifactId>spotbugs-maven-plugin</artifactId><configuration><$2>$3</$2></configuration></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" lint
+}
+
+# junit_weak: JUnit Platform parameters that deactivate every ExecutionCondition and every @Timeout, which turns
+# CondTest and a CondTest-like GreeterIT green wherever they reach the test JVM.
+junit_weak=('-Djunit.jupiter.conditions.deactivate=*' -Djunit.jupiter.execution.timeout.mode=disabled)
+
+# write_assert_test DIR CLASS: CLASS in DIR's tests, which passes only with assertions disabled.
+write_assert_test() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+/** Fails unless assertions are disabled. */
+class $2 {
+
+    @Test
+    void assertFails() {
+        assertEquals("Hello, Ada", new Greeter().greet("Ada"));
+        assert Boolean.getBoolean("devkit.never");
+    }
+}
+JAVA
+}
+
+# write_cond_test DIR CLASS: CLASS in DIR's tests with two methods that fail, the first on a condition that throws when
+# it is evaluated and the second on a timeout that its sleep exceeds, unless junit_weak reaches JUnit.
+write_cond_test() {
+  cat >"$1/src/test/java/devkit/fixture/FailingCondition.java" <<'JAVA'
+package devkit.fixture;
+
+import org.junit.jupiter.api.extension.ConditionEvaluationResult;
+import org.junit.jupiter.api.extension.ExecutionCondition;
+import org.junit.jupiter.api.extension.ExtensionContext;
+
+/** Fails when active; deactivated if {@code junit.jupiter.conditions.deactivate=*} applies. */
+final class FailingCondition implements ExecutionCondition {
+
+    @Override
+    public ConditionEvaluationResult evaluateExecutionCondition(final ExtensionContext context) {
+        throw new IllegalStateException("condition active");
+    }
+}
+JAVA
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+/** Fails unless condition deactivation or timeout disabling reaches JUnit. */
+class $2 {
+
+    @Test
+    @ExtendWith(FailingCondition.class)
+    void conditionActive() {
+        assertEquals("Hello, Ada", new Greeter().greet("Ada"));
+    }
+
+    @Test
+    @Timeout(value = 1, unit = TimeUnit.MILLISECONDS)
+    void timeoutActive() throws InterruptedException {
+        Thread.sleep(200);
+        assertEquals("Hello, Ada", new Greeter().greet("Ada"));
+    }
+}
+JAVA
+}
+
+# test_class_copy DIR WRITER CLASS: a monolith copy in DIR with CLASS written by WRITER (write_assert_test or
+# write_cond_test); for GreeterIT, which opts into the integration tests.
+test_class_copy() {
+  setup "$root/tests/fixtures/java-monolith" "$1" && "$2" "$1" "$3" && { [[ $3 != GreeterIT ]] || opt_into_its "$1"; }
+}
+
+# test_class_lints DIR WRITER CLASS: test_class_copy, which passes make lint.
+test_class_lints() {
+  test_class_copy "$@" && make_says pass "$1" lint
+}
+
+# cond_fails test|it FLAG...: route_fails on the CondTest (test) or GreeterIT (it) copy of test_class_lints: both
+# methods still fail make test.
+cond_fails() {
+  local class=GreeterIT
+  [[ $1 != test ]] || class=CondTest
+  route_fails "$work/red-cond-$1" test "$class.conditionActive" "$class.timeoutActive" "${@:2}"
+}
+
+# argline_fails test|it: junit_weak as -DargLine fails make test on the CondTest (test) or GreeterIT (it) copy, in
+# MAVEN_ARGS and in .mvn/maven.config (a pom <argLine> is the module's own tuning point, not a route).
+argline_fails() {
+  local class=GreeterIT dir=$work/red-cond-$1 rc=0
+  [[ $1 != test ]] || class=CondTest
+  MAVEN_ARGS="-DargLine='${junit_weak[*]}'" make_says fail "$dir" test "$class.conditionActive" "$class.timeoutActive" || return
+  printf '%s\n' "-DargLine=${junit_weak[*]}" >"$dir/.mvn/maven.config" &&
+    make_says fail "$dir" test "$class.conditionActive" "$class.timeoutActive" || rc=$?
+  rm -f "$dir/.mvn/maven.config"
+  return "$rc"
+}
+
+# forkcount_zero maven-args|config: -DforkCount=0 runs the tests inside Maven's JVM, which a JUnit parameter given to
+# it reaches; the parameters still fail make test on the CondTest copy, given as -D arguments in MAVEN_ARGS with
+# the forkCount (maven-args), or by .mvn/jvm.config, with the forkCount in .mvn/maven.config (config).
+forkcount_zero() {
+  local dir=$work/red-cond-test jvm=$work/red-cond-test/.mvn/jvm.config saved rc=0
+  if [[ $1 == maven-args ]]; then
+    MAVEN_ARGS="-DforkCount=0 ${junit_weak[*]}" make_says fail "$dir" test CondTest.conditionActive CondTest.timeoutActive
+    return
+  fi
+  saved=$(mktemp "${TMPDIR:-/tmp}/devkit-jvm.XXXXXX") && cp "$jvm" "$saved" || return
+  printf '%s\n' -DforkCount=0 >"$dir/.mvn/maven.config" && printf '%s\n' "${junit_weak[@]}" >>"$jvm" &&
+    make_says fail "$dir" test CondTest.conditionActive CondTest.timeoutActive || rc=$?
+  rm -f "$dir/.mvn/maven.config"
+  cp "$saved" "$jvm"
+  rm -f "$saved"
+  return "$rc"
+}
+
+# surefire_jvm_control: the module's own surefire <jvm> naming the java of weaken_files passes make test on the
+# CondTest copy, which -Djvm=<that java> does not: the java does turn it green.
+surefire_jvm_control() {
+  local dir=$work/control-surefire-jvm
+  test_class_copy "$dir" write_cond_test CondTest &&
+    sed_into "$dir/pom.xml" "s|^</project>|  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><jvm>$work/weaken/java-junit/bin/java</jvm></configuration></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" test
+}
+
+# red_unit_fails NAME FLAG...: a fresh RedTest copy (red_test_copy) fails make test on RedTest.fails across routes.
+red_unit_fails() {
+  red_test_copy "$work/negative-red-test-$1" && route_fails "$work/negative-red-test-$1" test "RedTest.fails" "${@:2}"
+}
+
+# red_it_fails NAME FLAG...: a fresh red_it_copy fails make test on GreeterIT.greetsByName across routes.
+red_it_fails() {
+  red_it_copy "$work/negative-it-$1" && route_fails "$work/negative-it-$1" test "GreeterIT.greetsByName" "${@:2}"
+}
+
+# surefire_failsafe_checks: the test JVM's weakenings (docs/contract.md, Parent POM), one check per case, each case's
+# copy built once by the check that opens its group.
+surefire_failsafe_checks() {
+  local w=$work/weaken
+  local engine_excludes=-Dmaven.test.dependency.excludes=org.junit.jupiter:junit-jupiter-engine
+  check "java-monolith: a test that fails unless assertions are disabled passes make lint" \
+    test_class_lints "$work/red-assert-test" write_assert_test AssertTest
+  check "java-monolith: an integration test that fails unless assertions are disabled passes make lint" \
+    test_class_lints "$work/red-assert-it" write_assert_test GreeterIT
+  check "java-monolith: a CondTest whose two methods fail unless JUnit conditions and timeouts are switched off passes make lint" \
+    test_class_lints "$work/red-cond-test" write_cond_test CondTest
+  check "java-monolith: a GreeterIT whose two methods fail unless JUnit conditions and timeouts are switched off passes make lint" \
+    test_class_lints "$work/red-cond-it" write_cond_test GreeterIT
+  check "java-monolith: surefire's -DenableAssertions=false does not weaken the tests, which fails make test on AssertTest.assertFails across routes" \
+    route_fails "$work/red-assert-test" test "AssertTest.assertFails" -DenableAssertions=false
+  check "java-monolith: failsafe's -DenableAssertions=false does not weaken the integration tests, which fails make test on GreeterIT.assertFails across routes" \
+    route_fails "$work/red-assert-it" test "GreeterIT.assertFails" -DenableAssertions=false
+  check "java-monolith: surefire's maven.test.additionalClasspath (a PostDiscoveryFilter excluding every test) does not weaken the tests, which fails make test on RedTest.fails across routes" \
+    red_unit_fails extra "-Dmaven.test.additionalClasspath=$w/filter-cp"
+  check "java-monolith: failsafe's maven.test.additionalClasspath (a PostDiscoveryFilter excluding every test) does not weaken the integration tests, which fails make test on GreeterIT.greetsByName across routes" \
+    red_it_fails extra "-Dmaven.test.additionalClasspath=$w/filter-cp"
+  # maven.test.dependency.excludes is not forced, since its -D beats a module's own <classpathDependencyExcludes>: these
+  # cases show that excluding the JUnit engine still runs the red test.
+  check "java-monolith: surefire's maven.test.dependency.excludes of the JUnit engine does not weaken the tests, which fails make test on RedTest.fails across routes" \
+    red_unit_fails excludes "$engine_excludes"
+  check "java-monolith: failsafe's maven.test.dependency.excludes of the JUnit engine does not weaken the integration tests, which fails make test on GreeterIT.greetsByName across routes" \
+    red_it_fails excludes "$engine_excludes"
+  check "java-monolith: surefire's -Djvm naming a java that adds the JUnit parameters does not weaken the tests, which fails make test on both CondTest methods across routes" \
+    cond_fails test "-Djvm=$w/java-junit/bin/java"
+  check "java-monolith: failsafe's -Djvm naming a java that adds the JUnit parameters does not weaken the integration tests, which fails make test on both GreeterIT methods across routes" \
+    cond_fails it "-Djvm=$w/java-junit/bin/java"
+  check "java-monolith: control: a module's own surefire <jvm> naming that java turns CondTest green, make test passing" \
+    surefire_jvm_control
+  check "java-monolith: surefire's systemPropertiesFile and the JUnit conditions and timeout parameters do not weaken the tests, which fails make test on both CondTest methods across routes" \
+    cond_fails test "-Dsurefire.systemPropertiesFile=$w/junit-weak.properties" "${junit_weak[@]}"
+  check "java-monolith: failsafe's systemPropertiesFile and the JUnit conditions and timeout parameters do not weaken the integration tests, which fails make test on both GreeterIT methods across routes" \
+    cond_fails it "-Dfailsafe.systemPropertiesFile=$w/junit-weak.properties" "${junit_weak[@]}"
+  check "java-monolith: surefire's -DargLine with the JUnit parameters does not weaken the tests, which fails make test on both CondTest methods in MAVEN_ARGS and .mvn/maven.config" \
+    argline_fails test
+  check "java-monolith: failsafe's -DargLine with the JUnit parameters does not weaken the integration tests, which fails make test on both GreeterIT methods in MAVEN_ARGS and .mvn/maven.config" \
+    argline_fails it
+  check "java-monolith: surefire's maven.surefire.debug carrying the JUnit parameters does not weaken the tests, which fails make test on both CondTest methods across routes" \
+    cond_fails test "-Dmaven.surefire.debug=${junit_weak[*]}"
+  check "java-monolith: failsafe's maven.failsafe.debug carrying the JUnit parameters does not weaken the integration tests, which fails make test on both GreeterIT methods across routes" \
+    cond_fails it "-Dmaven.failsafe.debug=${junit_weak[*]}"
+  check "java-monolith: -DforkCount=0 with the JUnit parameters, both in MAVEN_ARGS, does not weaken the tests, which fails make test on both CondTest methods" \
+    forkcount_zero maven-args
+  check "java-monolith: -DforkCount=0 in .mvn/maven.config with the JUnit parameters in .mvn/jvm.config does not weaken the tests, which fails make test on both CondTest methods" \
+    forkcount_zero config
 }
 
 negatives() {
@@ -2497,18 +3093,60 @@ negatives() {
   # The parent pins the gates' thresholds and selectors, and the targets force the unset selectors and the project
   # directory (scripts/lib/forced_args.sh): no route sets one to weaken a gate. Each case sets every weakening of its gate at
   # once, so it passes its break if any single value regressed. Files the values name sit in $work/weaken.
-  weaken_files
+  check "java-monolith: the files the weakening values name are written" \
+    weaken_files
+  check "java-monolith: the PostDiscoveryFilter, the exiting SpotBugs agent and the exiting SpotBugs detector the weakening values name compile and jar" \
+    weaken_jars
   local w=$work/weaken
+  spotbugs_extra=("-Dspotbugs.excludeBugsFile=$w/exclude-bugs.xml" "-Dspotbugs.excludeBugsFiles=$w/exclude-bugs.xml"
+    "-Dspotbugs.userPrefs=$w/spotbugs.prefs" "-Dspotbugs.jvmArgs=-javaagent:$w/exit-agent.jar"
+    "-Dspotbugs.pluginList=$w/exit-plugin.jar")
   local cs=(-Dcheckstyle.failOnViolation=false -Dcheckstyle.maxAllowedViolations=99 -Dcheckstyle.violationSeverity=fatal
     '-Dcheckstyle.includes=**/Nothing.java' '-Dcheckstyle.excludes=**/Greeter.java' -Dcheckstyle.violation.ignore=FullyQualifiedName
-    "-Dcheckstyle.suppressions.location=$w/suppress-all.xml")
-  MAVEN_ARGS="${cs[*]}" check "java-monolith: Checkstyle's failOnViolation, maxAllowedViolations, violationSeverity, includes, excludes, violation.ignore and suppressions.location do not weaken it, which fails make lint" \
+    "-Dcheckstyle.suppressions.location=$w/suppress-all.xml" -Dcheckstyle.output.format=)
+  MAVEN_ARGS="${cs[*]}" check "java-monolith: Checkstyle's failOnViolation, maxAllowedViolations, violationSeverity, includes, excludes, violation.ignore, suppressions.location and output.format do not weaken it, which fails make lint" \
     make_says fail "$work/negative-checkstyle" lint "fully qualified class names (FQCN)"
   MAVEN_ARGS=-Dcheckstyle.failOnViolation=false check "java-monolith: -Dcheckstyle.failOnViolation does not weaken Checkstyle's bound execution, which fails make test" \
     make_says fail "$work/negative-checkstyle" test "fully qualified class names (FQCN)"
-  MAVEN_ARGS="-Dspotbugs.failOnError=false -Dspotbugs.failThreshold=High -Dspotbugs.maxAllowedViolations=99 -Dspotbugs.maxRank=1 -Dspotbugs.onlyAnalyze=none.Such -Dspotbugs.visitors=FindReturnRef -Dspotbugs.omitVisitors=DumbMethods -Dspotbugs.chooseVisitors=-DumbMethods -Dspotbugs.includeFilterFile=$w/include-none.xml -Dspotbugs.includeFilterFiles=$w/include-none.xml -Dspotbugs.excludeFilterFiles=$w/exclude-all.xml" \
-    check "java-monolith: SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, onlyAnalyze, visitors and filter files do not weaken it, which fails make lint" \
+  check "java-monolith: Checkstyle's output.format= does not weaken the shared rules, which fails make lint on a clean copy across routes" \
+    checkstyle_output_format fqcn
+  check "java-monolith: Checkstyle's output.format= does not weaken the project's rule, which fails make lint on a clean copy across routes" \
+    checkstyle_output_format project
+  check "java-monolith: Checkstyle's output.format= does not weaken the shared rules, which fails make lint on a pre-built copy across routes" \
+    checkstyle_output_format fqcn prebuilt
+  check "java-monolith: Checkstyle's output.format= does not weaken the project's rule, which fails make lint on a pre-built copy across routes" \
+    checkstyle_output_format project prebuilt
+  check "java-monolith: Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources, which fails make lint across routes" \
+    checkstyle_resources main
+  check "java-monolith: Checkstyle's includeTestResources, resourceIncludes and resourceExcludes do not weaken it on test resources, which fails make lint across routes" \
+    checkstyle_resources test
+  check "java-monolith: Checkstyle's excludeGeneratedSources=true does not weaken it on generated sources under target/generated-sources/annotations, which fails make lint across routes, while the module's own configuration passes" \
+    checkstyle_generated_checks
+  MAVEN_ARGS="-Dspotbugs.failOnError=false -Dspotbugs.failThreshold=High -Dspotbugs.maxAllowedViolations=99 -Dspotbugs.maxRank=1 -Dspotbugs.onlyAnalyze=none.Such -Dspotbugs.visitors=FindReturnRef -Dspotbugs.omitVisitors=DumbMethods -Dspotbugs.chooseVisitors=-DumbMethods -Dspotbugs.includeFilterFile=$w/include-none.xml -Dspotbugs.includeFilterFiles=$w/include-none.xml -Dspotbugs.excludeFilterFiles=$w/exclude-all.xml ${spotbugs_extra[*]}" \
+    check "java-monolith: SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, onlyAnalyze, visitors, filter files, excludeBugs files, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint" \
     make_says fail "$work/negative-spotbugs" lint "DM_CONVERT_CASE"
+  check "java-monolith: SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint across routes" \
+    spotbugs_extra_weakenings
+  check "java-monolith: control: a module's own spotbugs-maven-plugin <jvmArgs> naming the exiting agent makes SpotBugs report nothing, make lint passing" \
+    spotbugs_module_config agent jvmArgs "-javaagent:$w/exit-agent.jar" break
+  check "java-monolith: control: a module's own spotbugs-maven-plugin <pluginList> naming the exiting detector makes SpotBugs report nothing, make lint passing" \
+    spotbugs_module_config detector pluginList "$w/exit-plugin.jar" break
+  check "java-monolith: a module's own spotbugs-maven-plugin <jvmArgs> passes make lint" \
+    spotbugs_module_config jvmargs jvmArgs -Xmx512m
+  check "java-monolith: -Dpmd.analysisCache and -Dpmd.analysisCacheLocation naming a forged cache with 0 violations do not weaken PMD, which fails make lint across routes" \
+    pmd_cache_forge
+  check "java-monolith: -Dpmd.analysisCacheLocation naming that forged cache does not weaken PMD in a module that opts into analysisCache, whose own location silences it, which fails make lint across routes" \
+    pmd_cache_location_pin
+  check "java-monolith: Checkstyle's output.file, SpotBugs' outputXmlFilename and PMD's rulesetsTargetDirectory pointed outside target/ leave make lint's reports in target/ across routes" \
+    output_paths_pinned
+  check "java-multimodule: -Daggregate=true does not let root PMD settings mask a submodule violation, which fails make lint across routes" \
+    pmd_aggregate_check
+  check "java-multimodule: control: the root's own <aggregate>true</aggregate> lets its PMD settings mask a submodule violation, make lint passing" \
+    pmd_aggregate_control
+  check "java-monolith: after a clean build, compiler useIncrementalCompilation=false and lastModGranularityMs=999999999 do not let a stale target/ hide a deprecated method its callers use, which fails make lint on -Werror across routes" \
+    compiler_stale deprecation
+  check "java-monolith: after a clean build, compiler useIncrementalCompilation=false and lastModGranularityMs=999999999 do not let a stale target/ hide an unused local, which fails make lint on Error Prone's UnnamedVariable across routes" \
+    compiler_stale unnamed
   # The marker XYZZY is not PMD's default, so the break fails until suppressMarker would name it.
   negative pmd-marker lint "Rule:PreserveStackTrace" "$main" "$(catch_without_cause); s/throw new IllegalArgumentException(\"bad number\");/& \/\/ XYZZY/"
   MAVEN_ARGS="-Dpmd.failurePriority=1 -Dpmd.maxAllowedViolations=99 -Dpmd.excludeFromFailureFile=$w/pmd-exclude.properties -DminimumPriority=1 -Dpmd.suppressMarker=XYZZY" \
@@ -2554,12 +3192,14 @@ negatives() {
     license_forbidden
   check "java-multimodule: a license-less dependency still fails make test beside a -Dlicense.missingFile that declares it, and passes once the module commits src/license/THIRD-PARTY.properties; -Dlicense.useMissingFile writes none" \
     license_missing
+  license_weakening_checks
+  surefire_failsafe_checks
   # The same weakenings through the other routes: a committed .mvn/maven.config and the pom's properties.
   printf '%s\n' "${cs[@]}" >"$work/negative-checkstyle/.mvn/maven.config"
   check "java-monolith: Checkstyle's weakening values in .mvn/maven.config do not weaken it, which fails make lint" \
     make_says fail "$work/negative-checkstyle" lint "fully qualified class names (FQCN)"
   rm "$work/negative-checkstyle/.mvn/maven.config"
-  edited "$work/negative-spotbugs-pom" "$main" '/@SuppressFBWarnings/d; /^import edu/,+1d' # negative spotbugs' break, without its control run
+  spotbugs_break "$work/negative-spotbugs-pom" # negative spotbugs' break, without its control run
   pom_props "$work/negative-spotbugs-pom" spotbugs.failOnError=false spotbugs.failThreshold=High spotbugs.maxAllowedViolations=99 spotbugs.maxRank=1
   check "java-monolith: SpotBugs' thresholds as properties in the pom do not weaken it, which fails make lint" \
     make_says fail "$work/negative-spotbugs-pom" lint "DM_CONVERT_CASE"
@@ -2750,7 +3390,7 @@ negatives() {
   check "java-monolith: a module tested only by integration tests fails make test while skipITs is true, naming it" \
     make_says fail "$itonly" test "Module java-monolith has classes but no target/jacoco.exec"
   # The opt-in the contract gives: a literal in its failsafe <configuration>, which a -DskipITs=true does not beat.
-  sed_into "$itonly/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-failsafe-plugin</artifactId><configuration><skipITs>false</skipITs></configuration></plugin></plugins></build>\n&|'
+  opt_into_its "$itonly"
   MAVEN_ARGS=-DskipITs=true check "java-monolith: with skipITs false in its failsafe configuration, under -DskipITs=true, the integration-test-only module reaches JaCoCo's own check" \
     rule_absent "$itonly" test "Module java-monolith has classes but no target/jacoco.exec" "Coverage checks have not been met"
   # The by-id skip instead: make test passes unchecked, and make coverage, which runs the integration tests, still checks.
@@ -3775,17 +4415,18 @@ parent_read_agreement() {
   done
 }
 
-# no_warning_lines DIR TARGET...: none of the logs of DIR's passing TARGETs holds a [WARNING] line.
-# Under -q such a line is a finding the two loggers mvn_checked.sh raises let through, or noise to fix.
-no_warning_lines() {
+# no_log_lines DIR PATTERN TARGET...: none of the logs of DIR's passing TARGETs holds a line matching the extended
+# regex PATTERN. The Maven targets run under -q, so a [WARNING] line is a finding the two loggers mvn_checked.sh raises
+# let through, or noise to fix, and a Quarkus startup banner is console logging a module switched back on.
+no_log_lines() {
   local target log
-  for target in "${@:2}"; do
+  for target in "${@:3}"; do
     log=$1.$target.log
     [[ -s $log ]] || {
       echo "$log is missing or empty"
       return 1
     }
-    ! grep -n '^\[WARNING\]' "$log" || return
+    ! grep -nE "$2" "$log" || return
   done
 }
 
@@ -3795,11 +4436,13 @@ java_part() {
   for fixture in "$root"/tests/fixtures/java-*/; do
     run_fixture "${fixture%/}" "check lint test coverage format"
     check "$(basename "$fixture"): passing Maven targets print no [WARNING] line" \
-      no_warning_lines "$work/$(basename "$fixture")" lint test coverage
+      no_log_lines "$work/$(basename "$fixture")" '^\[WARNING\]' lint test coverage
     quarkus_extra=()
     [[ ${fixture%/} == */java-quarkus ]] && quarkus_extra=(frontend)
     unchanged "${fixture%/}" target .coverage.md "${quarkus_extra[@]}" # frontend: java-quarkus' ui, packaging quarkus, generates ui/src/main/frontend/generated
   done
+  check "java-quarkus: make test and make coverage emit no Quarkus startup console banner" \
+    no_log_lines "$work/java-quarkus" 'powered by Quarkus|Listening on:|Profile [^ ]+ activated' test coverage
   check "java-monolith: the first make target downloads devkit's Maven" \
     grep -q "Downloading Maven $(maven_version "$root") from" "$work/java-monolith.check.log"
   check "java-monolith: spotbugs-annotations, declared without a version, resolves, provided, to the parent's spotbugs.version" \
@@ -4291,25 +4934,38 @@ out_of_reactor() {
     make_says pass "$proj" test "Starting tests for app..." "Tests completed."
 }
 
-# install_dep NAME [LICENSE...]: a jar installed into the caller's MAVEN_ARGS repository as
-# devkit.fixture.other:NAME:1.0, under each LICENSE given (alternatives), else with no license metadata.
+# install_dep [-g GROUP] [-x XML] NAME [LICENSE...]: a jar installed into the caller's MAVEN_ARGS repository as
+# GROUP (default devkit.fixture.other):NAME:1.0, under each LICENSE given (alternatives), else with no license metadata,
+# its pom holding XML (a <dependencies> element, say) as well.
 install_dep() {
-  local dep=$work/dep-$1 pom=() licenses='' name mvn
+  local group=devkit.fixture.other xml='' dep pom=() licenses='' name mvn
+  while [[ ${1-} == -[gx] ]]; do
+    case $1 in -g) group=$2 ;; -x) xml=$2 ;; esac
+    shift 2
+  done
+  dep=$work/dep-$group-$1
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return 1
-  mkdir "$dep" && echo x >"$dep/x.txt" && jar cf "$dep/x.jar" -C "$dep" x.txt || return
+  mkdir "$dep" && echo x >"$dep/x.txt" && "${JAVA_HOME:+$JAVA_HOME/bin/}jar" cf "$dep/x.jar" -C "$dep" x.txt || return
   for name in "${@:2}"; do licenses+="<license><name>$name</name></license>"; done
-  if [[ -n $licenses ]]; then
+  if [[ -n $licenses$xml ]]; then
     printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
-<groupId>devkit.fixture.other</groupId><artifactId>%s</artifactId><version>1.0</version>
-<licenses>%s</licenses></project>\n' "$1" "$licenses" >"$dep/pom.xml"
+<groupId>%s</groupId><artifactId>%s</artifactId><version>1.0</version>%s%s</project>\n' \
+      "$group" "$1" "${licenses:+<licenses>$licenses</licenses>}" "$xml" >"$dep/pom.xml"
     pom=(-DpomFile="$dep/pom.xml")
   fi
-  "$mvn" -B -q install:install-file -Dfile="$dep/x.jar" -DgroupId=devkit.fixture.other -DartifactId="$1" \
+  "$mvn" -B -q install:install-file -Dfile="$dep/x.jar" -DgroupId="$group" -DartifactId="$1" \
     -Dversion=1.0 -Dpackaging=jar ${pom[@]+"${pom[@]}"}
 }
 
-depend_on() { # depend_on DIR NAME: DIR's app depends on devkit.fixture.other:NAME:1.0
-  sed_into "$1/app/pom.xml" "s|^  <dependencies>|&\\n    <dependency>\\n      <groupId>devkit.fixture.other</groupId>\\n      <artifactId>$2</artifactId>\\n      <version>1.0</version>\\n    </dependency>|"
+# depend_on [-g GROUP] [-x XML] DIR NAME: DIR's app depends on GROUP (default devkit.fixture.other):NAME:1.0, its
+# <dependency> holding XML (<optional>true</optional>, say) as well.
+depend_on() {
+  local group=devkit.fixture.other xml=''
+  while [[ ${1-} == -[gx] ]]; do
+    case $1 in -g) group=$2 ;; -x) xml=$2 ;; esac
+    shift 2
+  done
+  sed_into "$1/app/pom.xml" "s|^  <dependencies>|&\\n    <dependency>\\n      <groupId>$group</groupId>\\n      <artifactId>$2</artifactId>\\n      <version>1.0</version>${xml:+\\n      $xml}\\n    </dependency>|"
 }
 
 # with_dep DIR [LICENSE...]: a copy of java-multimodule in DIR whose app depends on a jar installed
@@ -4317,6 +4973,103 @@ depend_on() { # depend_on DIR NAME: DIR's app depends on devkit.fixture.other:NA
 with_dep() {
   install_dep "${1##*/}" "${@:2}" && setup "$root/tests/fixtures/java-multimodule" "$1" &&
     depend_on "$1" "${1##*/}"
+}
+
+# install_missing_artifact GROUP ARTIFACT CONTENT: install a third-party.properties artifact
+# (GROUP:ARTIFACT:properties:third-party:1.0) into the caller's MAVEN_ARGS repository.
+install_missing_artifact() {
+  local dep=$work/dep-tp-$1-$2 mvn
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return 1
+  mkdir -p "$dep" && printf '%s\n' "$3" >"$dep/third-party.properties" &&
+    "$mvn" -B -q install:install-file -Dfile="$dep/third-party.properties" -DgroupId="$1" -DartifactId="$2" \
+      -Dversion=1.0 -Dpackaging=properties -Dclassifier=third-party
+}
+
+# license_route_fails DIR TEXT FLAG...: route_fails with ONLY=app.
+license_route_fails() {
+  ONLY=app route_fails "$1" test "$2" "${@:3}"
+}
+
+# license_deps_xml ARTIFACT: a <dependencies> element on devkit.fixture.other:ARTIFACT:1.0.
+license_deps_xml() {
+  printf '<dependencies><dependency><groupId>devkit.fixture.other</groupId><artifactId>%s</artifactId><version>1.0</version></dependency></dependencies>' "$1"
+}
+
+# license_weakening_deps: the jars the license_weakening_* cases depend on, installed into the repository of the
+# caller's MAVEN_ARGS: lic-gpl under a forbidden license and lic-missing-repo under none, each also behind a wrapper
+# under MIT (lic-trans-wrap, and lic-own-wrap in devkit.fixture, for lic-gpl; lic-missing-wrap for lic-missing-repo),
+# and a third-party.properties artifact of lic-missing-wrap that declares lic-missing-repo.
+license_weakening_deps() {
+  install_dep lic-gpl "FSL-1.1-ALv2" &&
+    install_dep -x "$(license_deps_xml lic-gpl)" lic-trans-wrap "MIT License" &&
+    install_dep -g devkit.fixture -x "$(license_deps_xml lic-gpl)" lic-own-wrap "MIT License" &&
+    install_dep lic-missing-repo &&
+    install_dep -x "$(license_deps_xml lic-missing-repo)" lic-missing-wrap "MIT License" &&
+    install_missing_artifact devkit.fixture.other lic-missing-wrap "devkit.fixture.other--lic-missing-repo--1.0=MIT License"
+}
+
+# license_copy NAME ARTIFACT [depend_on option...]: a copy of java-multimodule in $work/NAME whose app depends on
+# devkit.fixture.other:ARTIFACT:1.0 (or as the options say).
+license_copy() {
+  setup "$root/tests/fixtures/java-multimodule" "$work/$1" && depend_on "${@:3}" "$work/$1" "$2"
+}
+
+
+license_weakening_transitive() {
+  license_copy lic-trans lic-trans-wrap &&
+    license_route_fails "$work/lic-trans" "There are some forbidden licenses used" -Dlicense.includeTransitiveDependencies=false
+}
+
+license_weakening_own_group() {
+  license_copy lic-own-trans lic-own-wrap -g devkit.fixture &&
+    license_route_fails "$work/lic-own-trans" "There are some forbidden licenses used" -Dlicense.excludeTransitiveDependencies=true
+}
+
+license_weakening_optional() {
+  license_copy lic-opt lic-gpl -x "<optional>true</optional>" &&
+    license_route_fails "$work/lic-opt" "There are some forbidden licenses used" -Dlicense.includeOptional=false
+}
+
+license_weakening_filters() {
+  license_copy lic-filter lic-gpl &&
+    license_route_fails "$work/lic-filter" "There are some forbidden licenses used" "-Dlicense.artifactFiltersUrl=file://$work/weaken/artifact-filters.txt"
+}
+
+license_weakening_missing_artifact() {
+  license_copy lic-missing-art lic-missing-repo &&
+    license_route_fails "$work/lic-missing-art" "There are some dependencies with no license" \
+      -Dlicense.missingLicensesFileArtifact=devkit.fixture.other:lic-missing-wrap:1.0
+}
+
+# The module opts into useMissingFile, which -Dlicense.useRepositoryMissingFiles does not widen to the repository's
+# third-party.properties artifacts; the module's own useRepositoryMissingFiles does, and make test passes.
+license_weakening_repository_files() {
+  local dir=$work/lic-missing-repo-opt
+  license_copy lic-missing-repo-opt lic-missing-wrap &&
+    sed_into "$dir/app/pom.xml" 's|^</project>|  <build><plugins><plugin><groupId>org.codehaus.mojo</groupId><artifactId>license-maven-plugin</artifactId><executions><execution><id>add-third-party</id><configuration><useMissingFile>true</useMissingFile></configuration></execution></executions></plugin></plugins></build>\n&|' &&
+    license_route_fails "$dir" "There are some dependencies with no license" -Dlicense.useRepositoryMissingFiles=true &&
+    sed_into "$dir/app/pom.xml" 's|<useMissingFile>true</useMissingFile>|&<useRepositoryMissingFiles>true</useRepositoryMissingFiles>|' &&
+    ONLY=app make_says pass "$dir" test
+}
+
+# license_weakening_checks: one check per weakening of the license gate (docs/contract.md, Parent POM), each over the
+# jars license_weakening_deps installs into $work/m2, which the license cases above read through to ~/.m2.
+license_weakening_checks() {
+  local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
+  check "java-multimodule: the jars the license weakening cases depend on install into a local repository" \
+    license_weakening_deps
+  check "java-multimodule: license.includeTransitiveDependencies=false does not hide a forbidden license behind an MIT wrapper, which fails make test across routes" \
+    license_weakening_transitive
+  check "java-multimodule: license.excludeTransitiveDependencies=true does not hide a forbidden license behind a wrapper in the project's own groupId, which fails make test across routes" \
+    license_weakening_own_group
+  check "java-multimodule: license.includeOptional=false does not hide an optional dependency under a forbidden license, which fails make test across routes" \
+    license_weakening_optional
+  check "java-multimodule: license.artifactFiltersUrl does not filter a forbidden dependency out, which fails make test across routes" \
+    license_weakening_filters
+  check "java-multimodule: license.missingLicensesFileArtifact does not supply a license-less dependency's license, which fails make test across routes" \
+    license_weakening_missing_artifact
+  check "java-multimodule: license.useRepositoryMissingFiles does not widen a module's useMissingFile, whose license-less dependency fails make test across routes, until the module sets it itself" \
+    license_weakening_repository_files
 }
 
 # Spellings of allowed licenses that real artifacts declare (Vaadin's and Undertow's

@@ -36,7 +36,7 @@ echo "Running tests (including ITs) with JaCoCo${ONLY:+ for $ONLY}..."
 # Run Maven from the root using the reactor; ONLY narrows it with -pl. A failing module stops only its
 # dependents, and failing tests do not stop Maven, so their reports are read below.
 # DEVKIT_FORCED_TEST (scripts/lib/forced_args.sh): no route sets a name it forces.
-"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Dquarkus.log.console.enabled=false -Dquarkus.log.file.enabled=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true "${DEVKIT_FORCED_TEST[@]}" || maven_status=$?
+"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true "${DEVKIT_FORCED_TEST[@]}" || maven_status=$?
 
 echo "Generating coverage report..."
 

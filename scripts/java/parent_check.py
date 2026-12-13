@@ -827,6 +827,13 @@ def check() -> str:
             f"the project path {REPO_ROOT} contains '\\', which the Java build reads as a path separator: "
             "it would compile nothing and run no test, and still pass; move the checkout to a path without it."
         )
+    # license-maven-plugin reads artifactFiltersUrl as a file:// URI built from the project directory,
+    # where '#', '?' or '%' would truncate or misparse the URI.
+    if bad := next((c for c in "#?%" if c in str(REPO_ROOT)), None):
+        raise Failure(
+            f"the project path {REPO_ROOT} contains '{bad}', which license-maven-plugin's file:// "
+            "artifactFiltersUrl URI would misparse or truncate; move the checkout to a path without it."
+        )
     shipped = shipped_parents()
     base = shipped[0]
     poms, reads = project_poms(REPO_ROOT / "pom.xml")
