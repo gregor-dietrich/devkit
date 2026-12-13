@@ -11,7 +11,7 @@ devkit is written against this page; change it here first.
 | `devkit.toml` | The pin (`[devkit]`) and the project values devkit's scripts read (below) |
 | `Makefile` | Profile variables, the two includes, project-only targets |
 | `pom.xml` | Maven: the root pom inherits devkit's parent POM or a parent derived from it (Quarkus, Vaadin), with a `<groupId>` of its own and `maven.compiler.release` (see Parent POM) |
-| `.mvn/jvm.config` | Maven: the `jdk.compiler` exports and opens Error Prone needs |
+| `.mvn/jvm.config` | Maven: the `jdk.compiler` exports and opens Error Prone needs (see Parent POM) |
 | `mvnw`, `.mvn/wrapper/maven-wrapper.properties` | Maven, optional: the Maven wrapper, of any distribution type, for an IDE or a bare build; no devkit target runs it (see Parent POM) |
 | `checkstyle-project.xml` | Maven: the project's own Checkstyle rules, at the root (see Maven configuration) |
 | `checkstyle-suppressions.xml` | Maven: the project's Checkstyle exemptions, in every module, the root included; required (`<suppressions/>` when none) |
@@ -859,8 +859,9 @@ one is missing or stale. A hook it did not write is never overwritten.
     `--help`, `-h`, `-?`, `-X`, `--help-extra`, `--dry-run`,
     `--list-modules`, `-d`, `--describe-module`, `--validate-modules`,
     `-Xshare:dump`, `-XX:AOTMode=create`, `-XX:+PrintFlagsInitial`,
-    `-XX:+PrintSharedArchiveAndExit`, `-XX:+JVMCIPrintProperties`, `-jar`,
-    `-m` and `--module` (checked against JDK 25);
+    `-XX:+PrintSharedArchiveAndExit`, `-XX:+JVMCIPrintProperties`,
+    `-XX:+ReplayCompiles`, `-jar`, `-m` and `--module` (checked against
+    JDK 25; nothing re-checks the list for a newer JDK, #399);
   - or, when it is none of those, has the form `-...:help` or `-...=help`
     (`-Xlog:help`, `-XX:StartFlightRecording:help`), which prints help and
     exits. A `-D...=help` is reported as `-D`.
@@ -870,9 +871,11 @@ one is missing or stale. A hook it did not write is never overwritten.
   `-showversion`, `-Xmx`, `-Xshare:auto`, `-XX:AOTMode=auto`,
   `-XX:+PrintFlagsFinal`, `-XshowSettings`, `-Xlog:gc`, `-verbose:gc`,
   `--add-opens`, `-ea` and a `-D` inside a word (`-XX:-DisableExplicitGC`)
-  do not count. The match runs under `LC_ALL=C` (the stages keep their
-  locale), and a bash that cannot compile the patterns is detected before
-  the check: `pre-push` says so and `make gate` records nothing.
+  do not count, and neither do `--source` or a bare word, which would run a
+  file or a class instead of Maven (#397). The match runs under `LC_ALL=C`
+  (the stages keep their locale), and a bash that cannot compile the patterns
+  is detected before the check: `pre-push` says so and `make gate` records
+  nothing.
 
   The POMs in scope are the root `pom.xml`, every POM a `<module>` names
   (in a profile, too) and every parent a `<parent>` reaches through its
@@ -1868,6 +1871,71 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `MVN_CMD` passes such an option that way. `--file` (`-f`) is not refused
   (#314).
 
+- `scripts/lib/mvn_checked.sh` screens a committed `.mvn/jvm.config` before
+  Maven starts, on every Maven call of the targets, and refuses:
+  - the JVM options listed under [Git hooks](#git-hooks) as ending java or
+    replacing its main class (alone or followed by `=`), `-XX:+ReplayCompiles`
+    among them, and `--source` (alone or followed by `=`);
+  - an option that reads options from a file or loads an agent: `@argfile`,
+    `-XX:VMOptionsFile=`, `-XX:Flags=`, `-Xoptionsfile=`, `-javaagent:`,
+    `-agentpath:`, `-agentlib:` and `-Xrun`;
+  - an option that loads classes from a path ahead of Maven's own, which can
+    replace Maven's main class: any `-Xbootclasspath...`, `--patch-module`,
+    `--upgrade-module-path` and `--module-path` (each alone or followed by
+    `=`), and `-p`;
+  - `-XX:+UnlockDiagnosticVMOptions` and `-XX:+UnlockExperimentalVMOptions`,
+    which unlock options no list here tracks (`-XX:+ReplayCompiles` ends java
+    with 0 behind the first, and JVMCI loads a native library behind the
+    second);
+  - the `-D` properties `maven.conf` and `maven.ext.class.path`, which make
+    Maven load classes from a path before any goal runs, and a `-D` word whose
+    property name (the text up to its first `=`) holds a glob character. Every
+    other `-D` system property stays allowed: the gate-tuning ones are governed
+    by "Accepted: overrides the pins leave open" below and #379, and no other
+    is screened beyond those two names and the glob rule, so
+    `-Duser.home=<committed dir>` can point Maven at committed user-level
+    settings and extensions (#398);
+  - a help word, an option ending in `:help` or `=help` (`-Xlog:help`,
+    `-XX:StartFlightRecording:help`), outside `-D` words. This refuses some
+    `-Xlog:` spellings java would run (`-Xlog:all=warning:help`, which sends
+    log output to a file named `help`, and `-Xlog::help`), an accepted cost:
+    the rule is the same `-...:help`/`-...=help` form as the Git hooks screen,
+    kept identical across the copies, and those spellings have no use;
+  - a NUL byte or a backslash anywhere in the file, a `-D` value included;
+  - a glob character (`*`, `?`, `[`) outside a `-D` value, because `bin/mvn`
+    expands the file's words unquoted. The one exception is a `-Xlog:` word
+    whose literal text before its first glob character is not a prefix of
+    `-Xlog:help`: `-Xlog:gc*:stdout` stays allowed, `-Xlog:*` and `-Xlog:h*`
+    do not, since an expansion keeps that literal prefix;
+  - a bare word, one that does not start with `-`, unless it is the single
+    value right after `--add-exports`, `--add-opens`, `--add-reads`,
+    `--add-modules`, `--limit-modules`, `--enable-native-access`, `-cp`,
+    `-classpath` or `--class-path` (`bin/mvn`'s own later `-classpath`
+    overrides the last three, so they are harmless). One of those options with
+    no value, followed by another option or at the end of the file, is refused
+    too;
+  - a project path holding `|`, `\` or a newline, whenever the file is
+    screened, since `bin/mvn` builds a `sed` command from the project path
+    every time it reads the file (a `|` silently drops every option, and a
+    crafted directory name rewrites them); and a `&` in the project path, but
+    only when the file references `$MAVEN_PROJECTBASEDIR` or
+    `${MAVEN_PROJECTBASEDIR}`.
+
+  The message names the option, or the class of word, and where it found the
+  file; it never prints a value or a path.
+  The screen reads the file as Maven 3.10.2's `bin/mvn` does. The project base
+  is `MAVEN_BASEDIR` when set and not empty, otherwise the same upward `.mvn/`
+  walk as the `.mvn/maven.config` bullet above; an empty base reads
+  `/.mvn/jvm.config` and does not fall back to the working directory. The file
+  is skipped unless it is a regular file or a link to one, and refused when it
+  cannot be read. `\r` and `\n` join the lines into one, `#` is not a comment
+  (`bin/mvn` does not strip it, so a `#` word is a bare word),
+  `$MAVEN_PROJECTBASEDIR` and `${MAVEN_PROJECTBASEDIR}` are substituted, and
+  words split on spaces and tabs. A NUL byte is refused because the launcher's
+  command substitution drops it. The `jdk.compiler` `--add-exports` and
+  `--add-opens` lines, `-Xmx` and the other `-D` system properties stay
+  allowed. The screen is a denylist of the options measured so far (#404).
+
 - It commits the files the table above lists. `.mvn/jvm.config` carries
   the `jdk.compiler` `--add-exports` and `--add-opens` lines as devkit's
   `tests/fixtures/java-monolith/.mvn/jvm.config` lists them. The parent
@@ -2061,10 +2129,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     #379 tracks the names planning and review named without measuring them;
     the snapshot's other rows are not classified.
     Outside the claim are Maven's own options (refused where they weaken a
-    gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above;
-    `--file` is #314), dependency-check (see `make audit`) and the tools'
-    version properties (`-D<tool>.version`), accepted under
-    [Plugin checksums](#plugin-checksums).
+    gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above; `--file`
+    is #314), JVM options (the bullet on `.mvn/jvm.config` above refuses the
+    ones it lists, and that list is a denylist: archive and restore options
+    are unmeasured, #404, and `-XX:OnError` and `-XX:OnOutOfMemoryError` pass,
+    #400; a JVM options variable can still carry them, #396), dependency-check
+    (see `make audit`) and the tools' version properties
+    (`-D<tool>.version`), accepted under [Plugin checksums](#plugin-checksums).
 - Excluding generated sources is the consumer's: checkstyle
   `<sourceDirectories>`, PMD `<excludeRoots>`, the SpotBugs filter and
   `error-prone.extra.args`.
@@ -2332,11 +2403,18 @@ repository, fails the build with
   project's dependency graph, and only while no unlisted code runs inside
   Maven: code in Maven's JVM can replace the resolver components that do
   the checking, so an unlisted core extension (`.mvn/extensions.xml`), a jar
-  on `maven.ext.class.path` (set through any `-D`), a Java agent
-  (`-javaagent:` in a JVM options variable or `.mvn/jvm.config`), a build
+  on `maven.ext.class.path` (set through any `-D`), a Java agent, a
+  code-loading JVM option (`-Xbootclasspath...`, `--module-path`), a build
   extension or plugin the project adds, or a plugin the parent manages whose
   version the project overrides with a literal `<version>` can defeat
-  verification of the listed tools too.
+  verification of the listed tools too. `MVN_CMD` refuses the agents, the
+  code-loading options and the `-D` properties `maven.conf` and
+  `maven.ext.class.path` in `.mvn/jvm.config`, but a JVM options variable can
+  still carry them (#396), `maven.ext.class.path` in `.mvn/maven.config` or
+  `MAVEN_ARGS`, `.mvn/extensions.xml` and `-Duser.home` in `.mvn/jvm.config`
+  can still run unlisted code (#398), the archive options it leaves
+  unmeasured can too (#404), and `-XX:OnError=` and `-XX:OnOutOfMemoryError=`
+  run a command and pass (#400).
 - A per-platform native, an artifact whose id ends in the platform it is
   built for and which a build resolves only for its own platform, through a
   profile the build machine's OS activates (brotli4j's `native-<os>-<arch>`),

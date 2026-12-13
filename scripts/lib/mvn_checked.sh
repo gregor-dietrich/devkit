@@ -33,6 +33,23 @@
 # or its value. The call's own arguments are not checked for these: the scripts pass -N, -pl and
 # -f themselves. A -D word of MAVEN_ARGS or the config file is checked only for a double quote at
 # an edge, and -f there is not refused (#314).
+# The .mvn/jvm.config in raw_base (the lookup result or MAVEN_BASEDIR before falling back to pwd,
+# matching bin/mvn evaluating "$MAVEN_PROJECTBASEDIR/.mvn/jvm.config" directly, so an empty base
+# reads /.mvn/jvm.config) is also screened when a regular file or symlink to one (and an unreadable
+# one fails the call). Refused: a project path holding |, a backslash or a newline (bin/mvn builds a
+# sed command from it whenever it reads the file); NUL bytes; backslashes (which /bin/sh echo can
+# expand); a MAVEN_PROJECTBASEDIR reference when the project path holds an & (sed's replacement).
+# Lines are joined on CR/LF without stripping #, MAVEN_PROJECTBASEDIR is substituted, and the
+# resulting unquoted words (split at spaces and tabs, not globbed here) are screened for: JVM
+# exit/help options (-version, -XX:+ReplayCompiles, -Xlog:help ...), --source, @argfiles,
+# options-files and agents, options that load classes from a path ahead of Maven's own
+# (-Xbootclasspath*, --patch-module, --upgrade-module-path, --module-path, -p), the -D properties
+# maven.conf and maven.ext.class.path, -XX:+UnlockDiagnosticVMOptions and
+# -XX:+UnlockExperimentalVMOptions, glob characters (*, ? or [) in a -D property name or, except
+# in a -Xlog: word whose text before the first glob character is not a prefix of -Xlog:help, in any
+# other word (a glob in a -D value is fine: the expansion keeps the -D<name>= prefix), bare
+# non-option arguments, and space-taking options (the module options, -cp, -classpath and
+# --class-path) missing their value.
 # failIfMissing=false lets what the file does not list (the project's own artifacts) through.
 # record=false keeps a record=true of MAVEN_ARGS, .mvn/maven.config or the call's arguments from
 # writing what the build resolves instead of verifying it. originAware=false keys the file by path,
@@ -67,6 +84,20 @@ loggers=(
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler=warn
     -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugins.pmd=warn
 )
+# jvm_file_re, exit_re and jvm_help_re are copies of scripts/gate.sh's file_re (without -D), exit_re
+# and help_re, which scripts/hooks/pre-push.sh duplicates: tests/hooks_test.sh's
+# case_jvm_screen_parity pins them to each other.
+jvm_file_re='@|-XX:VMOptionsFile=|-XX:Flags=|-Xoptionsfile=|-javaagent:|-agentpath:|-agentlib:|-Xrun'
+exit_re='-version|--version|-fullversion|--full-version|-Xinternalversion|-help|--help|-h|-[?]|-X|--help-extra|--dry-run|--list-modules|-d|--describe-module|--validate-modules|-jar|-m|--module|-Xshare:dump|-XX:AOTMode=create|-XX:[+]PrintFlagsInitial|-XX:[+]PrintSharedArchiveAndExit|-XX:[+]JVMCIPrintProperties|-XX:[+]ReplayCompiles'
+jvm_exit_re='^('"$exit_re"')(=|$)'
+jvm_prefix_re='^('"$jvm_file_re"')'
+jvm_help_re='^-[^[:space:]]*[:=]help$'
+# the options that make java load classes from a path ahead of Maven's own (jvm only: gate.sh has none)
+jvm_code_re='^(-Xbootclasspath|--patch-module(=|$)|--upgrade-module-path(=|$)|--module-path(=|$)|-p$)'
+# the switches that unlock HotSpot's diagnostic and experimental options, behind which sit options no
+# list here tracks (-XX:+ReplayCompiles ends java with 0, JVMCI loads a native library); HotSpot
+# takes them only in this exact spelling
+jvm_unlock_re='^-XX:[+](UnlockDiagnosticVMOptions|UnlockExperimentalVMOptions)$'
 refuse() { # refuse TEXT: the message on stderr, then the end of the check's subshell
     echo "ERROR: mvn_checked.sh $1" >&2
     exit 1
@@ -190,9 +221,144 @@ find_maven_basedir() (
     done
     printf '%s\n' "${basedir}"
 )
-# check_maven_args ARG...: refuses what MAVEN_ARGS, ARG... and the config file Maven will read
-# hold that must not reach the launcher; prints debug when -X or --debug is among them. It runs in
-# a subshell of the caller, which exit ends.
+# src_label BASE NAME: sets src to where the .mvn/NAME of BASE (empty: the launcher's lookup found no
+# directory) is read from, for the messages
+src_label() {
+    if [[ -n $1 && ( $1 == "$(pwd)" || $1 == "$(pwd -P)" ) ]]; then
+        src=.mvn/$2
+    elif [[ -n ${MAVEN_BASEDIR:-} ]]; then
+        src="MAVEN_BASEDIR's .mvn/$2"
+    else
+        src="the .mvn/$2 of another directory"
+    fi
+}
+# check_jvm_config RAW_BASE: refuses what RAW_BASE/.mvn/jvm.config (an empty RAW_BASE reads
+# /.mvn/jvm.config, as bin/mvn does) holds that would end java, replace Maven's main class, make
+# java load classes from a path of the project, read options from another file, load an agent, or
+# let the launcher's unquoted expansion or its sed command inject an option (the header lists them).
+# Mirrors bin/mvn's concat_lines and its unquoted $MAVEN_OPTS.
+check_jvm_config() {
+    local raw_base=$1 jvm_cfg=$1/.mvn/jvm.config src content word expect_val=0 opt name lit glob kept total
+    local -a words
+    [[ -f $jvm_cfg ]] || return 0
+    src_label "$raw_base" jvm.config
+    # concat_lines builds a sed script from the project path whether or not the file names it: a |
+    # ends the pattern (injecting commands), a backslash or newline breaks the script, and sed
+    # failing makes the launcher drop every option. The path itself stays out of the message.
+    if [[ $raw_base == *'|'* || $raw_base == *\\* || $raw_base == *$'\n'* ]]; then
+        refuse "refuses a project path holding |, a backslash or a newline: Maven's launcher builds a sed command from the project path whenever it reads $src, which can inject sed commands or make sed fail and drop every option. Move the project to another path."
+    fi
+    # bash 3.2 reads a regex it cannot compile as no match, so the screens are checked on known
+    # positives first.
+    if ! { [[ '-version' =~ $jvm_exit_re ]] && [[ '-XX:+ReplayCompiles' =~ $jvm_exit_re ]] &&
+        [[ '-javaagent:/x' =~ $jvm_prefix_re ]] && [[ '-Xlog:help' =~ $jvm_help_re ]] &&
+        [[ '-Xbootclasspath/a:x' =~ $jvm_code_re ]] && [[ '--module-path=x' =~ $jvm_code_re ]] &&
+        [[ '-p' =~ $jvm_code_re ]] && [[ ! '-Xmx1g' =~ $jvm_exit_re ]] &&
+        [[ ! '-Xmx1g' =~ $jvm_prefix_re ]] && [[ ! '-Xmx1g' =~ $jvm_help_re ]] &&
+        [[ ! '-Xmx1g' =~ $jvm_code_re ]] && [[ ! '-Dp=x' =~ $jvm_code_re ]] &&
+        [[ '-XX:+UnlockDiagnosticVMOptions' =~ $jvm_unlock_re ]] &&
+        [[ ! '-XX:-UnlockDiagnosticVMOptions' =~ $jvm_unlock_re ]]; }; then
+        refuse "cannot screen $src: its JVM options regular expressions do not work in this bash."
+    fi
+    cat -- "$jvm_cfg" >/dev/null 2>&1 || refuse "cannot read $src, which Maven would read."
+    # the bytes left after tr removed the NULs, against the file's own count; wc reads to the end, so
+    # tr never meets a closed pipe. macOS pads wc's count with spaces.
+    kept=$(LC_ALL=C tr -d '\0' <"$jvm_cfg" 2>/dev/null | wc -c) || kept=
+    total=$(wc -c <"$jvm_cfg" 2>/dev/null) || total=
+    kept=${kept//[[:space:]]/}
+    total=${total//[[:space:]]/}
+    if [[ ! $kept =~ ^[0-9]+$ || ! $total =~ ^[0-9]+$ ]]; then
+        refuse "cannot check $src for NUL bytes, which Maven's launcher strips when reading it."
+    elif (( kept != total )); then
+        refuse "refuses a NUL byte in $src: Maven's launcher strips NUL bytes when reading it, which can hide an option. Remove it."
+    fi
+    content=$(cat -- "$jvm_cfg" 2>/dev/null) || refuse "cannot read $src, which Maven would read."
+    [[ $content != *\\* ]] || refuse "refuses a backslash in $src: Maven's launcher passes it through /bin/sh echo, which can expand escapes into another option. Remove it."
+    content=${content//[$'\r\n']/ }
+    # shellcheck disable=SC2016 # literal MAVEN_PROJECTBASEDIR strings for bin/mvn's sed substitution
+    local p_braced='${MAVEN_PROJECTBASEDIR}' p_plain='$MAVEN_PROJECTBASEDIR'
+    if [[ $content == *"$p_braced"* || $content == *"$p_plain"* ]]; then
+        # & stands for the matched text in sed's replacement and is inert in its pattern, so a
+        # path holding one matters only where the file names MAVEN_PROJECTBASEDIR
+        if [[ $raw_base == *'&'* ]]; then
+            refuse "refuses a MAVEN_PROJECTBASEDIR reference in $src while the project path holds an &: Maven's launcher substitutes it unescaped in sed, where it stands for the matched text."
+        fi
+        content=${content//"$p_braced"/$raw_base}
+        content=${content//"$p_plain"/$raw_base}
+    fi
+    # the launcher's unquoted $MAVEN_OPTS splits at spaces and tabs; read does the same, no glob
+    IFS=$' \t' read -r -a words <<<"$content"
+    for word in ${words[@]+"${words[@]}"}; do
+        if [[ $word =~ $jvm_exit_re ]]; then
+            opt=${BASH_REMATCH[1]}
+            refuse "refuses $opt in $src: java would end or replace Maven's main class before any goal runs, so no gate would run. Remove it."
+        fi
+        if [[ $word == --source || $word == --source=* ]]; then
+            refuse "refuses --source in $src: java would run a source file instead of Maven, so no gate would run. Remove it."
+        fi
+        if [[ $word =~ $jvm_prefix_re ]]; then
+            opt=${BASH_REMATCH[1]%[:=]}
+            refuse "refuses ${opt/#@/@argfile} in $src: java would read options from a file or load an agent before Maven runs. Remove it."
+        fi
+        if [[ $word != -D* && $word =~ $jvm_help_re ]]; then
+            refuse "refuses a help option (-...:help or -...=help) in $src: java would print help and end before Maven runs, so no gate would run. Remove it."
+        fi
+        if [[ $word =~ $jvm_code_re ]]; then
+            # fixed names: the text after -Xbootclasspath is the project's, and stays out of the message
+            opt=${word%%=*}
+            ! [[ $word == -Xbootclasspath* ]] || opt=-Xbootclasspath
+            refuse "refuses $opt in $src: java would load classes from a path ahead of Maven's own, which can replace Maven's main class, so no gate would run. Remove it."
+        fi
+        if [[ $word =~ $jvm_unlock_re ]]; then
+            refuse "refuses $word in $src: it unlocks JVM options that can end java or load code before Maven runs, which this screen does not list. Remove it."
+        fi
+        if [[ $word == -D* ]]; then
+            name=${word#-D}
+            name=${name%%=*}
+            if [[ $name == maven.conf || $name == maven.ext.class.path ]]; then
+                refuse "refuses -D$name in $src: the property makes Maven load classes from a path before any goal runs. Remove it."
+            fi
+        fi
+        # The launcher expands MAVEN_OPTS unquoted, so a glob can expand into another option or
+        # argument (a file named -version). The expansion keeps the literal text before the first
+        # glob character and is not split again, so a glob is harmless in a -D value (the name is
+        # checked above and must hold none) and in a -Xlog: word whose literal text is not a prefix
+        # of -Xlog:help: among -Xlog: words only the exact -Xlog:help ends java with 0
+        # (-Xlog:help:stdout and -Xlog:x=help fail with 1, -Xlog:all=warning:help runs Maven).
+        glob=0
+        if [[ $word == *[*?\[]* ]]; then
+            glob=1
+            if [[ $word == -D* ]]; then
+                [[ $name == *[*?\[]* ]] || glob=0
+            elif [[ $word == -Xlog:* ]]; then
+                lit=${word%%[*?\[]*}
+                [[ "-Xlog:help" == "$lit"* ]] || glob=0
+            fi
+        fi
+        (( ! glob )) || refuse "refuses a glob character (*, ? or [) in $src: Maven's launcher expands MAVEN_OPTS unquoted, which can expand a pattern into another option or argument. Remove it."
+        if (( expect_val )); then
+            if [[ $word == -* ]]; then
+                refuse "refuses an option without its value in $src: java would take the next option as its argument. Supply the value or remove the option."
+            fi
+            expect_val=0
+            continue
+        fi
+        if [[ $word != -* ]]; then
+            refuse "refuses a bare argument in $src: java would run it as a main class or source file instead of Maven. Remove it."
+        fi
+        # -cp, -classpath and --class-path take a value too: bin/mvn's own -classpath, which comes
+        # after the jvm.config options, overrides them, so they are harmless, but their value is no
+        # bare argument
+        case $word in
+            --add-exports | --add-opens | --add-reads | --add-modules | --limit-modules | --enable-native-access | -cp | -classpath | --class-path)
+                expect_val=1 ;;
+        esac
+    done
+    (( expect_val == 0 )) || refuse "refuses a trailing option without its value in $src: java would take the next launcher option as its argument. Supply the value or remove the option."
+}
+# check_maven_args ARG...: refuses what MAVEN_ARGS, ARG..., the .mvn/maven.config and the
+# .mvn/jvm.config Maven will read hold that must not reach the launcher; prints debug when -X or
+# --debug is among them. It runs in a subshell of the caller, which exit ends.
 check_maven_args() {
     local margs word='' in_word=false quote='' c i base cfg content line
     want_debug=0 src=MAVEN_ARGS noun=word
@@ -219,19 +385,15 @@ check_maven_args() {
     for word in "$@"; do
         scan_word "$word" "${word//[\"\']/}"
     done
-    if [[ -n ${MAVEN_BASEDIR:-} ]]; then base=$MAVEN_BASEDIR; else base=$(find_maven_basedir "$@"); fi
+    local raw_base
+    if [[ -n ${MAVEN_BASEDIR:-} ]]; then raw_base=$MAVEN_BASEDIR; else raw_base=$(find_maven_basedir "$@"); fi
+    base=$raw_base
     # an empty base (a -f directory the lookup could not enter) is the working directory to Maven, which
     # canonicalizes the empty project directory against the JVM's, this script's
     [[ -n $base ]] || base=$(pwd)
     cfg=$base/.mvn/maven.config
     noun=line
-    if [[ $base == "$(pwd)" || $base == "$(pwd -P)" ]]; then
-        src=.mvn/maven.config
-    elif [[ -n ${MAVEN_BASEDIR:-} ]]; then
-        src="MAVEN_BASEDIR's .mvn/maven.config"
-    else
-        src='the .mvn/maven.config of another directory'
-    fi
+    src_label "$base" maven.config
     if [[ -f $cfg ]]; then
         # cat, not $(<file): under errexit, bash 5.2 ends the whole shell when that redirection fails,
         # whatever follows ||
@@ -241,6 +403,7 @@ check_maven_args() {
             [[ -z $line || $line == '#'* ]] || check_word "$line"
         done <<<"$content"
     fi
+    check_jvm_config "$raw_base"
     if [[ $want_debug == 1 ]]; then echo debug; fi
 }
 # LC_ALL=C: every split and match is bytewise, whatever the caller's locale; shopt nocasematch is

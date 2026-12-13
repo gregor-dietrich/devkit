@@ -817,9 +817,11 @@ fi
 [[ -z "${MAVEN_DEBUG_OPTS-}" ]] || echo "WARNING: MAVEN_DEBUG_OPTS is set (the launcher hands it to java, which can skip tests)."
 # JVM options, as in gate.sh (see there for what counts; the definitions are
 # duplicated: this hook stays self-contained). A new option goes into file_re or
-# exit_re.
+# exit_re. Also duplicated in scripts/lib/mvn_checked.sh (its exit_re, its
+# jvm_file_re, which is file_re without -D, and its jvm_help_re, help_re
+# anchored to the whole word).
 file_re='-D|@|-XX:VMOptionsFile=|-XX:Flags=|-Xoptionsfile=|-javaagent:|-agentpath:|-agentlib:|-Xrun'
-exit_re='-version|--version|-fullversion|--full-version|-Xinternalversion|-help|--help|-h|-[?]|-X|--help-extra|--dry-run|--list-modules|-d|--describe-module|--validate-modules|-jar|-m|--module|-Xshare:dump|-XX:AOTMode=create|-XX:[+]PrintFlagsInitial|-XX:[+]PrintSharedArchiveAndExit|-XX:[+]JVMCIPrintProperties'
+exit_re='-version|--version|-fullversion|--full-version|-Xinternalversion|-help|--help|-h|-[?]|-X|--help-extra|--dry-run|--list-modules|-d|--describe-module|--validate-modules|-jar|-m|--module|-Xshare:dump|-XX:AOTMode=create|-XX:[+]PrintFlagsInitial|-XX:[+]PrintSharedArchiveAndExit|-XX:[+]JVMCIPrintProperties|-XX:[+]ReplayCompiles'
 jvm_re='(^|[[:space:]])(('"$file_re"')|('"$exit_re"')([[:space:]=]|$))'
 help_re='(^|[[:space:]])(-[^[:space:]]*[:=]help)([[:space:]]|$)'
 dq='"' sq="'"

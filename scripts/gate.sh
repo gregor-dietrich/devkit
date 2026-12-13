@@ -838,9 +838,11 @@ fi
 # -showversion does not count. Every variable gets the same test; a JVM that
 # rejects an option fails loudly. The message names the option, never a value
 # (a help word is named whole: its value is the literal help). A new option goes
-# into file_re or exit_re. Duplicated in scripts/hooks/pre-push.sh.
+# into file_re or exit_re. Duplicated in scripts/hooks/pre-push.sh, and in
+# scripts/lib/mvn_checked.sh (its exit_re, its jvm_file_re, which is file_re
+# without -D, and its jvm_help_re, help_re anchored to the whole word).
 file_re='-D|@|-XX:VMOptionsFile=|-XX:Flags=|-Xoptionsfile=|-javaagent:|-agentpath:|-agentlib:|-Xrun'
-exit_re='-version|--version|-fullversion|--full-version|-Xinternalversion|-help|--help|-h|-[?]|-X|--help-extra|--dry-run|--list-modules|-d|--describe-module|--validate-modules|-jar|-m|--module|-Xshare:dump|-XX:AOTMode=create|-XX:[+]PrintFlagsInitial|-XX:[+]PrintSharedArchiveAndExit|-XX:[+]JVMCIPrintProperties'
+exit_re='-version|--version|-fullversion|--full-version|-Xinternalversion|-help|--help|-h|-[?]|-X|--help-extra|--dry-run|--list-modules|-d|--describe-module|--validate-modules|-jar|-m|--module|-Xshare:dump|-XX:AOTMode=create|-XX:[+]PrintFlagsInitial|-XX:[+]PrintSharedArchiveAndExit|-XX:[+]JVMCIPrintProperties|-XX:[+]ReplayCompiles'
 jvm_re='(^|[[:space:]])(('"$file_re"')|('"$exit_re"')([[:space:]=]|$))'
 help_re='(^|[[:space:]])(-[^[:space:]]*[:=]help)([[:space:]]|$)'
 dq='"' sq="'"

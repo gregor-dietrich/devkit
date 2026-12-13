@@ -487,6 +487,7 @@ case_pre_push_environment() { # variables that can skip or deselect tests: warn,
     "MAVEN_OPTS=-m|MAVEN_OPTS holds -m (it can skip tests)." \
     "MAVEN_OPTS=--module|MAVEN_OPTS holds --module (it can skip tests)." \
     "MAVEN_OPTS=-XX:+JVMCIPrintProperties|MAVEN_OPTS holds -XX:+JVMCIPrintProperties (it can skip tests)." \
+    "MAVEN_OPTS=-XX:+ReplayCompiles|MAVEN_OPTS holds -XX:+ReplayCompiles (it can skip tests)." \
     "MAVEN_OPTS=-javaagent:/x.jar|MAVEN_OPTS holds -javaagent (it can skip tests)." \
     "JDK_JAVA_OPTIONS=-agentpath:/x.so|JDK_JAVA_OPTIONS holds -agentpath (it can skip tests)." \
     "MAVEN_OPTS=-agentlib:jdwp=transport=dt_socket|MAVEN_OPTS holds -agentlib (it can skip tests)." \
@@ -2196,7 +2197,7 @@ case_notice_inert_parity() { # the stale-base notice's inert is pin-notice.sh's,
   b=$(sed -n '/^ *inert() {/,/^ *}/p' "$root/scripts/hooks/stale-base-notice.sh" | sed 's/^[[:space:]]*//')
   [[ -n $a && $(grep -c '^inert() {$' <<<"$a") == 1 && $(grep -c '^inert() {$' <<<"$b") == 1 && $a == "$b" ]]
 }
-case_jvm_screen_parity() { # the hook stays self-contained, so the two copies must not drift
+case_jvm_screen_parity() { # the hook stays self-contained, so the three copies (gate.sh, the hook, mvn_checked.sh's regexes) must not drift
   local removal names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan) a b alt
   alt=$(IFS='|' && echo "${names[*]}")
   local extract="/^while IFS= read -r fn; /p;/^(leftover|file_re|exit_re|jvm_re|help_re|dq)=/p;/^($alt)\\(\\)/,/^}/p"
@@ -2207,7 +2208,22 @@ case_jvm_screen_parity() { # the hook stays self-contained, so the two copies mu
   # does scripts/hooks.sh itself, at its top level.
   grep -qF "'$removal'" "$root/scripts/hooks.sh" && grep -qxF "$removal" "$root/scripts/hooks.sh" || return 1
   # Every listed helper was extracted: a name changed in both files drops out.
-  [[ $(grep -c '_re=' <<<"$a") == 4 && $(grep -cE '^(while IFS= read -r fn; |leftover=)' <<<"$a") == 2 && $(grep -cE '^[a-z_]+\(\) \{' <<<"$a") == "${#names[@]}" && $a == "$b" ]]
+  [[ $(grep -c '_re=' <<<"$a") == 4 && $(grep -cE '^(while IFS= read -r fn; |leftover=)' <<<"$a") == 2 && $(grep -cE '^[a-z_]+\(\) \{' <<<"$a") == "${#names[@]}" && $a == "$b" ]] || return 1
+  local gate_exit checked_exit gate_file checked_file
+  gate_exit=$(grep '^exit_re=' "$root/scripts/gate.sh") || return 1
+  checked_exit=$(grep '^exit_re=' "$root/scripts/lib/mvn_checked.sh") || return 1
+  [[ $gate_exit == exit_re=\'?*\' && $(grep -c '^exit_re=' <<<"$gate_exit") == 1 && $(grep -c '^exit_re=' <<<"$checked_exit") == 1 && $gate_exit == "$checked_exit" ]] || return 1
+  gate_file=$(sed -n "s/^file_re='\\([^']*\\)'$/\\1/p" "$root/scripts/gate.sh")
+  checked_file=$(sed -n "s/^jvm_file_re='\\([^']*\\)'$/\\1/p" "$root/scripts/lib/mvn_checked.sh")
+  [[ -n $gate_file && -n $checked_file && $(grep -c '^file_re=' "$root/scripts/gate.sh") == 1 && $(grep -c '^jvm_file_re=' "$root/scripts/lib/mvn_checked.sh") == 1 && $gate_file == "-D|$checked_file" ]] || return 1
+  # gate.sh's help_re is the core between its word edges; mvn_checked.sh's jvm_help_re is that core
+  # anchored to the whole word
+  local gate_help core checked_help
+  gate_help=$(grep '^help_re=' "$root/scripts/gate.sh") || return 1
+  checked_help=$(grep '^jvm_help_re=' "$root/scripts/lib/mvn_checked.sh") || return 1
+  core=${gate_help#"help_re='(^|[[:space:]])("}
+  core=${core%")([[:space:]]|\$)'"}
+  [[ $core == -* && $core != *"help_re"* && $(grep -c '^help_re=' "$root/scripts/gate.sh") == 1 && $(grep -c '^jvm_help_re=' "$root/scripts/lib/mvn_checked.sh") == 1 && $checked_help == "jvm_help_re='^$core\$'" ]]
 }
 case_status_override_copies() { # the status override of strictly_clean is held verbatim by the status reads that copy it
   local override spec
@@ -2268,6 +2284,7 @@ case_gate_environment() { # variables that can skip or deselect tests
     'MAVEN_OPTS=-m|MAVEN_OPTS holds -m' \
     'MAVEN_OPTS=--module|MAVEN_OPTS holds --module' \
     'MAVEN_OPTS=-XX:+JVMCIPrintProperties|MAVEN_OPTS holds -XX:+JVMCIPrintProperties' \
+    'MAVEN_OPTS=-XX:+ReplayCompiles|MAVEN_OPTS holds -XX:+ReplayCompiles' \
     'MAVEN_OPTS=-javaagent:/x.jar|MAVEN_OPTS holds -javaagent' \
     'JDK_JAVA_OPTIONS=-agentpath:/x.so|JDK_JAVA_OPTIONS holds -agentpath' \
     'MAVEN_OPTS=-agentlib:jdwp=transport=dt_socket|MAVEN_OPTS holds -agentlib' \
@@ -2776,7 +2793,7 @@ t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
-t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically" case_jvm_screen_parity
+t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's" case_jvm_screen_parity
 t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
 t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate removes an inherited shell function, exported or from BASH_ENV, that hides an untracked file, and no stage sees one; it records nothing under BASH_ENV or a function that stays" case_gate_functions

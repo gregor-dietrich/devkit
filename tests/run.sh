@@ -298,7 +298,19 @@
 #          return ending a line, nothing trimmed, a # line skipped) and in
 #          MAVEN_ARGS as its split reads it (a tab or a newline ending a
 #          word, quotes removed, a backslash kept);
-#          mvn_checked.sh to refuse each acting spelling as MAVEN_ARGS; and
+#          mvn_checked.sh to refuse each acting spelling as MAVEN_ARGS;
+#          make test of a copy with -version committed in its
+#          .mvn/jvm.config to fail before Maven, naming the option and the
+#          file; the same launcher to end 0 on each .mvn/jvm.config trap case
+#          (an exit or help option, an argfile, a CR, a NUL byte, a backslash,
+#          -XX:+ReplayCompiles, a project path that injects sed commands, a
+#          glob expanding into -version, a project path holding " -version"
+#          split by MAVEN_PROJECTBASEDIR and, where the JDK the launcher
+#          starts (JAVA_HOME's, else the java on PATH) has a javac, a bare
+#          source file, a stub Launcher behind -Xbootclasspath/a: and a stub
+#          MavenCli behind -Dmaven.conf=) with mvn_checked.sh refusing each by
+#          its own message without starting the launcher, and Maven to start
+#          under the allowed -cp and -Xlog: words (jvm_config_conformance); and
 #          the pinned Maven to be the one mvn_checked.sh's refusals were
 #          reviewed against.
 #          Expect lint to fail on a duplicated block of 81 tokens, CPD naming
@@ -2835,10 +2847,18 @@ launcher_checks() {
   git -C "$config" add .mvn/maven.config && git -C "$config" commit -q -m config
   check "java-monolith: --non-recursive in a committed .mvn/maven.config fails make lint before Maven, naming the option and the file" \
     make_says fail "$config" lint "refuses --non-recursive (-N) in .mvn/maven.config"
+  local jvmcfg=$work/jvm-config-refused
+  setup "$root/tests/fixtures/java-monolith" "$jvmcfg"
+  printf '%s\n' -version >>"$jvmcfg/.mvn/jvm.config"
+  git -C "$jvmcfg" add .mvn/jvm.config && git -C "$jvmcfg" commit -q -m jvm-config
+  check "java-monolith: -version in a committed .mvn/jvm.config fails make test before Maven, naming the option and the file" \
+    make_says fail "$jvmcfg" test "refuses -version in .mvn/jvm.config"
   check "scripts: the pinned Maven launcher acts on each spelling in the conformance lists, as an argument, a .mvn/maven.config line or a MAVEN_ARGS word, and fails on each of the inert and rejected ones" \
     launcher_conformance
   check "scripts: mvn_checked.sh refuses, from MAVEN_ARGS, every spelling the pinned launcher acts on" \
     refuses_acting_spellings
+  check "scripts: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case it is measured to (exit and help options, an argfile, a CR, a NUL byte, a backslash, -XX:+ReplayCompiles, a sed-injecting project path, a glob, a path split by MAVEN_PROJECTBASEDIR, and with a javac a bare source file and the -Xbootclasspath/a: and -Dmaven.conf= stubs) and starts on the -cp and -Xlog: words it allows and mvn_checked.sh refuses each by its own message without starting the launcher" \
+    jvm_config_conformance
   check "scripts: the pinned Maven is the version mvn_checked.sh's refusals were reviewed against" \
     launcher_reviewed
 }
@@ -2941,9 +2961,131 @@ refuses_acting_spellings() {
   [[ -z $bad ]] || { echo "mvn_checked.sh let through:$bad"; return 1; }
 }
 
+# jvm_config_conformance: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case (its
+# NUL and backslash cases where /bin/sh strips or expands them; the -Xbootclasspath/a: and
+# -Dmaven.conf= ones with a compiled stub, and the bare source file one, where the JDK has a javac),
+# and mvn_checked.sh refuses every one by the message of its own rule, without starting the
+# launcher, while letting java-monolith's .mvn/jvm.config through, alone and with the -cp and -Xlog:
+# words it allows appended, on which the real launcher starts Maven too.
+jvm_config_conformance() {
+  local mvn dir=$work/jvm-config-conformance argfile=$work/jvm-config-conformance-argfile
+  local stub=$work/jvm-config-conformance-stub stub_log=$work/jvm-config-conformance-stub.log
+  local stubs=$work/jvm-config-conformance-stubs split="$work/jvm-config-conformance-split/bad -version" inject="$work/jvm-config-conformance-inject/x|g;s#Xmx1g#version#;s|a|b"
+  local launcher_args='' bad="" rc err has_nul=0 has_bs=0 javac boot_jar
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  mkdir -p "$dir/.mvn" "$inject/.mvn"
+  printf '%s\n' -version >"$argfile"
+  cat >"$stub" <<'EOF'
+#!/bin/sh
+printf 'ran\n' >"$STUB_LOG"
+EOF
+  chmod +x "$stub"
+  ! /bin/sh -c 'test "$(printf "a\0b")" = ab' >/dev/null 2>&1 || has_nul=1
+  [[ $(/bin/sh -c 'echo "\\0163"' 2>/dev/null) != s ]] || has_bs=1
+  # The two stubs for the code-loading cases, compiled by the JDK the launcher starts (JAVA_HOME's,
+  # else the java on PATH's, as bin/mvn picks it): a Launcher that ends 0 (loaded from
+  # -Xbootclasspath/a: ahead of the app class path), and a MavenCli that returns 0 under
+  # ${maven.conf}/logging (the first plexus.core entry of bin/m2.conf). Without a javac the two
+  # cases and the bare source file one are skipped, with a SKIP line.
+  javac=${JAVA_HOME:-$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.home = //p')}/bin/javac
+  boot_jar=$(compgen -G "${mvn%/bin/mvn}/boot/plexus-classworlds-*.jar" | head -n 1) || boot_jar=
+  if [[ ! -x $javac ]]; then
+    echo "SKIP jvm_config_conformance's stub and bare source file cases: no javac at $javac (the JDK the launcher starts has none)"
+    javac=
+  elif [[ -z $boot_jar ]]; then
+    bad="$bad [no boot/plexus-classworlds-*.jar under the pinned Maven, which the stubs compile against]"
+    javac=
+  else
+    mkdir -p "$stubs/src/org/codehaus/plexus/classworlds/launcher" "$stubs/src/org/apache/maven/cli" "$stubs/boot" "$stubs/conf/logging"
+    echo 'package org.codehaus.plexus.classworlds.launcher; public class Launcher { public static void main(String[] a) {} }' \
+      >"$stubs/src/org/codehaus/plexus/classworlds/launcher/Launcher.java"
+    echo 'package org.apache.maven.cli; public class MavenCli { public static int main(String[] a, org.codehaus.plexus.classworlds.ClassWorld w) { return 0; } }' \
+      >"$stubs/src/org/apache/maven/cli/MavenCli.java"
+    if ! { "$javac" -d "$stubs/boot" "$stubs/src/org/codehaus/plexus/classworlds/launcher/Launcher.java" >/dev/null 2>&1 &&
+      "$javac" -cp "$boot_jar" -d "$stubs/conf/logging" "$stubs/src/org/apache/maven/cli/MavenCli.java" >/dev/null 2>&1; }; then
+      bad="$bad [javac could not compile the stubs]"
+      javac=
+    fi
+  fi
+
+  # check_jvm_case LABEL BYTES REAL WANT [DIR]: with BYTES (printf %b) as DIR's (default: dir) .mvn/jvm.config,
+  # the real launcher exits 0 when REAL is 1, and mvn_checked.sh refuses with exit 1 and a message holding WANT,
+  # the stub launcher never run
+  check_jvm_case() {
+    local label=$1 bytes=$2 check_real=$3 want=$4 d=${5:-$dir}
+    printf '%b' "$bytes" >"$d/.mvn/jvm.config"
+    if (( check_real )); then
+      rc=0
+      launcher_exit "$d" "$mvn" || rc=$?
+      [[ $rc == 0 ]] || bad="$bad [real launcher '$label': exit $rc]"
+    fi
+    : >"$stub_log"
+    rc=0
+    err=$(cd "$d" && unset MAVEN_ARGS MAVEN_OPTS && MAVEN_BASEDIR='' MVN_LAUNCHER=$stub STUB_LOG=$stub_log JAVA_VERSION=25 \
+      "$root/scripts/lib/mvn_checked.sh" 2>&1 >/dev/null) || rc=$?
+    [[ $rc == 1 && $err == *"mvn_checked.sh refuses $want"* && ! -s $stub_log ]] ||
+      bad="$bad [mvn_checked.sh '$label': exit $rc stub=$([[ -s $stub_log ]] && echo ran || echo no) err=$err]"
+  }
+
+  check_jvm_case '-version' '-version\n' 1 '-version in .mvn/jvm.config'
+  check_jvm_case '--dry-run' '--dry-run\n' 1 '--dry-run in .mvn/jvm.config'
+  check_jvm_case '-Xlog:help' '-Xlog:help\n' 1 'a help option'
+  check_jvm_case '-XX:StartFlightRecording:help' '-XX:StartFlightRecording:help\n' 1 'a help option'
+  check_jvm_case '@argfile' "@${argfile//\\/\\\\}\\n" 1 '@argfile in .mvn/jvm.config'
+  check_jvm_case '-Xmx64m CR -version' '-Xmx64m\r-version\n' 1 '-version in .mvn/jvm.config'
+  check_jvm_case 'NUL byte' '-ver\000sion\n' "$has_nul" 'a NUL byte'
+  check_jvm_case 'backslash escape' '-ver\\0163ion\n' "$has_bs" 'a backslash'
+  # the unlock switch comes first (java requires it), so it is what the screen names
+  check_jvm_case '-XX:+ReplayCompiles' '-XX:+UnlockDiagnosticVMOptions -XX:+ReplayCompiles -XX:ReplayDataFile=/dev/null\n' 1 \
+    '-XX:+UnlockDiagnosticVMOptions in .mvn/jvm.config'
+  check_jvm_case 'sed injection through the project path' '-Xmx1g\n' 1 'a project path holding |' "$inject"
+  # the launcher expands MAVEN_OPTS unquoted, in the directory it runs from, where -version exists
+  : >"$dir/-version"
+  check_jvm_case 'glob expanding into -version' '-versio?\n' 1 'a glob character'
+  rm -f "$dir/-version"
+  # the project path, unquoted in the options, splits at the space and leaves -version as a word of its own
+  # (a suffix such as /h would make it -version/h, which java rejects)
+  mkdir -p "$split/.mvn"
+  # shellcheck disable=SC2016 # a literal MAVEN_PROJECTBASEDIR reference for the launcher to substitute
+  check_jvm_case 'project path holding " -version" split by MAVEN_PROJECTBASEDIR' '-XX:HeapDumpPath=${MAVEN_PROJECTBASEDIR}\n' 1 '-version in .mvn/jvm.config' "$split"
+  # javac is empty without a JDK's javac, or when the stubs did not compile (reported above)
+  if [[ -n $javac ]]; then
+    check_jvm_case '-Xbootclasspath/a: with a Launcher stub' "-Xbootclasspath/a:$stubs/boot\\n" 1 '-Xbootclasspath in .mvn/jvm.config'
+    check_jvm_case '-Dmaven.conf= with a MavenCli stub' "-Dmaven.conf=$stubs/conf\\n" 1 '-Dmaven.conf in .mvn/jvm.config'
+    # java runs a source file as the main class, with Maven's own arguments as its arguments
+    echo 'public class Ok { public static void main(String[] a) {} }' >"$dir/Ok.java"
+    check_jvm_case 'bare source file' 'Ok.java\n' 1 'a bare argument in .mvn/jvm.config'
+    rm -f "$dir/Ok.java"
+  fi
+  unset -f check_jvm_case
+
+  # check_jvm_pass LABEL [LINE]: with java-monolith's .mvn/jvm.config (and LINE appended) as dir's, mvn_checked.sh
+  # starts the stub launcher, and the real launcher runs Maven (-v ends it with 0 only once it started)
+  check_jvm_pass() {
+    cp "$root/tests/fixtures/java-monolith/.mvn/jvm.config" "$dir/.mvn/jvm.config"
+    [[ -z ${2-} ]] || printf '%s\n' "$2" >>"$dir/.mvn/jvm.config"
+    rc=0
+    launcher_exit "$dir" "$mvn" -v || rc=$?
+    [[ $rc == 0 ]] || bad="$bad [real launcher '$1': exit $rc]"
+    : >"$stub_log"
+    rc=0
+    err=$(cd "$dir" && unset MAVEN_ARGS MAVEN_OPTS && MAVEN_BASEDIR='' MVN_LAUNCHER=$stub STUB_LOG=$stub_log JAVA_VERSION=25 \
+      "$root/scripts/lib/mvn_checked.sh" 2>&1 >/dev/null) || rc=$?
+    [[ $rc == 0 && -s $stub_log ]] ||
+      bad="$bad [$1: exit $rc stub=$([[ -s $stub_log ]] && echo ran || echo no) err=$err]"
+  }
+  check_jvm_pass 'java-monolith jvm.config'
+  check_jvm_pass 'java-monolith jvm.config with -cp x' '-cp x'
+  check_jvm_pass 'java-monolith jvm.config with -Xlog:gc*:stdout' '-Xlog:gc*:stdout'
+  unset -f check_jvm_pass
+
+  [[ -z $bad ]] || { echo "jvm_config_conformance failed:$bad"; return 1; }
+}
+
 # launcher_reviewed: the pinned Maven is the version mvn_checked.sh's refusals (refused_name there, acting_spellings
-# above) were reviewed against. The tarball is pinned by hash and its options change only with the version, so a bump
-# fails here until they are reviewed again.
+# above, and .mvn/jvm.config's concat_lines / unquoted $MAVEN_OPTS in bin/mvn) were reviewed against. The tarball is
+# pinned by hash and its options and launcher script change only with the version, so a bump fails here until they
+# are reviewed again.
 launcher_reviewed() {
   local reviewed=3.10.2
   [[ $(maven_version "$root") == "$reviewed" ]] ||

@@ -572,6 +572,40 @@ target with `ONLY` instead, and use `MAVEN_ARGS=--fail-at-end` to see every
 failing module in one run. A script that calls `MVN_CMD` passes such an option
 as its own argument.
 
+Every Maven call of the Java targets also now screens a committed
+`.mvn/jvm.config` before Maven starts, and refuses one holding:
+
+- a JVM exit or main-class option (`-version`, `--dry-run`, `-jar`,
+  `--module`, `-XX:+ReplayCompiles` and the rest), `--source`, or a help word
+  (`-Xlog:help`);
+- an option that reads options from a file or loads an agent (`@argfile`,
+  `-XX:VMOptionsFile=`, `-XX:Flags=`, `-Xoptionsfile=`, `-javaagent:`,
+  `-agentpath:`, `-agentlib:`, `-Xrun`), or loads classes from a path ahead of
+  Maven's own (`-Xbootclasspath...`, `--patch-module`,
+  `--upgrade-module-path`, `--module-path`, `-p`), or unlocks HotSpot's
+  diagnostic or experimental options (`-XX:+UnlockDiagnosticVMOptions`,
+  `-XX:+UnlockExperimentalVMOptions`);
+- the `-D` properties `maven.conf` and `maven.ext.class.path`;
+- a `#` comment: Maven 3.10.2's `bin/mvn` does not strip it, so `#` and the
+  words after it are bare words;
+- a bare word (one not starting with `-`) other than the single value after
+  `--add-exports`, `--add-opens`, `--add-reads`, `--add-modules`,
+  `--limit-modules`, `--enable-native-access`, `-cp`, `-classpath` or
+  `--class-path`, and one of those options with no value;
+- a NUL byte or a backslash anywhere, and a glob character (`*`, `?`, `[`)
+  outside a `-D` value, except in a `-Xlog:` word whose text before its first
+  glob character is not a start of `-Xlog:help` (`-Xlog:gc*:stdout` passes;
+  `-Xlog:*` and `-Xlog:h*` do not);
+- an unreadable `.mvn/jvm.config`, which v0.12.x ran with no options.
+
+When the project has a `.mvn/jvm.config` (a regular file or a link to one), it
+also refuses a project path holding `|`, `\` or a newline, and one holding `&`
+when the file references `$MAVEN_PROJECTBASEDIR`: `bin/mvn` builds a `sed`
+command from the path, which drops or rewrites the file's options. Inline any
+`@argfile` options directly into `.mvn/jvm.config` and remove `#` comment
+lines. The `jdk.compiler` `--add-exports` and `--add-opens` lines, `-Xmx` and
+other `-D` system properties stay allowed.
+
 Every Java target now refuses a project path that contains a backslash,
 before Maven runs: the Java build read it as a path separator, so it
 compiled nothing, ran no test and still passed. Move such a checkout to a
