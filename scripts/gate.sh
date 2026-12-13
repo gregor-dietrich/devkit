@@ -7,7 +7,8 @@
 # the verdict about another tree than the commit HEAD names:
 #   - the project is the git top level, whose gate pre-push runs;
 #   - HEAD exists, and the ref backend lets us see it move (files, with a
-#     HEAD reflog), since a run that moved HEAD verified no single commit;
+#     readable HEAD reflog), since a run that moved HEAD verified no single
+#     commit;
 #   - the tree was strictly clean at the start and at the end, so the verdict
 #     is about the commit, not about edits or untracked files (read without
 #     fsmonitor or the untracked cache, with git's local environment variables
@@ -801,7 +802,7 @@ pom_scan() {
 reasons=""
 why() { reasons="${reasons:+$reasons; }$1"; }
 
-record="" marker="" head=""
+record="" marker="" head="" log_size=""
 trap '[[ -z "$marker" ]] || rm -f "$marker"' EXIT
 if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     record=$(git rev-parse --git-path devkit-verified-head)
@@ -921,6 +922,14 @@ fi
 # Beside the record (same filesystem and timestamp granularity): the files
 # touched after it are what moved HEAD during the run.
 [[ -n "$reasons" ]] || marker=$(mktemp "$record.XXXXXX") || why "no marker could be created"
+# The reflog's size too, read here and at the end: a HEAD move a git command
+# makes in this worktree appends to it, while find -newer misses a file
+# written in the marker's own timestamp tick (a whole second under busybox
+# find, a coarse clock tick on Linux before 6.13), so a move away and back
+# within it leaves no newer file. A rewrite (git reflog expire or delete)
+# that ends at the start size goes unseen, and a move written past git (to
+# HEAD or a ref file directly) appends nothing.
+[[ -n "$reasons" ]] || log_size=$(wc -c 2> /dev/null < "$log_path") || why "the HEAD reflog could not be read"
 
 # Cleared, an outer `make -i/-k/-n/-o` cannot reach a stage, nor can makefiles
 # MAKEFILES adds. A command-line VAR=value still reaches the stages' environment
@@ -948,9 +957,14 @@ if [[ "$rc" -eq 0 && -z "$reasons" ]]; then
     pom_scan || why "could not scan the project's POMs"
     [[ -z "$pom_ambient" ]] || why "the project's POMs depend on ambient state that appeared during the run: ${pom_ambient//$'\n'/, } (they can skip tests)"
     # find -newer, not -nt: bash 3.2 compares whole seconds. A failing find
-    # counts as a move. This also catches A -> B -> A, which keeps the SHA.
+    # counts as a move, as does a reflog whose size changed, that is no longer
+    # a regular file (a FIFO would block wc) or that cannot be read. The size
+    # catches A -> B -> A, which keeps the SHA; find catches it only after the
+    # marker's timestamp tick.
     moved=$(find -H "$head_path" "$log_path" -newer "$marker" 2>&1) || moved=failed
-    [[ -z "$moved" && "$(git rev-parse --verify --quiet HEAD)" == "$head" ]] || why "HEAD moved during the run"
+    [[ -f "$log_path" ]] && end_size=$(wc -c 2> /dev/null < "$log_path") || end_size=failed
+    [[ -z "$moved" && "$end_size" == "$log_size" &&
+        "$(git rev-parse --verify --quiet HEAD)" == "$head" ]] || why "HEAD moved during the run"
 fi
 
 if [[ "$rc" -ne 0 ]]; then

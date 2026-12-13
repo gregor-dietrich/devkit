@@ -510,6 +510,12 @@ local checkout or reset has happened. `make gate` declines to record HEAD
 ("the tree was not clean at the start") when `git status`, run with fsmonitor
 off, prints anything on stderr.
 
+`make gate` now also compares the size of the HEAD reflog at the start and
+the end of its run, so a HEAD that git moves away and back in the checkout's
+worktree within one timestamp tick of the run's start (a whole second where
+`find` is busybox's, a few milliseconds on Linux before 6.13) no longer gets
+recorded. A HEAD reflog that cannot be read now also refuses the record.
+
 `make untag` now refuses a name that is not a release tag (X.Y.Z, optionally
 prefixed `v` and followed by `rcN` or `-rcN`, no leading zeros), and refuses,
 deleting nothing, when `git ls-remote` cannot read origin's tags. Delete any

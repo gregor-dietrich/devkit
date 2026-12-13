@@ -1038,11 +1038,13 @@ one is missing or stale. A hook it did not write is never overwritten.
   its gate; checked at both ends too), no gitlink lacks a `.gitmodules` entry
   (`git submodule` cannot list its filters, so an embedded repository added
   with `git add` gets no record until it has an entry or `git rm --cached
-  <path>` removes it), HEAD did not move during the run (detected through HEAD
-  and its reflog, so a move away and back counts, and no reflog means no
-  record), the
-  ref backend is not reftable, and none of `MAVEN_ARGS`, `MAVEN_BASEDIR`,
-  `MAVEN_DEBUG_OPTS` (any value counts), `PYTEST_ADDOPTS`,
+  <path>` removes it), HEAD did not move during the run (detected through the
+  modification times of HEAD and its reflog and the reflog's size, so a move
+  away and back by git in this worktree counts, however quickly it is made,
+  though a reflog rewrite during the run that ends at its start size goes
+  unseen, and no readable reflog means no record), the ref backend is not
+  reftable, and none of `MAVEN_ARGS`,
+  `MAVEN_BASEDIR`, `MAVEN_DEBUG_OPTS` (any value counts), `PYTEST_ADDOPTS`,
   `PYTEST_PLUGINS`, `PYTHONOPTIMIZE`, `COVERAGE_RCFILE`,
   `COVERAGE_FORCE_CONFIG`, `BASH_ENV`, a JVM option `pre-push` warns on above in
   `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`,

@@ -2523,7 +2523,48 @@ case_gate_head_moved() { # and came back to the same SHA; and stayed moved
   norecord "HEAD moved during the run" DURING='git commit -q --no-verify --allow-empty -m tmp && git reset -q --hard HEAD~1' || return 1
   [[ $(g rev-parse HEAD) == "$before" ]] || return 1
   : >"$HOOK_LOG"
+  # touch -r gives HEAD and its reflog the marker's mtime, which find -newer
+  # does not count, as find does not count a touch within the marker's
+  # timestamp tick (#290): only the reflog's size sees the move, on every
+  # userland.
+  # shellcheck disable=SC2016 # DURING is evaluated by the stage's recipe
+  norecord "HEAD moved during the run" DURING='git commit -q --no-verify --allow-empty -m tmp && git reset -q --hard HEAD~1 && set -- .git/devkit-verified-head.* && [ $# = 1 ] && touch -r "$1" .git/HEAD .git/logs/HEAD' || return 1
+  [[ $(g rev-parse HEAD) == "$before" ]] || return 1
+  : >"$HOOK_LOG"
   norecord "HEAD moved during the run" DURING='git commit -q --no-verify --allow-empty -m tmp'
+}
+case_gate_reflog_not_file() { # an empty reflog replaced by a directory, whose wc prints 0 too
+  fresh
+  : >"$clone/.git/logs/HEAD"
+  # shellcheck disable=SC2016 # DURING is evaluated by the stage's recipe
+  norecord "HEAD moved during the run" DURING='set -- .git/devkit-verified-head.* && [ $# = 1 ] && rm .git/logs/HEAD && mkdir .git/logs/HEAD && touch -r "$1" .git/logs/HEAD'
+}
+case_gate_reflog_fifo() { # a FIFO in its place at the end is not opened (it would block wc)
+  fresh
+  local opened=$work/fifo-opened status=0
+  rm -f "$opened"
+  # The writer blocks until something opens the FIFO for reading, then leaves
+  # OPENED behind; its output goes nowhere, so run's capture does not wait on it.
+  # shellcheck disable=SC2016 # DURING is evaluated by the stage's recipe
+  norecord "HEAD moved during the run" OPENED="$opened" DURING='set -- .git/devkit-verified-head.* && [ $# = 1 ] && rm .git/logs/HEAD && mkfifo .git/logs/HEAD && touch -r "$1" .git/logs/HEAD && { { trap - INT QUIT; printf x >.git/logs/HEAD && : >"$OPENED"; } </dev/null >/dev/null 2>&1 & }' || status=1
+  [[ ! -e $opened ]] || status=1 # nothing opened the FIFO
+  # Opened read-write, a FIFO does not block (Linux, macOS): it releases the writer.
+  exec 3<>"$clone/.git/logs/HEAD" && exec 3<&- || status=1
+  return "$status"
+}
+case_gate_unreadable_reflog() { # at the start and at the end, without a word on stderr
+  fresh
+  chmod 000 "$clone/.git/logs/HEAD"
+  norecord "the HEAD reflog could not be read" && [[ -z $err ]]
+  local rc_=$? # the chmod must not hide the verdict
+  chmod 600 "$clone/.git/logs/HEAD"
+  ((rc_ == 0)) || return 1
+  fresh
+  # chmod changes no mtime, so only the size read sees it.
+  norecord "HEAD moved during the run" DURING='chmod 000 .git/logs/HEAD' && [[ -z $err ]]
+  rc_=$?
+  chmod 600 "$clone/.git/logs/HEAD"
+  return $rc_
 }
 case_gate_outer_flags() { # an outer make -i, or a MAKEFILES .IGNORE:, must not reach the stages
   fresh
@@ -2928,10 +2969,11 @@ t "pre-push warns on a ref that is not HEAD and on a dirty tree" case_pre_push_w
 t "pre-push warns when git status fails" case_pre_push_status_fails
 t "pre-push warns on untracked dirt that status.showUntrackedFiles=no hides" case_pre_push_warns_hidden
 t "pre-push warns on a dirty submodule that submodule.<name>.ignore=all hides" case_pre_push_warns_submodule
-if [[ $(id -u) != 0 ]]; then # root reads a directory whatever its mode
+if [[ $(id -u) != 0 ]]; then # root reads a file or directory whatever its mode
   t "pre-push warns when git status cannot read a directory" case_pre_push_warns_unreadable
   t "make gate records nothing when git status cannot read a directory" case_gate_unreadable_dir
   t "pre-push does not skip the gate when git status cannot read a directory" case_pre_push_no_skip_unreadable
+  t "make gate records nothing, with nothing on stderr, when the HEAD reflog cannot be read at the start or the end" case_gate_unreadable_reflog
 fi
 t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
@@ -3046,6 +3088,8 @@ t "make gate records nothing without a HEAD reflog" case_gate_no_reflog
 t "make gate records nothing for a project below the git top level" case_gate_nested
 t "make gate records nothing when the tree changed during the run" case_gate_tree_changed
 t "make gate records nothing when HEAD moved during the run, back or not" case_gate_head_moved
+t "make gate records nothing when the HEAD reflog is no longer a regular file at the end" case_gate_reflog_not_file
+t "make gate does not open a FIFO in place of the HEAD reflog at the end, and records nothing" case_gate_reflog_fifo
 t "make gate: outer make flags do not reach the stages" case_gate_outer_flags
 t "make gate warns when the record path is a directory, and exits 0" case_gate_record_directory
 t "make gate records nothing in a reftable repository" case_gate_reftable
