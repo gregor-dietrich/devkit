@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # Hermetic tests for scripts/hooks.sh and the hooks it installs. Per case, a
 # fresh clone of a local bare origin holding a stub project: devkit.toml with
 # a pin, .devkit linking to it, and a Makefile whose lint-repo and test
@@ -6,10 +6,18 @@
 # shell code in DURING. DEVKIT is this repository; git reads no user or system
 # config, ignore or attributes file, and not the caller's template directory,
 # and runs no automatic gc or maintenance. Prints PASS/FAIL per case.
-set -euo pipefail
 # An inherited shell function could replace git or any command of the cases' own
-# calls, so it goes before the first external command.
-while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2>/dev/null || :; done < <(declare -F)
+# calls: under -p this shell imports none, and scripts/gate.sh's six strip lines,
+# run here before anything else (and before set -u, as there), keep every bash
+# the cases start from importing one (a removal loop would call declare, read
+# and unset, which one can replace).
+# Exactly the six lines: a range whose end stopped matching would run to the end of gate.sh.
+strip=$(sed -n '/^\[\[ -o privileged \]\]/,/^unset dk_e /p' "$(dirname "$0")/../scripts/gate.sh") || strip=
+[[ $(wc -l <<<"$strip") -eq 6 && ${strip##*$'\n'} == "unset dk_e "* ]] ||
+  { echo "ERROR: the six strip lines could not be read from scripts/gate.sh" >&2; exit 1; }
+eval "$strip"
+unset strip
+set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 # Physical: hooks.sh reports resolved paths, and macOS's TMPDIR is under the
@@ -23,7 +31,7 @@ trap '[[ -z $fifo_writer ]] || kill "$fifo_writer" 2>/dev/null || :; rm -rf "$wo
 # shellcheck disable=SC2046 # one argument per variable name
 unset $(git rev-parse --local-env-vars) CI FAIL GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR
 # What the hooks and make gate react to: an ambient one would change the cases.
-unset ONLY MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS PYTEST_ADDOPTS PYTEST_PLUGINS COVERAGE_RCFILE COVERAGE_FORCE_CONFIG PYTHONOPTIMIZE MAVEN_SKIP_RC BASH_ENV \
+unset ONLY MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS PYTEST_ADDOPTS PYTEST_PLUGINS COVERAGE_RCFILE COVERAGE_FORCE_CONFIG PYTHONOPTIMIZE MAVEN_SKIP_RC BASH_ENV DEVKIT_UNEXPORTED \
   X Y D SEL NOPE F d p r MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEFILES
 export HOME=$work/home GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
 git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
@@ -90,7 +98,7 @@ sysrc() {
 gate() { # gate [VAR=value...]
   local skip=()
   sysrc >/dev/null && [[ " $* " != *" MAVEN_SKIP_RC="* ]] && skip=(MAVEN_SKIP_RC=1)
-  run env PROJECT_ROOT="$clone" "${skip[@]}" "$@" "$root/scripts/gate.sh"
+  run env PROJECT_ROOT="$clone" ${skip[@]+"${skip[@]}"} "$@" "$root/scripts/gate.sh" # bash 3.2: an empty "${skip[@]}" is unbound under set -u
 }
 g() { git -C "$clone" "$@"; }
 logged() { [[ "$(<"$HOOK_LOG")" == "$1" ]]; }
@@ -940,24 +948,26 @@ case_stale_fetch_exported_set() { # an exported function named set does not run 
     [[ $rc == 0 && $out == *"WARNING: origin/main was last fetched more than 60 minutes ago"* ]]
   fi
 }
-case_notice_posix_off() { # the notice hooks and scripts/hooks.sh leave POSIX mode before their first process substitution; the others write no such line
+case_notice_posix_off() { # the notice hooks and scripts/hooks.sh leave POSIX mode on the line right after the strip block; the others write no such line
   fresh
   install
-  local h first off
+  local h f off strip
   for h in post-checkout post-merge post-rewrite; do
-    off=$(grep -nF 'set +o posix' "$hooks/$h" | head -n 1 | cut -d: -f1) || return 1
-    first=$(grep -n '<(' "$hooks/$h" | head -n 1 | cut -d: -f1) || return 1
-    [[ -n $off && -n $first ]] && ((off < first)) || return 1
+    f=$hooks/$h
+    off=$(grep -nF '[[ ! -o posix ]] || set +o posix' "$f" | head -n 1 | cut -d: -f1) || return 1
+    strip=$(grep -n '^unset dk_e ' "$f" | head -n 1 | cut -d: -f1) || return 1
+    [[ -n $off && -n $strip ]] && ((off == strip + 1)) || return 1
   done
   for h in pre-commit pre-push; do
     [[ -f $hooks/$h ]] || return 1
     ! grep -qF 'set +o posix' "$hooks/$h" || return 1
   done
-  off=$(grep -nxF '[[ ! -o posix ]] || set +o posix' "$root/scripts/hooks.sh" | head -n 1 | cut -d: -f1) || return 1
-  first=$(grep -nF 'done < <(declare -F)' "$root/scripts/hooks.sh" | head -n 1 | cut -d: -f1) || return 1
-  [[ -n $off && -n $first ]] && ((off < first))
+  f=$root/scripts/hooks.sh
+  off=$(grep -nxF '[[ ! -o posix ]] || set +o posix' "$f" | head -n 1 | cut -d: -f1) || return 1
+  strip=$(grep -n '^unset dk_e ' "$f" | head -n 1 | cut -d: -f1) || return 1
+  [[ -n $off && -n $strip ]] && ((off == strip + 1))
 }
-case_stale_base_posix() { # POSIX mode in the hooks' bash: bites only where /bin/bash is older than 5.1 (macOS's 3.2), where the removal's process substitution is a syntax error; where /bin/bash is 5.1 or later (CI's) it checks the notice's output under POSIX mode only
+case_stale_base_posix() { # POSIX mode in the hooks' bash: bites only where /bin/bash is older than 5.1 (macOS's 3.2), where the parts' process substitution is a syntax error; where /bin/bash is 5.1 or later (CI's) it checks the notice's output under POSIX mode only
   fresh
   install
   behind
@@ -2102,7 +2112,7 @@ case_gate_env() { # git's local environment variables are unset, as pre-push doe
   GIT_CONFIG_PARAMETERS=$params prints_nothing g --no-optional-locks status --porcelain || return 1
   norecord "the tree was not clean at the start" GIT_CONFIG_PARAMETERS="$params"
 }
-case_gate_functions() { # an inherited shell function replaces no command of the screens or the stages
+case_gate_functions() { # the script's own shell imports no exported function and sources no BASH_ENV, and no stage's bash gets one
   local envwhy="BASH_ENV is set (bash sources it in every recipe, where a function it defines can replace a command the tests run)"
   if ! unimported; then
     fresh
@@ -2113,19 +2123,29 @@ case_gate_functions() { # an inherited shell function replaces no command of the
     # shellcheck disable=SC2016 # DURING is evaluated by the stage's recipe
     gate 'BASH_FUNC_devkit_probe%%=() { :; }' DURING='declare -F >>"$HOOK_LOG"'
     [[ $rc == 0 && $out == "make gate: recorded"* && -e $(rec) ]] && logged "$both" || return 1
+    fresh
+    # shellcheck disable=SC2016 # DURING is evaluated by the stage's recipe
+    gate 'BASH_FUNC_devkit_probe%%=() { :; }' DURING='[[ -z ${DEVKIT_UNEXPORTED+x} ]] || echo MARKER >>"$HOOK_LOG"' # the restart's marker never reaches a stage
+    [[ $rc == 0 && $out == "make gate: recorded"* && -e $(rec) ]] && logged "$both" || return 1
   fi
-  # A function BASH_ENV defines is removed on every bash: its reason is BASH_ENV, not a leftover.
+  # BASH_ENV is not sourced by the script's own shell (-p), so a git function it defines reaches the screens no more than an exported one: the dirt is
+  # seen and the only reason left is BASH_ENV itself, which the recipes still source. A readonly one changes nothing either.
   fresh
   echo dirt >"$clone/untracked"
   printf 'git%s\n' "$hide_status" >"$work/bash_env"
   prints_nothing plain BASH_ENV="$work/bash_env" /bin/bash -c 'git status --porcelain' || return 1
   norecord "the tree was not clean at the start; $envwhy" BASH_ENV="$work/bash_env" || return 1
   fresh
+  echo dirt >"$clone/untracked"
+  printf 'git%s\nreadonly -f git\n' "$hide_status" >"$work/bash_env"
+  prints_nothing plain BASH_ENV="$work/bash_env" /bin/bash -c 'git status --porcelain' || return 1
+  norecord "the tree was not clean at the start; $envwhy" BASH_ENV="$work/bash_env" || return 1
+  fresh
   printf '%s\n' 'f() { :; }' 'readonly -f f' >"$work/bash_env"
-  norecord "$envwhy; an inherited shell function could not be removed (it can replace a command the screens or the tests run)" BASH_ENV="$work/bash_env"
+  norecord "$envwhy" BASH_ENV="$work/bash_env"
 }
-case_pre_push_functions() { # the hook removes inherited shell functions before it decides to skip, before its own top-level lookup and before its stages
-  local bash_env=$work/bash_env envwarn='WARNING: BASH_ENV is set (' leftwarn='WARNING: an inherited shell function could not be removed (it can replace a command the screens or the tests run).'
+case_pre_push_functions() { # the hook runs without an exported function or BASH_ENV in its own shell, before it decides to skip, before its own top-level lookup and before its stages
+  local bash_env=$work/bash_env envwarn='WARNING: BASH_ENV is set ('
   gated || return 1
   if ! unimported; then
     echo dirt >"$clone/untracked"
@@ -2144,52 +2164,167 @@ case_pre_push_functions() { # the hook removes inherited shell functions before 
     say env "BASH_FUNC_git%%=$hide_top" git push -q origin main
     [[ $rc == 0 ]] && logged "$both" || return 1 # the hook's own top-level lookup ran without it
   fi
-  # Through BASH_ENV, which every bash sources: a function it defines is removed.
+  # Through BASH_ENV, which the hook's own shell no longer sources (-p; the recipes still do): the screens and the
+  # top-level lookup see the real git, so the dirt is seen, the gate runs and the warning names BASH_ENV, whether the
+  # function is readonly or not. What failed before (a readonly one the removal could not remove ended the hook
+  # closed, or warned "could not be removed") no longer happens: the hook's own shell never held it.
   gated || return 1
   echo dirt >"$clone/untracked"
   printf 'git%s\n' "$hide_status" >"$bash_env"
   prints_nothing plain BASH_ENV="$bash_env" /bin/bash -c 'git status --porcelain' || return 1
   say env BASH_ENV="$bash_env" git push -q origin main
-  [[ $rc == 0 && $out != *skipping* && $out == *"$envwarn"* && $out != *"could not be removed"* ]] && logged "$both" || return 1
+  [[ $rc == 0 && $out != *skipping* && $out == *"$envwarn"* ]] && logged "$both" || return 1
   gated || return 1
   echo dirt >"$clone/untracked" # an empty BASH_ENV still skips a clean tree (below)
   printf 'git%s\n' "$hide_top" >"$bash_env"
   ! plain BASH_ENV="$bash_env" /bin/bash -c 'git rev-parse --show-toplevel' || return 1
   say env BASH_ENV="$bash_env" git push -q origin main
   [[ $rc == 0 && $out != *skipping* ]] && logged "$both" || return 1
-  # One that stays (readonly) and fails the lookup cannot end the hook with success: its parts fail closed on it.
   gated || return 1
+  echo dirt >"$clone/untracked" # a clean recorded tree would skip
   printf 'git%s\nreadonly -f git\n' "$hide_top" >"$bash_env"
   ! plain BASH_ENV="$bash_env" /bin/bash -c 'git rev-parse --show-toplevel' || return 1
   say env BASH_ENV="$bash_env" git push -q origin main
-  [[ $rc != 0 && $out != *skipping* && $(g rev-parse origin/main) != "$(g rev-parse HEAD)" ]] && logged "" || return 1
+  [[ $rc == 0 && $out != *skipping* && $out == *"$envwarn"* && $(g rev-parse origin/main) == "$(g rev-parse HEAD)" ]] && logged "$both" || return 1 # the gate ran and the push went through
   gated || return 1
   echo dirt >"$clone/untracked"
   printf 'git%s\nreadonly -f git\n' "$hide_status" >"$bash_env"
   prints_nothing plain BASH_ENV="$bash_env" /bin/bash -c 'git status --porcelain' || return 1
   say env BASH_ENV="$bash_env" git push -q origin main
-  [[ $rc == 0 && $out != *skipping* && $out == *"$envwarn"* && $out == *"$leftwarn"* ]] && logged "$both" || return 1
-  # The same body lets pre-commit's hook pass no more.
+  [[ $rc == 0 && $out != *skipping* && $out == *"$envwarn"* ]] && logged "$both" || return 1
+  # Nor does it end pre-commit's hook before its gate: the gate runs and the commit goes through.
   fresh
   install
   echo two >>"$clone/file"
   printf 'git%s\nreadonly -f git\n' "$hide_top" >"$bash_env"
   say env BASH_ENV="$bash_env" git commit -qam two
-  [[ $rc != 0 && $(g rev-list --count HEAD) == 1 ]] && logged "" || return 1
-  # An empty BASH_ENV file removes nothing and the record still skips.
+  [[ $rc == 0 && $(g rev-list --count HEAD) == 2 ]] && logged "lint-repo index=unset dir=unset" || return 1
+  # An empty BASH_ENV file changes nothing and the record still skips.
   gated || return 1
   say env BASH_ENV=/dev/null git push -q origin main
   [[ $rc == 0 && $out == *"skipping the gate" ]] && logged ""
 }
-case_hooks_script_functions() { # make hooks renders and make check-hooks compares under no inherited function, and an exported set does not run before the removal
+case_hooks_script_functions() { # make hooks renders and make check-hooks compares with no exported function in the script's shell, and an exported set does not end make hooks
   if ! unimported; then
     fresh
     prints_nothing env 'BASH_FUNC_sed%%=() { :; }' /bin/bash -c 'sed p' <<< x || return 1
     run env 'BASH_FUNC_sed%%=() { :; }' 'BASH_FUNC_set%%=() { exit 0; }' PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
     [[ $rc == 0 && -z $err ]] && grep -qF "skipping the gate" "$hooks/pre-push" || return 1
-    run make -s -f "$root/make/common.mk" check-hooks
+    run env 'BASH_FUNC_sed%%=() { :; }' make -s -f "$root/make/common.mk" check-hooks
     quiet
   fi
+}
+case_exported_builtins() { # #383: an exported declare, read, unset, command, exit or git defeats nothing: make gate and both gating hooks still screen and run their stages
+  local fns=('BASH_FUNC_declare%%=() { return 0; }' 'BASH_FUNC_read%%=() { return 1; }' 'BASH_FUNC_unset%%=() { :; }' 'BASH_FUNC_command%%=() { return 1; }' 'BASH_FUNC_exit%%=() { :; }' "BASH_FUNC_git%%=$hide_status")
+  unimported && return 0 # SKIP: nothing is imported, so nothing is exported to defeat
+  fresh
+  echo dirt >"$clone/untracked"
+  norecord "the tree was not clean at the start" "${fns[@]}" || return 1
+  gated || return 1
+  echo dirt >"$clone/untracked"
+  say env "${fns[@]}" git push -q origin main
+  [[ $rc == 0 && $out != *skipping* ]] && logged "$both" || return 1
+  fresh
+  install
+  echo two >>"$clone/file"
+  say env FAIL=lint-repo "${fns[@]}" git commit -qam two
+  [[ $rc != 0 && $out == *"INTENDED lint-repo FAILURE"* && $(g rev-list --count HEAD) == 1 ]] &&
+    logged "lint-repo index=unset dir=unset"
+}
+case_broken_env() { # an env that ignores -u leaves the exported function in place: make gate and the hooks refuse, record nothing and run no stage
+  local msg='ERROR: an exported shell function (BASH_FUNC_*) is still in the environment after the restart without them, or DEVKIT_UNEXPORTED was set; refusing to run.' shim=$work/shim real fn='BASH_FUNC_devkit_probe%%=() { :; }'
+  unimported && return 0 # SKIP: no exported function stays in the environment
+  real=$(command -v env) || return 1
+  rm -rf "$shim"
+  mkdir "$shim"
+  # bash -p, not sh: dash drops BASH_FUNC_* itself, which would make a broken env look like a working one.
+  # shellcheck disable=SC2016 # the shim's own code
+  printf '%s\n' '#!/bin/bash -p' 'while [[ ${1-} == -u ]]; do shift 2; done' "exec '$real' \"\$@\"" >"$shim/env"
+  chmod +x "$shim/env"
+  fresh
+  gate PATH="$shim:$PATH" "$fn"
+  [[ $rc == 1 && $err == *"$msg"* && ! -e $(rec) ]] && logged "" || return 1
+  fresh
+  install
+  g commit -q --no-verify --allow-empty -m two
+  say env PATH="$shim:$PATH" "$fn" git push -q origin main
+  [[ $rc != 0 && $out == *"$msg"* && ! -e $(rec) && $(g rev-parse origin/main) != "$(g rev-parse HEAD)" ]] && logged ""
+}
+case_spoofed_name() { # where /proc lists the environment, a value holding a line that looks like an exported function is no refusal
+  [[ -f /proc/self/environ && -r /proc/self/environ ]] || { echo "SKIP a spoofed BASH_FUNC_ name (no /proc: env lists the environment, and the spoof refuses)" >&2; return 0; }
+  fresh
+  gate "DEVKIT_PROBE=x
+BASH_FUNC_devkit_spoof%%=() { :; }"
+  [[ $rc == 0 && $out == "make gate: recorded"* && -e $(rec) ]] && logged "$both"
+}
+case_without_p() { # a shell that starts a script without -p (bash <script>) is refused before anything runs: make gate, a hook and make hooks
+  local msg='by its path or with bash -p'
+  fresh
+  install
+  run env PROJECT_ROOT="$clone" /bin/bash "$root/scripts/gate.sh"
+  [[ $rc != 0 && $err == *"$msg"* && ! -e $(rec) ]] && logged "" || return 1
+  run /bin/bash "$hooks/pre-push" </dev/null
+  [[ $rc != 0 && $err == *"$msg"* && ! -e $(rec) ]] && logged "" || return 1
+  run env PROJECT_ROOT="$clone" /bin/bash "$root/scripts/hooks.sh" status
+  [[ $rc != 0 && $err == *"$msg"* ]] || return 1
+  # Not folded by nocasematch from a BASH_ENV rc: set -o physical puts P in $-, which *p* would match.
+  printf '%s\n' 'set -o physical; shopt -s nocasematch' >"$work/rc"
+  run env PROJECT_ROOT="$clone" BASH_ENV="$work/rc" /bin/bash "$root/scripts/gate.sh"
+  [[ $rc != 0 && $err == *"$msg"* && ! -e $(rec) ]] && logged ""
+}
+case_strip_copy() { # the six strip lines alone, as a script: the restart survives a path holding =, a slashless name and a missing exec bit; the env fallback fails closed; the marker is checked
+  local strip dir=$work/a=b fn='BASH_FUNC_devkit_probe%%=() { :; }' msg='is still in the environment after the restart' reached='REACHED00' shim=$work/strip-shim spoof
+  strip=$(sed -n '/^\[\[ -o privileged \]\]/,/^unset dk_e /p' "$root/scripts/gate.sh")
+  (($(wc -l <<<"$strip") == 6)) || return 1
+  rm -rf "$dir" "$shim"
+  mkdir -p "$dir" "$shim"
+  mk() { # mk FILE [ENVIRON]: the strip lines as a script, reading ENVIRON in place of /proc/self/environ
+    local text=${strip//\/proc\/self\/environ/${2:-/proc/self/environ}}
+    # shellcheck disable=SC2016 # the script's own code
+    printf '%s\n' '#!/bin/bash -p' "$text" 'echo "REACHED $(compgen -A function | wc -l) $(/bin/bash -c "compgen -A function" | wc -l)"' >"$1"
+    chmod +x "$1"
+  }
+  reached() { [[ $rc == 0 && ${out// /} == "$reached" ]]; }
+  fresh
+  # The env fallback (no /proc file) refuses when env fails or a spoofed name stays: neither needs a function bash imports.
+  mk "$work/noproc.sh" /nonexistent/environ
+  printf '%s\n' '#!/bin/sh' 'exit 1' >"$shim/env"
+  chmod +x "$shim/env"
+  run env "$fn" PATH="$shim:$PATH" /bin/bash -p "$work/noproc.sh"
+  [[ $rc == 1 && $err == "ERROR: env failed"* ]] || return 1
+  spoof="x
+BASH_FUNC_devkit_spoof%%=() { :; }"
+  run env "DEVKIT_PROBE=$spoof" /bin/bash -p "$work/noproc.sh"
+  [[ $rc == 1 && $err == *"$msg"* ]] || return 1
+  unimported && return 0 # SKIP the rest: no exported function is left to strip
+  mk "$dir/strip.sh"
+  # By absolute path: exec rather than env, whose operand holding = would be an assignment.
+  # shellcheck disable=SC2016 # the inner shell expands $1
+  run env "$fn" /bin/bash -p -c 'exec "$1"' x "$dir/strip.sh"
+  reached || return 1
+  run bash -c 'cd "$1" && exec env "$2" /bin/bash -p strip.sh' x "$dir" "$fn"
+  reached || return 1
+  cp "$dir/strip.sh" "$work/noexec.sh"
+  chmod -x "$work/noexec.sh"
+  run env "$fn" /bin/bash -p "$work/noexec.sh"
+  reached || return 1
+  # The env fallback lists, strips and restarts.
+  run env "$fn" /bin/bash -p "$work/noproc.sh"
+  reached || return 1
+  # A preset marker refuses next to an exported function and passes alone.
+  run env DEVKIT_UNEXPORTED=1 "$fn" /bin/bash -p "$dir/strip.sh"
+  [[ $rc == 1 && $err == *"$msg"* ]] || return 1
+  run env DEVKIT_UNEXPORTED=1 /bin/bash -p "$dir/strip.sh"
+  reached
+}
+case_shebangs() { # the scripts and every rendered hook run under bash's privileged mode
+  local f names
+  read -ra names <<<"$managed"
+  fresh
+  install
+  for f in "$root/scripts/gate.sh" "$root/scripts/hooks.sh" "${names[@]/#/$hooks/}"; do
+    [[ $(head -n 1 "$f") == '#!/bin/bash -p' ]] || return 1
+  done
 }
 case_notice_inert_parity() { # the stale-base notice's inert is pin-notice.sh's, indentation aside
   local a b
@@ -2198,17 +2333,26 @@ case_notice_inert_parity() { # the stale-base notice's inert is pin-notice.sh's,
   [[ -n $a && $(grep -c '^inert() {$' <<<"$a") == 1 && $(grep -c '^inert() {$' <<<"$b") == 1 && $a == "$b" ]]
 }
 case_jvm_screen_parity() { # the hook stays self-contained, so the three copies (gate.sh, the hook, mvn_checked.sh's regexes) must not drift
-  local removal names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan) a b alt
+  local strip names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan) a b alt line f
   alt=$(IFS='|' && echo "${names[*]}")
-  local extract="/^while IFS= read -r fn; /p;/^(leftover|file_re|exit_re|jvm_re|help_re|dq)=/p;/^($alt)\\(\\)/,/^}/p"
+  local extract="/^(file_re|exit_re|jvm_re|help_re|dq)=/p;/^($alt)\\(\\)/,/^}/p"
   a=$(sed -En "$extract" "$root/scripts/gate.sh")
   b=$(sed -En "$extract" "$root/scripts/hooks/pre-push.sh")
-  removal=$(sed -n '/^while IFS= read -r fn; /p' "$root/scripts/gate.sh")
-  # The rendered hooks' preamble removes functions with the same line, and so
-  # does scripts/hooks.sh itself, at its top level.
-  grep -qF "'$removal'" "$root/scripts/hooks.sh" && grep -qxF "$removal" "$root/scripts/hooks.sh" || return 1
+  # The six lines that run the script under -p and strip the exported functions: the contiguous block from the first line of code to the
+  # unset of the helpers, exactly six; scripts/hooks.sh holds it at its top level, and every rendered hook holds it too.
+  fresh
+  install
+  strip=$(sed -n '/^\[\[ -o privileged \]\]/,/^unset dk_e /p' "$root/scripts/gate.sh")
+  (($(wc -l <<<"$strip") == 6)) || return 1
+  for f in "$root/scripts/gate.sh" "$root/scripts/hooks.sh" "$hooks/pre-push"; do
+    [[ $(grep -vEm1 '^[[:space:]]*(#|$)' "$f") == "${strip%%$'\n'*}" && $(sed -n '/^\[\[ -o privileged \]\]/,/^unset dk_e /p' "$f") == "$strip" ]] || return 1
+  done
+  # render()'s copy in scripts/hooks.sh is the same lines, each single-quoted.
+  while IFS= read -r line; do
+    [[ $(grep -cF -- "'$line'" "$root/scripts/hooks.sh") == 1 ]] || return 1
+  done <<<"$strip"
   # Every listed helper was extracted: a name changed in both files drops out.
-  [[ $(grep -c '_re=' <<<"$a") == 4 && $(grep -cE '^(while IFS= read -r fn; |leftover=)' <<<"$a") == 2 && $(grep -cE '^[a-z_]+\(\) \{' <<<"$a") == "${#names[@]}" && $a == "$b" ]] || return 1
+  [[ $(grep -c '_re=' <<<"$a") == 4 && $(grep -cE '^[a-z_]+\(\) \{' <<<"$a") == "${#names[@]}" && $a == "$b" ]] || return 1
   local gate_exit checked_exit gate_file checked_file
   gate_exit=$(grep '^exit_re=' "$root/scripts/gate.sh") || return 1
   checked_exit=$(grep '^exit_re=' "$root/scripts/lib/mvn_checked.sh") || return 1
@@ -2793,12 +2937,18 @@ t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
-t "gate.sh, pre-push, hooks.sh and the rendered hooks' preamble define the inherited-function removal, gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's" case_jvm_screen_parity
+t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's" case_jvm_screen_parity
 t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
 t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
-t "make gate removes an inherited shell function, exported or from BASH_ENV, that hides an untracked file, and no stage sees one; it records nothing under BASH_ENV or a function that stays" case_gate_functions
-t "pre-push removes an inherited shell function, exported or from BASH_ENV, before it skips, before its own top-level lookup and before its stages, gates and warns under one that stays, fails closed (as pre-commit does) under one that stays and fails the top-level lookup, and still skips under an empty BASH_ENV" case_pre_push_functions
-t "make hooks renders complete hooks and make check-hooks compares them under an inherited sed, and an exported set does not end make hooks" case_hooks_script_functions
+t "make gate imports no exported shell function and sources no BASH_ENV in its own shell, so none hides an untracked file, and no stage sees an exported one; it records nothing under BASH_ENV, readonly function or not" case_gate_functions
+t "an exported declare, read, unset, command, exit and git stop neither make gate from screening nor pre-push and pre-commit from gating" case_exported_builtins
+t "an env that ignores -u makes make gate and pre-push refuse, with no record and no stage" case_broken_env
+t "make gate, pre-push and make hooks run through bash without -p refuse before anything runs" case_without_p
+t "the six strip lines alone, run as a script, restart through bash -p whatever the script path is (one holding =, a slashless name, no exec bit), refuse when the env fallback cannot list the environment or a function stays or the marker is preset beside one, and pass otherwise" case_strip_copy
+t "where /proc lists the environment, a value holding a BASH_FUNC_ line makes make gate refuse nothing" case_spoofed_name
+t "make gate, make hooks and every rendered hook start with #!/bin/bash -p" case_shebangs
+t "pre-push and pre-commit run without an exported function or BASH_ENV in their own shell: before they skip, before their top-level lookup and before their stages; a BASH_ENV function, readonly or not, hides and fails nothing, pre-push warns on BASH_ENV, and an empty BASH_ENV still skips" case_pre_push_functions
+t "make hooks renders complete hooks and make check-hooks compares them with an exported sed, and an exported set does not end make hooks" case_hooks_script_functions
 t "pre-push warns on variables, BASH_ENV, JVM options, a mavenrc, a settings.xml with properties, ~/.m2/extensions.xml and ignored .mvn/ files that can skip or deselect tests, and still gates" case_pre_push_environment
 t "pre-push warns on a settings.xml activeProfile it does not define and on ignored .mvn/ files, not on a directory at ~/.m2/extensions.xml" case_pre_push_home_files
 t "pre-push warns on POM profiles activated by an environment variable or an untracked file, in modules and parents too, a module named with a \\ too, a relativePath with a \\ and a trailing separator too, and still gates" case_pre_push_poms
@@ -2826,7 +2976,7 @@ t "stale base: a failing find does not make the fetch count as fresh" case_stale
 t "stale base: under an exported BASHOPTS=failglob, the fetch-age warning still prints in a clone without linked worktrees" case_stale_fetch_failglob
 t "stale base: under an exported SHELLOPTS=noglob, a sibling worktree's fresh FETCH_HEAD still counts, and an aged one gets the warning" case_stale_fetch_noglob
 t "stale base: an exported function named set does not run in the notices, so the fetch-age warning still prints" case_stale_fetch_exported_set
-t "notice hooks and scripts/hooks.sh leave POSIX mode before their first process substitution, and pre-commit and pre-push do not" case_notice_posix_off
+t "notice hooks and scripts/hooks.sh leave POSIX mode on the line right after the strip block, and pre-commit and pre-push do not" case_notice_posix_off
 t "stale base: under POSIXLY_CORRECT=1 or SHELLOPTS=posix, post-checkout still warns and raises no syntax error" case_stale_base_posix
 t "status names missing hooks without failing" case_status_missing
 t "status reports stale and non-executable copies" case_status_stale

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # Install or report the project's git hooks (docs/contract.md, Git hooks).
 # Usage: scripts/hooks.sh install   (make hooks)
 #        scripts/hooks.sh status    (make check-hooks, part of make check)
@@ -30,12 +30,19 @@
 # without overwriting an existing clone-local setting, and `status` notes when
 # it is unconfigured.
 
-# POSIX mode goes off first, guarded so that no `set` function runs: bash older
-# than 5.1 cannot parse the process substitutions below in it. Inherited shell
-# functions go next, as in scripts/gate.sh: a broken sed or cat would render a
-# wrong hook, and status would compare under the same one.
+# Privileged mode and the exported functions' removal go first, as in
+# scripts/gate.sh (which says what each line does): a broken sed or cat would
+# render a wrong hook, and status would compare under the same one. POSIX mode
+# goes off next, guarded so that no `set` function runs (under -p none is
+# imported): bash older than 5.1 cannot parse the process substitutions below
+# in it.
+[[ -o privileged ]] || { dk_e=; dk_e=${dk_e:?"run $0 by its path or with bash -p, so it imports no exported shell function"}; }
+dk_strip=(); dk_env=/proc/self/environ
+if [[ -f $dk_env && -r $dk_env ]]; then while IFS= read -r -d "" dk_var; do [[ $dk_var != BASH_FUNC_*=* ]] || dk_strip+=(-u "${dk_var%%=*}"); done < "$dk_env" || { echo "ERROR: $dk_env could not be read, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }
+else dk_env=$(env) || { echo "ERROR: env failed, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }; while IFS= read -r dk_var; do [[ $dk_var != BASH_FUNC_*=* ]] || dk_strip+=(-u "${dk_var%%=*}"); done <<< "$dk_env" || { echo "ERROR: the environment could not be listed, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }; fi
+[[ ${#dk_strip[@]} == 0 ]] || { [[ -z ${DEVKIT_UNEXPORTED-} ]] || { echo "ERROR: an exported shell function (BASH_FUNC_*) is still in the environment after the restart without them, or DEVKIT_UNEXPORTED was set; refusing to run." >&2; exit 1; }; exec env "${dk_strip[@]}" DEVKIT_UNEXPORTED=1 /bin/bash -p -- "$0" "$@"; }
+unset dk_e dk_strip dk_env dk_var DEVKIT_UNEXPORTED
 [[ ! -o posix ]] || set +o posix
-while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)
 set -euo pipefail
 shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match
 unset GIT_CONFIG
@@ -63,28 +70,33 @@ parts() {
 # is (post-checkout's status becomes the checkout's).
 render() {
     local part text tail=' || true'
-    local posix='[[ ! -o posix ]] || set +o posix # bash older than 5.1 cannot parse the next line in POSIX mode (POSIXLY_CORRECT, SHELLOPTS)'
+    local posix='[[ ! -o posix ]] || set +o posix # bash older than 5.1 cannot parse the next lines in POSIX mode (POSIXLY_CORRECT)'
     [[ $1 != pre-commit && $1 != pre-push ]] || { tail=' || exit $?'; posix=; }
-    # The notices turn POSIX mode off first, since bash older than 5.1 cannot
-    # parse the removal's process substitution in it. `[[` is a reserved word
-    # and `set` is never called outside POSIX mode, so no inherited `set`
-    # function runs; in POSIX mode the special builtin is found before any
-    # function. The gate hooks keep POSIX mode, as a plain make does, so bash
-    # older than 5.1 cannot parse them and they refuse every commit and push
-    # there (#179). The function removal follows, as in scripts/gate.sh: an
-    # inherited git could end the hook below without a gate. The lookup uses
-    # `command git`, so a git function the removal could not remove (a readonly
-    # one) cannot end the hook here either. What $BASH_ENV, which runs first,
-    # defines can still end or steer it (docs/contract.md, "Git hooks").
-    # nocasematch goes off next, as in scripts/gate.sh, for every part: the
-    # notices compare names too.
+    # The preamble runs the hook under -p and strips the exported functions
+    # first, as in scripts/gate.sh: an inherited git could end the hook below
+    # without a gate. What $BASH_ENV defines does not reach the hook's own
+    # shell (it still applies in the recipes the hook runs, docs/contract.md,
+    # "Git hooks"). The notices then turn POSIX mode off, since bash older than
+    # 5.1 cannot parse the parts' process substitutions in it; under -p no
+    # function is imported, so no `set` function can run. The gate hooks keep
+    # POSIX mode, as a plain make does, so bash older than 5.1 cannot parse
+    # them and they refuse every commit and push there (#179). nocasematch goes
+    # off next, as in scripts/gate.sh, for every part: the notices compare names
+    # too. Under an env that ignores -u a hook refuses at the preamble, so a
+    # notice hook (post-checkout, post-merge, post-rewrite) exits 1 and git
+    # reports the failure: accepted as failing closed.
     # shellcheck disable=SC2016 # the hook expands these, not this script
-    printf '%s\n' '#!/bin/bash' "$stamp" \
+    printf '%s\n' '#!/bin/bash -p' "$stamp" \
         "# Self-contained copy written by 'make hooks'; 'make check' says when it is stale." \
+        '[[ -o privileged ]] || { dk_e=; dk_e=${dk_e:?"run $0 by its path or with bash -p, so it imports no exported shell function"}; }' \
+        'dk_strip=(); dk_env=/proc/self/environ' \
+        'if [[ -f $dk_env && -r $dk_env ]]; then while IFS= read -r -d "" dk_var; do [[ $dk_var != BASH_FUNC_*=* ]] || dk_strip+=(-u "${dk_var%%=*}"); done < "$dk_env" || { echo "ERROR: $dk_env could not be read, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }' \
+        'else dk_env=$(env) || { echo "ERROR: env failed, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }; while IFS= read -r dk_var; do [[ $dk_var != BASH_FUNC_*=* ]] || dk_strip+=(-u "${dk_var%%=*}"); done <<< "$dk_env" || { echo "ERROR: the environment could not be listed, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }; fi' \
+        '[[ ${#dk_strip[@]} == 0 ]] || { [[ -z ${DEVKIT_UNEXPORTED-} ]] || { echo "ERROR: an exported shell function (BASH_FUNC_*) is still in the environment after the restart without them, or DEVKIT_UNEXPORTED was set; refusing to run." >&2; exit 1; }; exec env "${dk_strip[@]}" DEVKIT_UNEXPORTED=1 /bin/bash -p -- "$0" "$@"; }' \
+        'unset dk_e dk_strip dk_env dk_var DEVKIT_UNEXPORTED' \
         ${posix:+"$posix"} \
-        'while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)' \
         'shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match' \
-        'root="$(command git rev-parse --show-toplevel 2> /dev/null)" || exit 0' \
+        'root="$(git rev-parse --show-toplevel 2> /dev/null)" || exit 0' \
         '[[ -f "$root/devkit.toml" && -f "$root/Makefile" ]] || exit 0'
     for part in $(parts "$1"); do
         text=$(sed '1{/^#!/d;}' "$DEVKIT/scripts/hooks/$part") || return 1

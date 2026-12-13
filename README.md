@@ -485,12 +485,13 @@ as `pre-push` and `make gate` already did, so an exported
 `make lint-repo` or in the notices, where it gave a branch such as `Main`
 the stale-base notice's fast-forward advice meant for the default branch
 `main`. The refreshed `post-checkout`, `post-merge` and `post-rewrite` hooks
-also leave bash's POSIX mode (an exported `POSIXLY_CORRECT` or `SHELLOPTS`
-holding `posix`) before their function removal, whose process substitution
-bash older than 5.1, macOS's `/bin/bash` 3.2 among them, cannot parse in POSIX
-mode, so a `git switch` or `git checkout` failed there. `make hooks` and
-`make check` now run there too. `pre-commit` and `pre-push` still fail to
-parse there and refuse every commit and push. An exported
+also leave bash's POSIX mode (an exported `POSIXLY_CORRECT`; under `-p` an
+exported `SHELLOPTS` no longer reaches them) right after their preamble,
+since bash older than 5.1, macOS's `/bin/bash` 3.2 among them, cannot parse
+the process substitution of their parts in POSIX mode, so a `git switch` or
+`git checkout` failed there. `make hooks` and `make check` now run there too.
+`pre-commit` and `pre-push` still fail to parse there and refuse every commit
+and push. An exported
 `BASHOPTS=failglob` or `SHELLOPTS=noglob` no longer stops the stale-base
 notice's fetch-age warning or makes it miss a fetch in a sibling worktree.
 
@@ -1000,6 +1001,22 @@ dependency-check writes none under `target/`, as under `dependency-check.skip`,
 `dependency-check-jenkins.html`, `dependency-check-junit.xml` and
 `dependency-check-gitlab.json`. A project that moved the output keeps the
 report under `target/` and collects it from there.
+
+`make gate`, `make hooks` and every git hook that `make hooks` (above)
+refreshes now run under bash's privileged mode (`#!/bin/bash -p`): their own
+shell imports no exported shell function and sources no `BASH_ENV`, and when
+a function is exported each starts itself again without it before anything
+else. An exported function named after a builtin the old removal called
+(`declare`, `read`, `unset`) no longer keeps the others, nor ends a hook with
+success before its gate. A readonly `git` function that `BASH_ENV` defines no
+longer
+reaches `pre-push`'s own shell either, so `pre-push` runs its gate there and
+warns on `BASH_ENV`, where it used to stop. Each now refuses to run when a
+shell starts it without that mode (`bash .git/hooks/pre-push`, or a hook
+manager that runs a `.legacy` or `.old` copy through `bash`): run it by its
+path, as git does and as the lines `make hooks` prints for a hook of your own
+do, or with `bash -p`. That refusal catches an honest run without `-p`, not a
+crafted environment (`docs/contract.md`, "Git hooks").
 
 ### Upgrading from v0.11.x
 

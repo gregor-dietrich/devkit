@@ -42,7 +42,8 @@ check-devkit: ## verify .devkit links to the pin
 
 # Advisory: says when a hook is missing or differs from what `make hooks`
 # installs from the pinned devkit, or when .git-blame-ignore-revs is
-# unconfigured, and never fails.
+# unconfigured, without failing unless scripts/hooks.sh refuses to run (see
+# docs/contract.md, "Git hooks").
 check-hooks:
 	@"$(DEVKIT)/scripts/hooks.sh" status
 

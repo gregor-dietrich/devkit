@@ -62,7 +62,7 @@ expect "an empty repository fails naming the missing jar" 1 "$repo/$logging is m
 
 reset
 printf 'garbage\n' >>"$work/sums"
-expect "a malformed checksums line fails naming its line number" 1 "line $(wc -l <"$work/sums") is not"
+expect "a malformed checksums line fails naming its line number" 1 "line $(($(wc -l <"$work/sums"))) is not"
 
 reset
 expect "wrong arity exits 2" 2 "Usage:" "$work/sums" "$repo"

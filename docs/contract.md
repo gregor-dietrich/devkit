@@ -265,9 +265,8 @@ include .devkit/make/python-uv.mk
   includes, before any `$(shell ...)` it affects, or on the command line. A
   sub-make whose `Makefile` does not include `common.mk` keeps `/bin/sh`.
   `.SHELLFLAGS` stays make's default. `make gate` and every installed git
-  hook remove every shell function they inherit before they run anything (the
-  notices leave POSIX mode first), so an exported one reaches none of the
-  recipes they run (see [Git hooks](#git-hooks)).
+  hook import no exported shell function and pass none on, so an exported one
+  reaches none of the recipes they run (see [Git hooks](#git-hooks)).
 - Targets: `common.mk` owns `help`, `check`, `check-devkit`, `check-hooks`,
   `hooks`, `gate`, `lint-repo`, `lint-devkitw`, `lint-pins`, `lint-decisions`,
   `lint-secrets`, `lint-md`, `format-md`, `branch`, `rebase`, `tag`,
@@ -968,37 +967,38 @@ one is missing or stale. A hook it did not write is never overwritten.
   `GIT_*_PATHSPECS` variables for the git calls that rely on pathspec magic, and
   an exported `BASHOPTS=nocasematch` does not fold their matches.
 
-- `make gate` and every installed hook remove every shell function they
-  inherit before they run anything (the notice hooks first turn POSIX mode
-  off, below): one exported into the environment
-  (`export -f`, which bash passes on as a `BASH_FUNC_<name>%%` variable that
-  every bash it starts imports) and one `$BASH_ENV` defined. No function then
-  replaces git or another command in their screens, nor, since none is
-  exported any more, a command in a recipe they run: a recipe that calls an
-  exported function fails under `make gate`, `pre-commit` and `pre-push` where
-  a plain `make` finds it. Every installed hook asks git for the top level
-  past any function named `git` (`command git`), so no such function ends the
-  hook before its parts run. `$BASH_ENV` itself still applies to every
-  recipe, and it ran before the removal, so `make gate` records nothing while
-  it is set (any value counts: bash expands it before sourcing it) and
-  `pre-push` warns on it when it runs its gate; a function that cannot be
-  removed (a `readonly -f` one) counts the same way, and `pre-push` then runs
-  its gate on a recorded HEAD too. Beyond that, `$BASH_ENV` is the user's own
-  code, run before anything a hook does, and can end or steer any hook: with
-  `exit 0`, an alias, a readonly function, or one named after a builtin the
-  removal calls (`declare`, `read`, `unset`), which keeps every other
-  function. After the removal, each installed hook turns `nocasematch` off, as
-  `make gate` does, so an exported `BASHOPTS=nocasematch` folds no comparison
-  in a gate, a notice or a recipe they run, where a plain `make` keeps it.
-  The notices leave bash's POSIX mode (an exported `POSIXLY_CORRECT` or
-  `SHELLOPTS` holding `posix`) before the removal, since bash older than 5.1
-  cannot parse the removal's process substitution in it; the step is guarded
-  so that no function named `set` runs; `make hooks` and `make check-hooks`
-  (`scripts/hooks.sh`) leave it the same guarded way. `pre-commit` and
-  `pre-push` keep POSIX mode, as a plain `make` does, so bash older than 5.1
-  cannot parse them and they refuse every commit and push there. An exported
-  `BASHOPTS=failglob` or `SHELLOPTS=noglob` neither ends the stale-base notice
-  nor changes which fetches it counts.
+- `make gate`, `make hooks` and every installed hook run under bash's
+  privileged mode (`#!/bin/bash -p`), so their own shell imports no exported
+  shell function (`export -f`, which bash passes on as a `BASH_FUNC_<name>%%`
+  variable that every bash it starts imports) and sources no `$BASH_ENV`.
+  When one is exported, each starts itself again before anything else, through
+  `env` without every `BASH_FUNC_*` variable. Each refuses to run when it
+  cannot list them, when one is left after that restart, or when
+  `DEVKIT_UNEXPORTED`, the restart's marker, is already set while one is
+  exported. So no exported
+  function replaces git or another command in their screens or in a recipe
+  they run: a recipe that calls an exported function fails under `make gate`,
+  `pre-commit` and `pre-push` where a plain `make` finds it. Each also refuses
+  to run when a shell starts it without privileged mode (`bash <script>`): run
+  it by its path, as `make` and git do, or with `bash -p`. That refusal catches
+  an honest run without `-p`, not a crafted environment: in such a start
+  `$BASH_ENV` has already run, and an exported `SHELLOPTS` naming `privileged`
+  passes it. `$BASH_ENV` still applies to every recipe, so `make gate` records
+  nothing while it is set (any value counts: bash expands it before sourcing
+  it) and `pre-push` warns on it when it runs its gate. After the strip (and,
+  for the notices, the POSIX step below), each installed hook turns
+  `nocasematch` off, as `make gate` does, so an exported
+  `BASHOPTS=nocasematch` folds no comparison in a gate, a notice or a recipe
+  they run, where a plain `make` keeps it.
+  Right after the strip, the notices leave bash's POSIX mode (it comes from an
+  exported `POSIXLY_CORRECT`; an exported `SHELLOPTS` no longer reaches the
+  hooks' own shell under `-p`), since bash older than 5.1 cannot parse their
+  process substitutions in it; the step is guarded so that no function named
+  `set` runs; `make hooks` and `make check-hooks` (`scripts/hooks.sh`) leave it
+  the same guarded way. `pre-commit` and `pre-push` keep POSIX mode, as a plain
+  `make` does, so bash older than 5.1 cannot parse them and they refuse every
+  commit and push there. An exported `BASHOPTS=failglob` or `SHELLOPTS=noglob`
+  neither ends the stale-base notice nor changes which fetches it counts.
 
 - `make gate` runs the push gate, `make lint-repo test` with `MAKEFLAGS`,
   `MFLAGS`, `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so an outer
@@ -1055,12 +1055,13 @@ one is missing or stale. A hook it did not write is never overwritten.
   `.mvn/extensions.xml` and `.mvn/jvm.config`, none of the pytest files above is
   one git ignores, no POM in scope depends on ambient state, as above (all
   three checked at the start and again at the end of the run, as the tree state
-  is), and it removed every shell function it inherited. Recording never
+  is). Recording never
   changes the exit status, and a passing run that records nothing says why.
-  `pre-push` skips its gate only while HEAD equals the record, it removed
-  every shell function it inherited, the tree is still strictly clean (read as
-  above) and no clean filter or `ident` attribute applies to a tracked file.
-- `check-hooks` never fails and is silent with `CI=true`. Every worktree of
+  `pre-push` skips its gate only while HEAD equals the record, the tree is
+  still strictly clean (read as above) and no clean filter or `ident` attribute
+  applies to a tracked file.
+- `check-hooks` reports without failing and is silent with `CI=true`, unless
+  it refuses to run (privileged mode, above). Every worktree of
   a clone shares one hooks directory, so worktrees pinned to different
   devkit versions report each other's copies as stale. When a regular,
   non-symlink `.git-blame-ignore-revs` exists and `blame.ignoreRevsFile` is

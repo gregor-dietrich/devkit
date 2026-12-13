@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # make gate: run the push gate (`make lint-repo test`, the stages
 # scripts/hooks/pre-push.sh runs) and, when it passes, record HEAD in the git
 # directory (`git rev-parse --git-path devkit-verified-head`, per worktree).
@@ -26,17 +26,41 @@
 #     HEAD;
 #   - no environment variable (BASH_ENV among them), mavenrc file, user-level
 #     core extensions file or settings.xml profile property that can skip or
-#     deselect tests or skew coverage is set;
-#   - every shell function it inherited could be removed (it removes them
-#     first).
+#     deselect tests or skew coverage is set.
 # Recording never changes the exit status: it is the stages'. bash 3.2 (macOS).
-# Inherited shell functions go first: an exported BASH_FUNC_<name>%% or a
-# function BASH_ENV defined can replace git in the screens, and an exported one
-# any command in the stages, whose bash imports it again. What BASH_ENV did
-# besides is beyond reach, so BASH_ENV refuses the record below. Duplicated in
-# scripts/hooks/pre-push.sh and scripts/hooks.sh (its own and the hooks').
-while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)
-leftover=$(declare -F)
+# Privileged mode first (#!/bin/bash -p): the script's own shell imports no
+# exported function (BASH_FUNC_<name>%%) and sources no BASH_ENV, so every
+# builtin below is genuine, but a -p shell still passes the BASH_FUNC_
+# variables on to every bash it starts, where they are imported again. The six
+# lines: (1) refuse a run without -p: [[ -o privileged ]] tests the option,
+# which no pattern match or nocasematch can fold, and the ${:?} expansion error
+# ends a non-interactive shell before any function could run; (2-4) collect
+# every environment entry starting with BASH_FUNC_ (the %% format and the older
+# () one). Where /proc/self/environ is a regular, readable file (Linux), the
+# read builtin reads it NUL-separated, so no value can hide or spoof a name and no external
+# tool runs (uutils' env aborts on a value that is not UTF-8). Elsewhere (macOS,
+# BSD) env lists them: every real entry starts a line of its output, so none
+# hides, and a multi-line value can only add a spoofed name; a non-function
+# variable whose value holds a line starting BASH_FUNC_...= makes it refuse
+# there, accepted as failing closed. A /proc file that then fails to open, a
+# failed env or a failed here-string refuses (a read error after a successful
+# open does not: it ends the loop as its end would).
+# (5) restart once through env without them, as /bin/bash -p -- "$0", so $0 is
+# never an env operand (a path holding = would be taken for an assignment) and
+# needs no exec bit: the DEVKIT_UNEXPORTED marker turns an env that ignored -u,
+# a spoofed name that is no variable, or a marker preset beside an exported
+# function into a refusal rather than an exec loop. The refusal catches a shell started without -p; in such a
+# start $BASH_ENV has already run, and an exported SHELLOPTS naming privileged
+# passes the check: neither is guarded (deliberate state: docs/contract.md,
+# "Git hooks"). (6) drop the helpers. They stay before set -u, which an empty
+# array breaks in bash 3.2. Duplicated in scripts/hooks.sh (its own and the
+# hooks').
+[[ -o privileged ]] || { dk_e=; dk_e=${dk_e:?"run $0 by its path or with bash -p, so it imports no exported shell function"}; }
+dk_strip=(); dk_env=/proc/self/environ
+if [[ -f $dk_env && -r $dk_env ]]; then while IFS= read -r -d "" dk_var; do [[ $dk_var != BASH_FUNC_*=* ]] || dk_strip+=(-u "${dk_var%%=*}"); done < "$dk_env" || { echo "ERROR: $dk_env could not be read, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }
+else dk_env=$(env) || { echo "ERROR: env failed, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }; while IFS= read -r dk_var; do [[ $dk_var != BASH_FUNC_*=* ]] || dk_strip+=(-u "${dk_var%%=*}"); done <<< "$dk_env" || { echo "ERROR: the environment could not be listed, so the exported shell functions (BASH_FUNC_*) cannot be listed; refusing to run." >&2; exit 1; }; fi
+[[ ${#dk_strip[@]} == 0 ]] || { [[ -z ${DEVKIT_UNEXPORTED-} ]] || { echo "ERROR: an exported shell function (BASH_FUNC_*) is still in the environment after the restart without them, or DEVKIT_UNEXPORTED was set; refusing to run." >&2; exit 1; }; exec env "${dk_strip[@]}" DEVKIT_UNEXPORTED=1 /bin/bash -p -- "$0" "$@"; }
+unset dk_e dk_strip dk_env dk_var DEVKIT_UNEXPORTED
 set -uo pipefail
 shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match
 
@@ -877,10 +901,8 @@ fi
 [[ -z "${COVERAGE_RCFILE-}" ]] || why "COVERAGE_RCFILE is set (it can skew coverage)"
 [[ -z "${COVERAGE_FORCE_CONFIG-}" ]] || why "COVERAGE_FORCE_CONFIG is set (it can skew coverage)"
 [[ -z "${PYTHONOPTIMIZE-}" ]] || why "PYTHONOPTIMIZE is set (it can strip asserts)"
-# bash expands and sources BASH_ENV before every recipe and stage script, and it
-# ran here too.
+# bash expands and sources BASH_ENV before every recipe and stage script.
 [[ -z "${BASH_ENV-}" ]] || why "BASH_ENV is set (bash sources it in every recipe, where a function it defines can replace a command the tests run)"
-[[ -z "$leftover" ]] || why "an inherited shell function could not be removed (it can replace a command the screens or the tests run)"
 # Maven's launcher sources these shell files unless MAVEN_SKIP_RC is non-empty,
 # and a settings.xml profile's <properties> can set maven.test.failure.ignore
 # like a -D.
