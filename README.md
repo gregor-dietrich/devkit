@@ -162,19 +162,20 @@ to) the targets run the working tree's own scripts, so each change is gated
 by itself. With `GATES=release` they run the release `devkit.toml` pins,
 fetched by `devkitw` as a consumer's is, so a change that accidentally
 breaks a gate script does not pass on that gate alone; `devkitw`, the
-`Makefile` and the targets it defines itself, `devkit.toml` and the workflow
-stay the change's own. CI runs `make lint-repo` both ways. `make gate`
-records HEAD whichever way it ran, and `pre-push` then skips either.
+`Makefile` and the targets it defines itself, the `hooks.sh` its
+`check-hooks` runs, `devkit.toml` and the workflow stay the change's own. CI
+runs `make lint-repo` both ways. `make gate` records HEAD whichever way it
+ran, and `pre-push` then skips either.
 
 `make check` applies to `GATES=release` only, since it requires `.devkit`
 to resolve to the pin, so run on its own (or with `check-devkit`) it
 defaults to that mode; run it once per clone, which also quiets the hooks'
-notice that `.devkit` points at nothing. It compares the clone against the
-pin, so while the tree has changed `devkitw` or the hooks since that release
-it warns that they differ; that is expected here, and `make hooks` stays in
-tree mode. It also runs `make check-versions`, which reports newer releases
-of the pins of every parent POM in `java/` with the working tree's
-`version_check.py`, whichever `GATES` is set (advisory, needs the network).
+notice that `.devkit` points at nothing. Its hook check runs the working
+tree's `scripts/hooks.sh`, which `make hooks` installs from, so it warns only
+when the installed hooks differ from what this tree installs. It also runs
+`make check-versions`, which reports newer releases of the pins of every
+parent POM in `java/` with the working tree's `version_check.py`, whichever
+`GATES` is set (advisory, needs the network).
 `GATES=release` `lint-repo` fails when `./devkitw` differs from the pinned
 release's copy without a higher `# devkitw revision` line, so a change to
 `devkitw` raises the line once per release. Never copy the old wrapper over

@@ -10,7 +10,10 @@
 # check-versions really runs, over a stub python3 and two empty parent POMs:
 # it visits every parent though one fails, fails when the Python floor is not
 # met before visiting any, and does so even with rc=0 in the environment.
-# Prints PASS/FAIL per check.
+# check-hooks runs the working tree's scripts/hooks.sh, which `make hooks`
+# installs from, with DEVKIT set to the tree in its environment, in release
+# mode too, while check-devkit still compares against the stub. Prints
+# PASS/FAIL per check.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,6 +44,14 @@ for a in "$@"; do [[ $a == -c ]] && exit "${STUB_FLOOR:-0}"; done
 echo "checked $PROJECT_ROOT"
 STUB
 chmod +x "$work/bin/python3"
+# Stub hooks.sh copies, the tree's and the pin's, each naming itself.
+mkdir -p "$work/stub/scripts"
+for copy in tree:"$proj" pin:"$work/stub"; do
+  # shellcheck disable=SC2016 # expands when the stub runs
+  printf '#!/usr/bin/env bash\necho "%s hooks.sh DEVKIT=$DEVKIT"\n' "${copy%%:*}" >"${copy#*:}/scripts/hooks.sh"
+  chmod +x "${copy#*:}/scripts/hooks.sh"
+done
+tree=$(cd "$proj" && pwd -P)
 
 out=
 rc=0
@@ -54,10 +65,13 @@ run() { # run [VAR=VALUE...] -- MAKE_ARGS...: sets out, rc
     ${envs[@]+"${envs[@]}"} make -n -C "$proj" "$@" 2>&1) || rc=$?
 }
 
-run_real() { # run_real [VAR=VALUE...]: make check-versions for real, stub python3
+run_real() { # run_real [VAR=VALUE...] [-- MAKE_ARGS...]: make for real (default check-versions), stub python3
+  local envs=() args=(check-versions)
+  while (($#)) && [[ $1 != -- ]]; do envs+=("$1"); shift; done
+  (($#)) && shift && args=("$@")
   rc=0
   out=$(env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEFILES -u GATES \
-    PATH="$work/bin:$PATH" ${1+"$@"} make -C "$proj" check-versions 2>&1) || rc=$?
+    PATH="$work/bin:$PATH" ${envs[@]+"${envs[@]}"} make -C "$proj" ${args[@]+"${args[@]}"} 2>&1) || rc=$?
 }
 has() { [[ $out == *"$1"* ]]; }
 
@@ -105,5 +119,10 @@ run_real STUB_FLOOR=1
 verdict "check-versions fails below the Python floor before any parent" "$( ((rc != 0)) && ! has '== java/' && echo ok || echo no)"
 run_real STUB_FLOOR=1 rc=0
 verdict "check-versions fails below the floor even with rc=0 in the environment" "$( ((rc != 0)) && ! has '== java/' && echo ok || echo no)"
+
+run -- check
+verdict "make check runs the tree's hooks.sh status, and check-devkit still the pin" "$( ((rc == 0)) && has "$tree/scripts/hooks.sh\" status" && ! has "$work/stub/scripts/hooks.sh" && has "cd \"$work/stub\"" && echo ok || echo no)"
+run_real -- GATES=release check-hooks
+verdict "release-mode check-hooks runs the tree's hooks.sh with DEVKIT set to the tree" "$( ((rc == 0)) && [[ $'\n'$out$'\n' == *$'\n'"tree hooks.sh DEVKIT=$tree"$'\n'* ]] && ! has 'pin hooks.sh' && echo ok || echo no)"
 
 ((fails == 0))
