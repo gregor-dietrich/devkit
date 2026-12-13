@@ -494,6 +494,11 @@ parse there and refuse every commit and push. An exported
 `BASHOPTS=failglob` or `SHELLOPTS=noglob` no longer stops the stale-base
 notice's fetch-age warning or makes it miss a fetch in a sibling worktree.
 
+Under an exported `POSIXLY_CORRECT` or a `SHELLOPTS` holding `posix`,
+`make lint-md`, and so `make lint-repo` and `make lint`, no longer passes on
+bash 3.2 without running markdownlint, nor fails to parse on bash 4.4 or
+5.0; fix what it now reports.
+
 `make tag` now refuses a tree that `git status` cannot read all of: anything
 it prints on stderr (an unreadable directory, a failing clean filter, an
 unreadable exclude file). Fix what it names. `make branch` refuses the same

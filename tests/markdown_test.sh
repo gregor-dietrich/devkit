@@ -81,8 +81,8 @@ project() {
 
 # expect LABEL WANT-STATUS [ARG...] -- WANT-TEXT...: run $devkit's script
 # with ARGs in the project, node and npm stubs on
-# PATH unless NO_NODE is set; the output must contain every WANT-TEXT and no
-# Python traceback.
+# PATH unless NO_NODE is set, MD_ENV (one NAME=VALUE) in its environment if
+# set; the output must contain every WANT-TEXT and no Python traceback.
 expect() {
   local label=$1 want=$2 args=() out rc=0 text ok=true path=$STUBS:$work/sys
   shift 2
@@ -90,7 +90,7 @@ expect() {
   shift
   [[ -z ${NO_NODE-} ]] || path=$work/nonode:$work/sys
   out=$(cd "$proj" && env PATH="$path" PROJECT_ROOT="$proj" \
-    DEVKIT="$devkit" FLOOR="$floor" "$devkit/scripts/markdown.sh" ${args[@]+"${args[@]}"} 2>&1) || rc=$?
+    DEVKIT="$devkit" FLOOR="$floor" ${MD_ENV:+"$MD_ENV"} "$devkit/scripts/markdown.sh" ${args[@]+"${args[@]}"} 2>&1) || rc=$?
   for text in "$@"; do [[ $out == *"$text"* ]] || ok=false; done
   if [[ $rc == "$want" && $ok == true && $out != *Traceback* ]]; then
     echo "PASS $label"
@@ -221,6 +221,19 @@ LINT_RC=1 expect "findings --fix leaves pass format-md with a NOTE" 0 --fix -- \
 LINT_RC=4 expect "a markdownlint error fails format-md" 1 --fix -- \
   "format-md: markdownlint fix FAILED; see the findings above."
 expect "an unknown argument exits 2" 2 --check -- "usage: markdown.sh [--fix]"
+# POSIX mode: bites only on bash older than 5.1 (3.2 exited 0 through the EXIT
+# trap at a process substitution's syntax error), so the check after it, that
+# markdown.sh and the libraries it sources hold none, bites on every bash.
+MD_ENV=POSIXLY_CORRECT=1 LINT_RC=1 expect "under POSIXLY_CORRECT, findings still fail lint-md" 1 -- \
+  "lint-md: markdownlint check FAILED; see the findings above."
+srcs=(markdown.sh lib/node_closure.sh lib/python.sh lib/sha256.sh lib/sealed_dir.sh)
+holds "markdown.sh and the libraries it sources hold no process substitution" \
+  [ "$(cd "$root/scripts" && grep -cE '[<>]\(' "${srcs[@]}")" = "$(printf '%s:0\n' "${srcs[@]}")" ]
+# shellcheck disable=SC2016 # expands when the fake runs
+fake sort '[[ $* != *-z* ]] || exit 2
+PATH=${PATH#*:}; exec sort "$@"'
+expect "a failing sort of the file list fails" 2 -- ""
+rm "$STUBS/sort"
 
 # Profiles.
 project README.md .claude/a.md .claude/sub/b.md .agents/c.md docs/d.md docs/agents/e.md

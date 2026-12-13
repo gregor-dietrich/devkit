@@ -29,13 +29,17 @@ trap 'exit 1' HUP INT TERM
 # The *.md files git lists (tracked, plus untracked ones not ignored), each
 # once; a tracked file deleted from disk, and a symlink, which --fix would
 # write through, are skipped. Filtered here rather than by a pathspec, which
-# GIT_LITERAL_PATHSPECS would turn into a literal name.
+# GIT_LITERAL_PATHSPECS would turn into a literal name. Read from a file, not
+# a process substitution: under POSIX mode (an exported POSIXLY_CORRECT or
+# SHELLOPTS=posix) bash before 5.1 cannot parse one, and 3.2 then exits with
+# the EXIT trap's status, 0, without checking anything.
 git ls-files -z --cached --others --exclude-standard >"$tmp/list" 2>"$tmp/err" ||
     die "git cannot list the files in $PROJECT_ROOT: $(head -n 1 "$tmp/err")"
+LC_ALL=C sort -zu -o "$tmp/list" "$tmp/list"
 files=()
 while IFS= read -r -d '' file; do
     [[ $file != *.md || ! -e $file || -L $file ]] || files+=("$file")
-done < <(LC_ALL=C sort -zu "$tmp/list")
+done <"$tmp/list"
 if [[ ${#files[@]} == 0 ]]; then
     echo "$label: no Markdown files; nothing to check."
     exit 0
