@@ -484,7 +484,15 @@ as `pre-push` and `make gate` already did, so an exported
 `BASHOPTS=nocasematch` no longer folds case in `pre-commit`'s
 `make lint-repo` or in the notices, where it gave a branch such as `Main`
 the stale-base notice's fast-forward advice meant for the default branch
-`main`.
+`main`. The refreshed `post-checkout`, `post-merge` and `post-rewrite` hooks
+also leave bash's POSIX mode (an exported `POSIXLY_CORRECT` or `SHELLOPTS`
+holding `posix`) before their function removal, whose process substitution
+bash older than 5.1, macOS's `/bin/bash` 3.2 among them, cannot parse in POSIX
+mode, so a `git switch` or `git checkout` failed there. `make hooks` and
+`make check` now run there too. `pre-commit` and `pre-push` still fail to
+parse there and refuse every commit and push. An exported
+`BASHOPTS=failglob` or `SHELLOPTS=noglob` no longer stops the stale-base
+notice's fetch-age warning or makes it miss a fetch in a sibling worktree.
 
 `make tag` now refuses a tree that `git status` cannot read all of: anything
 it prints on stderr (an unreadable directory, a failing clean filter, an
@@ -499,7 +507,9 @@ off, prints anything on stderr.
 prefixed `v` and followed by `rcN` or `-rcN`, no leading zeros), and refuses,
 deleting nothing, when `git ls-remote` cannot read origin's tags. Delete any
 other tag with git directly (`git tag -d <name>` and
-`git push origin :refs/tags/<name>`).
+`git push origin :refs/tags/<name>`). `make tag` and `make untag` no longer
+fail with a syntax error under an exported `POSIXLY_CORRECT` or `SHELLOPTS`
+holding `posix` on bash older than 5.1.
 
 `make branch` now resolves its source before it checks out the target: a
 relative source such as `HEAD~1` names the parent of the commit you are on,

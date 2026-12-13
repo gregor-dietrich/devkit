@@ -30,8 +30,11 @@
 # without overwriting an existing clone-local setting, and `status` notes when
 # it is unconfigured.
 
-# Inherited shell functions go first, as in scripts/gate.sh: a broken sed or cat
-# would render a wrong hook, and status would compare under the same one.
+# POSIX mode goes off first, guarded so that no `set` function runs: bash older
+# than 5.1 cannot parse the process substitutions below in it. Inherited shell
+# functions go next, as in scripts/gate.sh: a broken sed or cat would render a
+# wrong hook, and status would compare under the same one.
+[[ ! -o posix ]] || set +o posix
 while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)
 set -euo pipefail
 shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match
@@ -60,17 +63,25 @@ parts() {
 # is (post-checkout's status becomes the checkout's).
 render() {
     local part text tail=' || true'
-    [[ $1 != pre-commit && $1 != pre-push ]] || tail=' || exit $?'
-    # The function removal comes first, as in scripts/gate.sh: an inherited git
-    # could end the hook below without a gate. The lookup uses `command git`, so
-    # a git function the removal could not remove (a readonly one) cannot end
-    # the hook here either. What $BASH_ENV, which runs first, defines can still
-    # end or steer it (docs/contract.md, "Git hooks"). nocasematch goes off
-    # next, as in scripts/gate.sh, for every part: the notices compare names
-    # too.
+    local posix='[[ ! -o posix ]] || set +o posix # bash older than 5.1 cannot parse the next line in POSIX mode (POSIXLY_CORRECT, SHELLOPTS)'
+    [[ $1 != pre-commit && $1 != pre-push ]] || { tail=' || exit $?'; posix=; }
+    # The notices turn POSIX mode off first, since bash older than 5.1 cannot
+    # parse the removal's process substitution in it. `[[` is a reserved word
+    # and `set` is never called outside POSIX mode, so no inherited `set`
+    # function runs; in POSIX mode the special builtin is found before any
+    # function. The gate hooks keep POSIX mode, as a plain make does, so bash
+    # older than 5.1 cannot parse them and they refuse every commit and push
+    # there (#179). The function removal follows, as in scripts/gate.sh: an
+    # inherited git could end the hook below without a gate. The lookup uses
+    # `command git`, so a git function the removal could not remove (a readonly
+    # one) cannot end the hook here either. What $BASH_ENV, which runs first,
+    # defines can still end or steer it (docs/contract.md, "Git hooks").
+    # nocasematch goes off next, as in scripts/gate.sh, for every part: the
+    # notices compare names too.
     # shellcheck disable=SC2016 # the hook expands these, not this script
     printf '%s\n' '#!/bin/bash' "$stamp" \
         "# Self-contained copy written by 'make hooks'; 'make check' says when it is stale." \
+        ${posix:+"$posix"} \
         'while IFS= read -r fn; do unset -f -- "${fn#declare -f* }" 2> /dev/null; done < <(declare -F)' \
         'shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match' \
         'root="$(command git rev-parse --show-toplevel 2> /dev/null)" || exit 0' \

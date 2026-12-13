@@ -12,12 +12,14 @@ unset num
 
 # latest_release_tag: the highest release-shaped tag, an rc sorting before its final; none, nothing.
 latest_release_tag() {
-    local tag
+    local tag tags
+    # No process substitution: bash before 5.1 cannot parse one under POSIX mode (POSIXLY_CORRECT, SHELLOPTS=posix)
+    tags=$(git -c versionsort.suffix=-rc -c versionsort.suffix=rc for-each-ref \
+        --sort=-version:refname --format='%(refname:lstrip=2)' refs/tags) || tags=
     while IFS= read -r tag; do
         if [[ $tag =~ $TAG_RE ]]; then
             echo "$tag"
             return
         fi
-    done < <(git -c versionsort.suffix=-rc -c versionsort.suffix=rc for-each-ref \
-        --sort=-version:refname --format='%(refname:lstrip=2)' refs/tags)
+    done <<<"$tags"
 }

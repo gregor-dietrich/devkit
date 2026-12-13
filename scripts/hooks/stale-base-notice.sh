@@ -96,7 +96,11 @@ fi
 common="$(git rev-parse --git-common-dir 2> /dev/null)"
 fresh=0
 seen=0
+# An inherited BASHOPTS or SHELLOPTS must not change what the glob below
+# matches: failglob would end the part on no match, noglob keep it literal.
 shopt -s nullglob
+shopt -u failglob
+set +f
 for evidence in \
     "$(git rev-parse --git-path FETCH_HEAD 2> /dev/null)" \
     "$common/FETCH_HEAD" \

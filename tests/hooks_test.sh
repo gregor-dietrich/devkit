@@ -903,6 +903,70 @@ case_stale_fetch_find_fails() { # a find that fails does not make the fetch coun
   say env PATH="$work/case/shim:$PATH" git switch -c feature
   [[ $rc == 0 && $out == *"WARNING: origin/main was last fetched more than 60 minutes ago"* ]]
 }
+case_stale_fetch_failglob() { # an exported BASHOPTS=failglob does not end the notice at the worktrees glob, which matches nothing here; bash older than 4.1 imports no BASHOPTS, so there it checks nothing
+  fresh
+  install
+  find "$clone/.git/logs/refs/remotes" -type f -exec touch -t 200001010000 {} +
+  say env BASHOPTS=failglob git switch -c feature
+  [[ $rc == 0 && $out == *"WARNING: origin/main was last fetched more than 60 minutes ago"* &&
+    $out != *"no match"* ]] || return 1
+  rm -rf "$clone/.git/logs/refs/remotes"
+  say env BASHOPTS=failglob git switch main
+  [[ $rc == 0 && $out == *"WARNING: origin/main has never been fetched here"* ]]
+}
+case_stale_fetch_noglob() { # an exported SHELLOPTS=noglob does not leave the worktrees glob literal, so a sibling worktree's fresh FETCH_HEAD still counts
+  fresh
+  g worktree add -q -b sibling "$work/case/sibling"
+  install
+  touch "$clone/.git/worktrees/sibling/FETCH_HEAD" || return 1
+  find "$clone/.git/logs/refs/remotes" -type f -exec touch -t 200001010000 {} +
+  [[ ! -e $clone/.git/FETCH_HEAD ]] || touch -t 200001010000 "$clone/.git/FETCH_HEAD"
+  say git switch -c a
+  [[ $rc == 0 && $out != *"minutes ago"* ]] || return 1
+  say env SHELLOPTS=noglob git switch -c b
+  [[ $rc == 0 && $out != *"minutes ago"* ]] || return 1
+  # Positive control: with the sibling's FETCH_HEAD aged too, the warning prints.
+  touch -t 200001010000 "$clone/.git/worktrees/sibling/FETCH_HEAD" || return 1
+  say env SHELLOPTS=noglob git switch -c c
+  [[ $rc == 0 && $out == *"WARNING: origin/main was last fetched more than 60 minutes ago"* ]]
+}
+case_stale_fetch_exported_set() { # an exported function named set does not run in the notices, so the fetch-age warning still prints
+  if ! unimported; then
+    fresh
+    install
+    find "$clone/.git/logs/refs/remotes" -type f -exec touch -t 200001010000 {} +
+    say env 'BASH_FUNC_set%%=() { exit 0; }' git switch -c feature
+    [[ $rc == 0 && $out == *"WARNING: origin/main was last fetched more than 60 minutes ago"* ]]
+  fi
+}
+case_notice_posix_off() { # the notice hooks and scripts/hooks.sh leave POSIX mode before their first process substitution; the others write no such line
+  fresh
+  install
+  local h first off
+  for h in post-checkout post-merge post-rewrite; do
+    off=$(grep -nF 'set +o posix' "$hooks/$h" | head -n 1 | cut -d: -f1) || return 1
+    first=$(grep -n '<(' "$hooks/$h" | head -n 1 | cut -d: -f1) || return 1
+    [[ -n $off && -n $first ]] && ((off < first)) || return 1
+  done
+  for h in pre-commit pre-push; do
+    [[ -f $hooks/$h ]] || return 1
+    ! grep -qF 'set +o posix' "$hooks/$h" || return 1
+  done
+  off=$(grep -nxF '[[ ! -o posix ]] || set +o posix' "$root/scripts/hooks.sh" | head -n 1 | cut -d: -f1) || return 1
+  first=$(grep -nF 'done < <(declare -F)' "$root/scripts/hooks.sh" | head -n 1 | cut -d: -f1) || return 1
+  [[ -n $off && -n $first ]] && ((off < first))
+}
+case_stale_base_posix() { # POSIX mode in the hooks' bash: bites only where /bin/bash is older than 5.1 (macOS's 3.2), where the removal's process substitution is a syntax error; where /bin/bash is 5.1 or later (CI's) it checks the notice's output under POSIX mode only
+  fresh
+  install
+  behind
+  say env POSIXLY_CORRECT=1 git switch -c feature
+  [[ $rc == 0 && $out == *"WARNING: feature does not contain origin/main"* &&
+    $out == *"rebase it: git rebase refs/remotes/origin/main."* && $out != *"minutes ago"* &&
+    $out != *"syntax error"* ]] || return 1
+  say env SHELLOPTS=posix git switch -q -c other
+  [[ $rc == 0 && $out == *"WARNING: other does not contain origin/main"* && $out != *"syntax error"* ]]
+}
 
 # The advisory behind make check.
 case_status_missing() {
@@ -2116,11 +2180,11 @@ case_pre_push_functions() { # the hook removes inherited shell functions before 
   say env BASH_ENV=/dev/null git push -q origin main
   [[ $rc == 0 && $out == *"skipping the gate" ]] && logged ""
 }
-case_hooks_script_functions() { # make hooks renders and make check-hooks compares under no inherited function
+case_hooks_script_functions() { # make hooks renders and make check-hooks compares under no inherited function, and an exported set does not run before the removal
   if ! unimported; then
     fresh
     prints_nothing env 'BASH_FUNC_sed%%=() { :; }' /bin/bash -c 'sed p' <<< x || return 1
-    run env 'BASH_FUNC_sed%%=() { :; }' PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+    run env 'BASH_FUNC_sed%%=() { :; }' 'BASH_FUNC_set%%=() { exit 0; }' PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
     [[ $rc == 0 && -z $err ]] && grep -qF "skipping the gate" "$hooks/pre-push" || return 1
     run make -s -f "$root/make/common.mk" check-hooks
     quiet
@@ -2717,7 +2781,7 @@ t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation 
 t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate removes an inherited shell function, exported or from BASH_ENV, that hides an untracked file, and no stage sees one; it records nothing under BASH_ENV or a function that stays" case_gate_functions
 t "pre-push removes an inherited shell function, exported or from BASH_ENV, before it skips, before its own top-level lookup and before its stages, gates and warns under one that stays, fails closed (as pre-commit does) under one that stays and fails the top-level lookup, and still skips under an empty BASH_ENV" case_pre_push_functions
-t "make hooks renders complete hooks and make check-hooks compares them under an inherited sed" case_hooks_script_functions
+t "make hooks renders complete hooks and make check-hooks compares them under an inherited sed, and an exported set does not end make hooks" case_hooks_script_functions
 t "pre-push warns on variables, BASH_ENV, JVM options, a mavenrc, a settings.xml with properties, ~/.m2/extensions.xml and ignored .mvn/ files that can skip or deselect tests, and still gates" case_pre_push_environment
 t "pre-push warns on a settings.xml activeProfile it does not define and on ignored .mvn/ files, not on a directory at ~/.m2/extensions.xml" case_pre_push_home_files
 t "pre-push warns on POM profiles activated by an environment variable or an untracked file, in modules and parents too, a module named with a \\ too, a relativePath with a \\ and a trailing separator too, and still gates" case_pre_push_poms
@@ -2742,6 +2806,11 @@ t "stale base: a local tag named origin/main does not silence it, and the advice
 t "stale base: a local tag named main leaves the default branch its name" case_stale_base_branch_tag_named
 t "stale base: warns when no fetch is recent" case_stale_fetch
 t "stale base: a failing find does not make the fetch count as fresh" case_stale_fetch_find_fails
+t "stale base: under an exported BASHOPTS=failglob, the fetch-age warning still prints in a clone without linked worktrees" case_stale_fetch_failglob
+t "stale base: under an exported SHELLOPTS=noglob, a sibling worktree's fresh FETCH_HEAD still counts, and an aged one gets the warning" case_stale_fetch_noglob
+t "stale base: an exported function named set does not run in the notices, so the fetch-age warning still prints" case_stale_fetch_exported_set
+t "notice hooks and scripts/hooks.sh leave POSIX mode before their first process substitution, and pre-commit and pre-push do not" case_notice_posix_off
+t "stale base: under POSIXLY_CORRECT=1 or SHELLOPTS=posix, post-checkout still warns and raises no syntax error" case_stale_base_posix
 t "status names missing hooks without failing" case_status_missing
 t "status reports stale and non-executable copies" case_status_stale
 t "status is silent after install" case_status_silent

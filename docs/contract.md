@@ -265,9 +265,9 @@ include .devkit/make/python-uv.mk
   includes, before any `$(shell ...)` it affects, or on the command line. A
   sub-make whose `Makefile` does not include `common.mk` keeps `/bin/sh`.
   `.SHELLFLAGS` stays make's default. `make gate` and every installed git
-  hook remove every shell function they inherit before they run anything, so
-  an exported one reaches none of the recipes they run (see
-  [Git hooks](#git-hooks)).
+  hook remove every shell function they inherit before they run anything (the
+  notices leave POSIX mode first), so an exported one reaches none of the
+  recipes they run (see [Git hooks](#git-hooks)).
 - Targets: `common.mk` owns `help`, `check`, `check-devkit`, `check-hooks`,
   `hooks`, `gate`, `lint-repo`, `lint-devkitw`, `lint-pins`, `lint-decisions`,
   `lint-secrets`, `lint-md`, `format-md`, `branch`, `rebase`, `tag`,
@@ -966,7 +966,8 @@ one is missing or stale. A hook it did not write is never overwritten.
   an exported `BASHOPTS=nocasematch` does not fold their matches.
 
 - `make gate` and every installed hook remove every shell function they
-  inherit before they run anything: one exported into the environment
+  inherit before they run anything (the notice hooks first turn POSIX mode
+  off, below): one exported into the environment
   (`export -f`, which bash passes on as a `BASH_FUNC_<name>%%` variable that
   every bash it starts imports) and one `$BASH_ENV` defined. No function then
   replaces git or another command in their screens, nor, since none is
@@ -983,10 +984,18 @@ one is missing or stale. A hook it did not write is never overwritten.
   code, run before anything a hook does, and can end or steer any hook: with
   `exit 0`, an alias, a readonly function, or one named after a builtin the
   removal calls (`declare`, `read`, `unset`), which keeps every other
-  function. After the removal, each installed hook turns `nocasematch` off,
-  as `make gate` does, so an exported `BASHOPTS=nocasematch` folds no
-  comparison in a gate, a notice or a recipe they run, where a plain `make`
-  keeps it.
+  function. After the removal, each installed hook turns `nocasematch` off, as
+  `make gate` does, so an exported `BASHOPTS=nocasematch` folds no comparison
+  in a gate, a notice or a recipe they run, where a plain `make` keeps it.
+  The notices leave bash's POSIX mode (an exported `POSIXLY_CORRECT` or
+  `SHELLOPTS` holding `posix`) before the removal, since bash older than 5.1
+  cannot parse the removal's process substitution in it; the step is guarded
+  so that no function named `set` runs; `make hooks` and `make check-hooks`
+  (`scripts/hooks.sh`) leave it the same guarded way. `pre-commit` and
+  `pre-push` keep POSIX mode, as a plain `make` does, so bash older than 5.1
+  cannot parse them and they refuse every commit and push there. An exported
+  `BASHOPTS=failglob` or `SHELLOPTS=noglob` neither ends the stale-base notice
+  nor changes which fetches it counts.
 
 - `make gate` runs the push gate, `make lint-repo test` with `MAKEFLAGS`,
   `MFLAGS`, `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so an outer

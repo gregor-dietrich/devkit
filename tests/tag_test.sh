@@ -322,6 +322,19 @@ case_untag_bad_shape() { # a name that is no release tag is refused before any d
   refused "Refusing tag 'junk': a release tag is X.Y.Z" && [[ $err == *"nothing deleted."* ]] &&
     has_tag junk && has_tag 1.0.0
 }
+case_posix_mode() { # release_tag.sh sources and answers under POSIX mode, where bash before 5.1 cannot parse a process substitution; where /bin/bash is 5.1 or later it checks the answer only
+  fresh
+  seed v1.2.0 v1.10.0 v1.10.0-rc1 junk
+  # shellcheck disable=SC2016 # the inner shell expands $1
+  [[ $(cd "$clone" && env POSIXLY_CORRECT=1 /bin/bash -c '. "$1"; latest_release_tag' _ "$root/scripts/lib/release_tag.sh") == v1.10.0 ]]
+}
+case_no_process_substitution() { # the structural half: CI's bash 5.x parses one under POSIX mode, so only the text shows it
+  [[ -f $root/scripts/lib/release_tag.sh ]] && ! grep -qF '<(' "$root/scripts/lib/release_tag.sh"
+}
+case_latest_git_fails() { # a failing git yields no tag and status 0 under errexit in POSIX mode, where bash keeps -e in a command substitution
+  # shellcheck disable=SC2016 # the inner shell expands $1 and $x
+  [[ $(cd "$work" && env POSIXLY_CORRECT=1 GIT_CEILING_DIRECTORIES="$work" /bin/bash -ec '. "$1"; x=$(latest_release_tag); echo "ok:$x"' _ "$root/scripts/lib/release_tag.sh" 2> /dev/null) == ok: ]]
+}
 case_behind() {
   fresh
   echo two >"$clone/file"
@@ -567,6 +580,9 @@ t "untag refuses a failing ls-remote before deleting anything" case_untag_ls_rem
 t "untag compares tag names whole: a nested ref is not the tag" case_untag_nested
 t "untag refuses a name that is not release-shaped and deletes nothing" case_untag_bad_shape
 t "untag without a release tag has no default and deletes nothing" case_untag_none
+t "release_tag.sh sources and finds the latest tag under POSIX mode" case_posix_mode
+t "release_tag.sh holds no process substitution" case_no_process_substitution
+t "latest_release_tag yields nothing, and status 0, where git fails" case_latest_git_fails
 
 [[ $fails == 0 ]] || {
   echo "$fails case(s) failed"
