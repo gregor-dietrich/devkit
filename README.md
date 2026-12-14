@@ -262,7 +262,10 @@ tests/gate_properties_current.py --write java/checksums/checksums.sha256
 fails when the file is stale). Each row carries its parameter's name, so a
 renamed parameter makes the file stale too. Each added or re-defaulted name,
 and each renamed parameter, is classified: a literal in `java/parent/pom.xml`,
-an empty `-D` in `scripts/lib/forced_args.sh` or an accepted risk in [Parent POM](docs/contract.md#parent-pom).
+an empty `-D` in `scripts/lib/forced_args.sh` or another class
+[Parent POM](docs/contract.md#parent-pom) gives, and its row gets a line with
+that class in `tests/gate_properties_classified.txt` (the shell part fails
+without it).
 
 A bump of `quarkus.platform.version` also regenerates
 `java/config/findsecbugs-crlf-jboss-logging.txt`, as the comment in
@@ -1059,6 +1062,32 @@ manager that runs a `.legacy` or `.old` copy through `bash`): run it by its
 path, as git does and as the lines `make hooks` prints for a hook of your own
 do, or with `bash -p`. That refusal catches an honest run without `-p`, not a
 crafted environment (`docs/contract.md`, "Git hooks").
+
+The parent now pins, and `make test` and `make coverage` force, gate
+properties that each left a planted break passing. A project that sets
+`surefire.rerunFailingTestsCount`, `failsafe.rerunFailingTestsCount`,
+`failsafe.timeout`, `maven.compiler.outputDirectory`, `license.fileTemplate`,
+`maven.compiler.debuglevel` or `cpd.ignoreAnnotations` by any route
+(`MAVEN_ARGS`, `.mvn/maven.config` or a pom property) moves it into the
+plugin's own `<configuration>`: `<rerunFailingTestsCount>` in surefire's or
+failsafe's, `<forkedProcessTimeoutInSeconds>` in failsafe's (a module's own
+value still passes a killed fork, #411), `<outputDirectory>` on the compiler's
+`default-compile` execution, `<fileTemplate>` on license's `add-third-party`
+execution, `<debuglevel>` in the compiler's own configuration (one without
+`lines` voids the line minimum's check) and `<ignoreAnnotations>` in PMD's. A
+module's own plugin-level `<fileTemplate>` (license) or compiler
+`<outputDirectory>` is now beaten by the parent's execution-level literal: set
+them inside `add-third-party` and `default-compile` (a license goal named on
+the command line, and `aggregate-add-third-party`, read only a plugin-level
+`<fileTemplate>`, where the module's own still applies).
+`surefire.excludedEnvironmentVariables` and
+`failsafe.excludedEnvironmentVariables` are forced empty by `make test` and
+`make coverage`, so a module that needs one sets
+`<excludedEnvironmentVariables>` in its plugin's `<configuration>`. Run
+`make clean` once after the bump (as asked above): the compiler's output
+directory and debug level are compiler arguments, and maven-compiler-plugin
+does not recompile up-to-date classes for a changed argument, so a stale
+`target/` passes what a clean build fails.
 
 ### Upgrading from v0.11.x
 

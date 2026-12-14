@@ -16,7 +16,7 @@ break a gate silently.
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*` and `maven_checksums.sh`, devkit's own `make audit` and `make maven-checksums`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, and the consumer fixtures in `fixtures/` |
+| `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and the consumer fixtures in `fixtures/` |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
 ## Rules
@@ -78,11 +78,18 @@ break a gate silently.
   import, extension and production profile's `vaadin-maven-plugin` decide what
   code runs in every Vaadin build);
   what forces the gates' neutral values and the project directory onto the
-  targets' Maven calls (`scripts/lib/forced_args.sh`) and the empty list file
+  targets' Maven calls (`scripts/lib/forced_args.sh`, and the scripts that
+  place them after `MAVEN_ARGS`: `scripts/java/lint.sh`,
+  `scripts/java/test.sh` and `scripts/java/coverage.sh`, which force some
+  values of their own) and the empty list file
   several of the parent's pins name (`java/config/empty-list.txt`), and the
   snapshot that fails a plugin bump adding, removing, renaming the parameter of
   or re-defaulting a user property of a gate goal
   (`tests/gate_properties_current.py` and `tests/gate_properties.txt`);
+  the classification of those rows and the check that holds it to the snapshot,
+  the cases and the contract (`tests/gate_properties_classified.txt` and
+  `tests/gate_properties_classified.py`, whose failure and line helpers
+  are `tests/vaadin_node_version.py`'s, as the snapshot check's are);
   the rules of `java/config/checkstyle.xml` that keep a consumer's code from
   silencing a gate (the annotation bans, the bans on the NOPMD, CPD and
   `SuppressMatchType` markers, `RegexpMultiline.UnicodeEscapedAscii`,

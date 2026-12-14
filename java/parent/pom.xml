@@ -353,6 +353,13 @@
                  NullAway); a module that must not compile them sets its own <skipMain> in the
                  plugin's configuration (docs/contract.md, Parent POM). -->
             <skipMain>false</skipMain>
+            <!-- A literal, equivalent to the -g an unset debuglevel gives:
+                 maven.compiler.debuglevel=source drops the line number table, so JaCoCo's line
+                 minimum would have nothing to check. A literal binds every Maven call, make
+                 install and a bare mvn included, where a forced -D holds only under the targets
+                 and a stale target/ keeps what an earlier call compiled; a module's own
+                 <debuglevel> still overrides it. -->
+            <debuglevel>lines,vars,source</debuglevel>
             <!-- Literals, each the plugin's own default: maven.compiler.failOnError,
                  .showWarnings, .useIncrementalCompilation and lastModGranularityMs, from -D,
                  .mvn/maven.config or a project property, do not let a failed or a warning
@@ -421,6 +428,18 @@
               </path>
             </annotationProcessorPaths>
           </configuration>
+          <executions>
+            <execution>
+              <id>default-compile</id>
+              <configuration>
+                <!-- The plugin's own default: maven.compiler.outputDirectory moves where compile
+                     writes the classes, so on a built target/ SpotBugs reads the stale ones. Set
+                     on default-compile only: testCompile has its own outputDirectory parameter,
+                     which a plugin-level literal would set too. -->
+                <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+              </configuration>
+            </execution>
+          </executions>
         </plugin>
         <plugin>
           <artifactId>maven-surefire-plugin</artifactId>
@@ -445,6 +464,10 @@
                  Maven's JVM, where every -D that JVM gets is a system property JUnit Platform
                  reads. A project that wants other forks sets it in its own <configuration>. -->
             <forkCount>1</forkCount>
+            <!-- rerunFailingTestsCount, the plugin's own default: -Dsurefire.rerunFailingTestsCount
+                 reruns a failing test, and a pass on a rerun counts as a flake the build accepts.
+                 A module that wants reruns sets it in its own <configuration>. -->
+            <rerunFailingTestsCount>0</rerunFailingTestsCount>
             <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
             <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
             <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
@@ -485,6 +508,12 @@
             <disableXmlReport>false</disableXmlReport>
             <enableAssertions>true</enableAssertions>
             <forkCount>1</forkCount>
+            <rerunFailingTestsCount>0</rerunFailingTestsCount>
+            <!-- No timeout, the plugin's own behaviour: -Dfailsafe.timeout kills a slow
+                 integration-test fork, which make coverage does not count as a failure. An
+                 empty -D fails int parsing, so this is a literal, not a force. A module that
+                 wants a timeout sets it in its own <configuration>. -->
+            <forkedProcessTimeoutInSeconds>0</forkedProcessTimeoutInSeconds>
             <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
             <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
             <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
@@ -597,6 +626,10 @@
                      it redeclares the add-third-party execution with its own
                      <skipAddThirdParty> (docs/contract.md, Parent POM). -->
                 <skipAddThirdParty>false</skipAddThirdParty>
+                <!-- The plugin's own default, a literal because a template runs code:
+                     -Dlicense.fileTemplate can render a FreeMarker template that writes the
+                     override file another module reads, letting a forbidden licence pass. -->
+                <fileTemplate>/org/codehaus/mojo/license/third-party-file.ftl</fileTemplate>
                 <failOnMissing>true</failOnMissing>
                 <failOnBlacklist>true</failOnBlacklist>
                 <!-- The project's own modules are not third party. The plugin matches a
@@ -687,6 +720,14 @@
               </configuration>
             </execution>
           </executions>
+          <configuration>
+            <!-- The plugin's own default, a literal at plugin level too: a goal named in
+                 MAVEN_ARGS (license:add-third-party) runs as default-cli, outside the
+                 add-third-party execution, where -Dlicense.fileTemplate would apply. The execution's own
+                 copy stays, since it keeps a module's plugin-level value from reaching
+                 add-third-party. -->
+            <fileTemplate>/org/codehaus/mojo/license/third-party-file.ftl</fileTemplate>
+          </configuration>
         </plugin>
         <plugin>
           <groupId>org.owasp</groupId>
@@ -837,6 +878,11 @@
                  own properties (docs/contract.md, Parent POM). -->
             <skip>false</skip>
             <minimumTokens>${pmd-cpd.minTokens}</minimumTokens>
+            <!-- The plugin's own default: ignoreAnnotations drops annotation tokens from CPD's
+                 count, so -Dcpd.ignoreAnnotations=true would stop a duplicate that annotations
+                 bring over the minimum from failing make lint. A module's own value still
+                 overrides it. -->
+            <ignoreAnnotations>false</ignoreAnnotations>
             <targetJdk>${maven.compiler.release}</targetJdk>
             <includeTests>true</includeTests>
             <linkXRef>false</linkXRef>

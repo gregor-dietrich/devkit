@@ -14,11 +14,15 @@
 # blanks it (an empty checkstyle.includes checks no file). These names never belong here, because
 # empty they break the build, warn or weaken the gate: surefire's and failsafe's includesFile,
 # excludesFile, systemPropertiesFile (empty emits a warning; pinned to empty-list.txt),
-# suiteXmlFiles (fail closed while the test classpath has no TestNG; empty warns deprecated)
-# and skipAfterFailureCount (empty fails int conversion), and license.licenseMergesFile,
-# .licenseMergesUrl, .artifactFiltersUrl (empty fails with URI is not absolute), .overrideFile,
-# .overrideUrl, .missingFile, .includedScopes, .excludedArtifacts and .includedTypes
-# (docs/contract.md, Parent POM).
+# suiteXmlFiles (fail closed while the test classpath has no TestNG; empty warns deprecated),
+# skipAfterFailureCount, timeout and exitTimeout (empty fails int conversion; failsafe's timeout is
+# pinned to 0 instead); license.licenseMergesFile, .licenseMergesUrl, .artifactFiltersUrl (empty
+# fails with URI is not absolute), .overrideFile, .overrideUrl, .missingFile, .includedScopes,
+# .excludedArtifacts and .includedTypes; maven.compiler.proc (empty passes an invalid -proc: flag);
+# and jacoco.output (empty is no enum constant) and jacoco.dumpOnExit (empty reads false, so no
+# execution data is dumped and the coverage check fails) (docs/contract.md, Parent POM).
+# maven.compiler.debuglevel has no default either, but is pinned to lines,vars,source in the
+# parent and not forced: a stale target/ keeps what a bare call or make install compiled with it.
 # Conversely, never pin spotbugs.userPrefs to empty-list.txt: an empty .prefs resets SpotBugs to
 # Medium/rank 15 and silently drops Low findings, so it stays forced empty here.
 # A bare mvn or an IDE does not pass them; only the targets do.
@@ -49,4 +53,6 @@ DEVKIT_FORCED_TEST=(
     # Surefire and failsafe append any value but true to the forked test JVM's command line, so a
     # -D there reaches JUnit Platform past promoteUserPropertiesToSystemProperties=false.
     -Dmaven.surefire.debug= -Dmaven.failsafe.debug=
+    # A value names variables the forked test JVM drops, which switches off a test enabled on one.
+    -Dsurefire.excludedEnvironmentVariables= -Dfailsafe.excludedEnvironmentVariables=
 )

@@ -31,7 +31,8 @@
 #          tests/native_gaps_test.sh,
 #          tests/formatter_lockfile_test.sh, tests/vaadin_node_version_test.sh,
 #          tests/vaadin_dev_keys_test.sh, tests/jboss_sinks_current_test.sh,
-#          tests/gate_properties_current_test.sh, tests/sealed_dir_test.sh,
+#          tests/gate_properties_current_test.sh,
+#          tests/gate_properties_classified_test.sh, tests/sealed_dir_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
@@ -106,7 +107,9 @@
 #          distribution's own line are among them (the last needs the
 #          line of the pin in scripts/lib/pinned_maven.sh, so a Maven
 #          bump without make maven-checksums fails here), and that
-#          MVN_LAUNCHER and pinned_maven.sh are used only where they may be;
+#          MVN_LAUNCHER and pinned_maven.sh are used only where they may be,
+#          and that tests/gate_properties_classified.txt classifies every row
+#          of tests/gate_properties.txt (tests/gate_properties_classified.py);
 #          make lint-repo, not this, gates devkit's own tree. Needs git
 #          >= 2.36 (make tag refuses an older git, so tests/tag_test.sh fails
 #          there; 2.34.1's %(contents:subject) keeps the signature block, so
@@ -162,7 +165,7 @@
 #          includedLicenses, and then, in that copy, two more jars each
 #          under an allowed and a commercial license to pass; a license-less
 #          jar under a groupId that only starts with the project's to fail
-#          too, also under -Dlicense.skipAddThirdParty;
+#          too, also under -Dlicense.skipAddThirdParty and -Dlicense.force=false;
 #          then make coverage of a monolith whose source does not compile,
 #          and of java-multimodule with that break in app, each over the CSV
 #          of an earlier run, to ignore it and say so (the monolith leaving
@@ -190,8 +193,9 @@
 #          redeclares maven-checkstyle-plugin with <skip>true</skip> passes
 #          lint on a Checkstyle break, and a test or a main source that does
 #          not compile to fail lint still under -Dmaven.test.skip and
-#          -Dmaven.main.skip, and the pins and forced values docs/contract.md,
-#          Parent POM, lists (thresholds, selectors, file and URL lists, the
+#          -Dmaven.main.skip, and the pins in java/parent/pom.xml and the
+#          values scripts/lib/forced_args.sh forces (thresholds, selectors,
+#          file and URL lists, the
 #          test JVM and its classpath, assertions and JUnit parameters, caches,
 #          output paths, the license selectors) to leave the gate's break
 #          failing make lint, test or coverage (the output paths: to keep
@@ -206,8 +210,28 @@
 #          be written under -Dlicense.useMissingFile; the same Checkstyle
 #          values in .mvn/maven.config, the SpotBugs thresholds in the pom,
 #          and the test selectors in .mvn/maven.config and the pom
-#          (surefire.excludesFile too) to fail still; the PMD break to fail
-#          make lint still with
+#          (surefire.excludesFile too) to fail still; a test and an integration
+#          test that fail their first attempt in a JVM, under
+#          rerunFailingTestsCount=1, a sleeping failing integration test under
+#          failsafe.timeout=1 (make coverage), and a test and an integration
+#          test enabled on PATH, under excludedEnvironmentVariables=PATH, to
+#          fail make test across routes, each passing where the module's own
+#          surefire or failsafe configuration holds the same value; a
+#          SpotBugs break on a pre-built target/ under
+#          maven.compiler.outputDirectory to fail make lint, a line-only
+#          coverage break under maven.compiler.debuglevel=source to fail make
+#          test, and a forbidden license under a license.fileTemplate whose
+#          template writes the override file another module reads to fail the
+#          full reactor's make test (also with license:add-third-party named
+#          in MAVEN_ARGS), a CPD duplicate that annotations bring over the
+#          minimum under cpd.ignoreAnnotations=true to fail make lint, each
+#          across routes and each passing where the module's own
+#          configuration holds the same value, the line-only break also on
+#          a target/ a bare Maven call compiled under debuglevel=source, and
+#          failsafe's forkCount=0 with the JUnit parameters to fail make test
+#          on an integration test; SpotBugs'
+#          effort and threshold among the thresholds that leave its break
+#          failing; the PMD break to fail make lint still with
 #          maven.multiModuleProjectDirectory set to a directory whose
 #          .devkit/java/config ruleset excludes its rule, in MAVEN_ARGS,
 #          .mvn/maven.config and the pom, the forced project directory
@@ -684,6 +708,10 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "vaadin_dev_keys tests" "$root/tests/vaadin_dev_keys_test.sh"
   check "jboss_sinks_current tests" "$root/tests/jboss_sinks_current_test.sh"
   check "gate_properties_current tests" "$root/tests/gate_properties_current_test.sh"
+  check "gate_properties_classified tests" "$root/tests/gate_properties_classified_test.sh"
+  check "tests/gate_properties_classified.txt classifies every row of tests/gate_properties.txt" \
+    python3 -I -B "$root/tests/gate_properties_classified.py" "$root/tests/gate_properties.txt" \
+    "$root/tests/gate_properties_classified.txt" "$root/tests/run.sh" "$root/docs/contract.md"
   check "parent_check tests" "$root/tests/parent_check_test.sh"
   check "check_pins tests" "$root/tests/check_pins_test.sh"
   check "check_decisions tests" "$root/tests/check_decisions_test.sh"
@@ -1572,6 +1600,52 @@ JAVA
     MAVEN_ARGS=-Dpmd-cpd.minTokens=100 make_says pass "$dir" lint
 }
 
+# cpd_annotations_copy NAME: a monolith copy with DupA and DupB, identical but for the name, each with a method whose
+# annotations bring the duplicate (71 tokens, annotations included) over the parent's 65: without them it is under,
+# so make lint fails only while CPD counts annotation tokens.
+cpd_annotations_copy() {
+  local dir=$work/$1 c
+  setup "$root/tests/fixtures/java-monolith" "$dir" || return
+  for c in DupA DupB; do
+    cat >"$dir/src/main/java/devkit/fixture/$c.java" <<JAVA
+package devkit.fixture;
+
+/** Holds one copy of a block. */
+public final class $c {
+
+    private $c() {
+    }
+
+    /** The copy. */
+    @SuppressWarnings("unused")
+    @Deprecated(since = "1", forRemoval = false)
+    public static int sum(@SuppressWarnings("unused") final int a, @SuppressWarnings("unused") final int b) {
+        int total = 0;
+        for (int i = a; i < b; i++) {
+            total += i * 3;
+        }
+        return total;
+    }
+}
+JAVA
+  done
+}
+
+# cpd_annotations_fails: -Dcpd.ignoreAnnotations=true leaves the DupA/DupB copy failing make lint across routes.
+cpd_annotations_fails() {
+  cpd_annotations_copy negative-cpd-annotations &&
+    route_fails "$work/negative-cpd-annotations" lint "CPD Failure" -Dcpd.ignoreAnnotations=true
+}
+
+# cpd_annotations_control: the module's own maven-pmd-plugin <ignoreAnnotations>true makes the DupA/DupB copy pass make
+# lint.
+cpd_annotations_control() {
+  local dir=$work/control-cpd-annotations
+  cpd_annotations_copy control-cpd-annotations &&
+    sed_into "$dir/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-pmd-plugin</artifactId><configuration><ignoreAnnotations>true</ignoreAnnotations></configuration></plugin></plugins></build>\n&|' &&
+    make_says pass "$dir" lint
+}
+
 # A violation the shared config reports on an AST node (an abbreviation in a method name) fails lint
 # until checkstyle-xpath-suppressions.xml, which the parent wires like checkstyle-suppressions.xml,
 # suppresses it. make lint runs in the project root, where the unwired property's default would find
@@ -2209,6 +2283,7 @@ weaken_files() {
   local w=$work/weaken
   mkdir -p "$w/java-junit/bin" || return
   printf '%s\n' '<?xml version="1.0"?>' '<!DOCTYPE suppressions PUBLIC "-//Checkstyle//DTD SuppressionFilter Configuration 1.2//EN" "https://checkstyle.org/dtds/suppressions_1_2.dtd">' '<suppressions><suppress checks=".*" files=".*"/></suppressions>' >"$w/suppress-all.xml"
+  printf '%s\n' '<?xml version="1.0"?>' '<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN" "https://checkstyle.org/dtds/configuration_1_3.dtd">' '<module name="Checker"/>' >"$w/checkstyle-empty.xml"
   printf '%s\n' '<FindBugsFilter><Match><Class name="none.Such"/></Match></FindBugsFilter>' >"$w/include-none.xml"
   printf '%s\n' '<FindBugsFilter><Match><Bug pattern="DM_CONVERT_CASE"/></Match></FindBugsFilter>' >"$w/exclude-all.xml"
   [[ -s $work/negative-spotbugs/target/spotbugsXml.xml ]] || {
@@ -2370,17 +2445,22 @@ red_it_copy() {
 }
 
 # license_forbidden: a dependency under FSL-1.1-ALv2, which the parent does not list, fails make test, and still does
-# with every license selector of the weakening list set at once; -Dlicense.licenseMergesUrl and -Dlicense.overrideUrl
+# with every license selector of the weakening list set at once, beside failOnBlacklist and excludedGroups (a
+# -Dlicense.includedLicenses fails the build on the parent's list); -Dlicense.licenseMergesUrl and -Dlicense.overrideUrl
 # fail the build beside the parent's pinned files.
 license_forbidden() {
   local proj=$work/lic-forbidden w=$work/weaken text="There are some forbidden licenses used"
   local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
+  # -Dlicense.failOnBlacklist=false is the plugin's default: the case catches the pin's removal, not a distinct value.
   local weak=(-Dlicense.excludedScopes="compile,runtime,provided,test,system" -Dlicense.includedScopes=none
     '-Dlicense.includedGroups=^none$' '-Dlicense.includedArtifacts=^none$' '-Dlicense.excludedArtifacts=.*'
-    -Dlicense.excludedTypes=jar "-Dlicense.licenseMergesFile=$w/merges.txt" "-Dlicense.overrideFile=$w/override.properties")
+    -Dlicense.excludedTypes=jar "-Dlicense.licenseMergesFile=$w/merges.txt" "-Dlicense.overrideFile=$w/override.properties"
+    -Dlicense.failOnBlacklist=false -Dlicense.excludedGroups=devkit.fixture)
   with_dep "$proj" "FSL-1.1-ALv2" &&
     ONLY=app make_says fail "$proj" test "$text" &&
     MAVEN_ARGS="$MAVEN_ARGS ${weak[*]}" ONLY=app make_says fail "$proj" test "$text" &&
+    MAVEN_ARGS="$MAVEN_ARGS -Dlicense.includedLicenses=FSL-1.1-ALv2" ONLY=app make_says fail "$proj" test \
+      "Basic element 'includedLicenses' must not contain child elements" &&
     MAVEN_ARGS="$MAVEN_ARGS -Dlicense.licenseMergesUrl=file://$w/merges.txt" ONLY=app make_says fail "$proj" test \
       "You can't use both licenseMergesFile and licenseMergesUrl" &&
     MAVEN_ARGS="$MAVEN_ARGS -Dlicense.overrideUrl=file://$w/override.properties" ONLY=app make_says fail "$proj" test \
@@ -2394,8 +2474,9 @@ license_forbidden() {
 license_missing() {
   local proj=$work/lic-missing w=$work/weaken file=app/src/license/THIRD-PARTY.properties
   local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
+  # -Dlicense.failOnMissing=false is the plugin's default: the case catches the pin's removal, not a distinct value.
   with_dep "$proj" &&
-    MAVEN_ARGS="$MAVEN_ARGS -Dlicense.useMissingFile=true -Dlicense.missingFile=$w/missing.properties" ONLY=app \
+    MAVEN_ARGS="$MAVEN_ARGS -Dlicense.useMissingFile=true -Dlicense.missingFile=$w/missing.properties -Dlicense.failOnMissing=false" ONLY=app \
       make_says fail "$proj" test "There are some dependencies with no license" &&
     { [[ ! -e $proj/$file ]] || { echo "license_missing: -Dlicense.useMissingFile made the plugin write $file" >&2; return 1; }; } &&
     mkdir -p "$proj/${file%/*}" && cp "$w/missing.properties" "$proj/$file" &&
@@ -2740,9 +2821,12 @@ compiler_stale() {
       -Dmaven.compiler.useIncrementalCompilation=false -DlastModGranularityMs=999999999
 }
 
+# spotbugs_break_sed: the sed edit that removes Greeter's SpotBugs suppression, leaving DM_CONVERT_CASE.
+spotbugs_break_sed='/@SuppressFBWarnings/d; /^import edu/,+1d'
+
 # spotbugs_break DIR: a monolith copy in DIR with SpotBugs' DM_CONVERT_CASE (its suppression removed).
 spotbugs_break() {
-  edited "$1" src/main/java/devkit/fixture/Greeter.java '/@SuppressFBWarnings/d; /^import edu/,+1d'
+  edited "$1" src/main/java/devkit/fixture/Greeter.java "$spotbugs_break_sed"
 }
 
 # spotbugs_extra_weakenings: SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList (the
@@ -2761,6 +2845,66 @@ spotbugs_module_config() {
   if [[ -n ${4-} ]]; then spotbugs_break "$dir"; else setup "$root/tests/fixtures/java-monolith" "$dir"; fi &&
     sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>com.github.spotbugs</groupId><artifactId>spotbugs-maven-plugin</artifactId><configuration><$2>$3</$2></configuration></plugin></plugins></build>\n&|" &&
     make_says pass "$dir" lint
+}
+
+# compiler_outdir_copy DIR [snapshot]: a monolith copy in DIR whose target/ make lint built (with snapshot, saved to
+# $check_dir/target.snapshot), and then the SpotBugs break (spotbugs_break's edit): SpotBugs reads whatever classes
+# target/classes holds, so only a compile that writes there shows the break.
+compiler_outdir_copy() {
+  setup "$root/tests/fixtures/java-monolith" "$1" && make_says pass "$1" lint &&
+    { [[ -z ${2-} ]] || cp -a "$1/target" "$check_dir/target.snapshot"; } &&
+    sed_into "$1/src/main/java/devkit/fixture/Greeter.java" "$spotbugs_break_sed"
+}
+
+# compiler_outdir_pinned: -Dmaven.compiler.outputDirectory, which moves where compile writes the classes, does not
+# send the break past SpotBugs on a pre-built target/: make lint fails across routes, each starting from that target/,
+# and the directory the property names is never created.
+compiler_outdir_pinned() {
+  local dir=$work/compiler-outdir out=$work/compiler-outdir-elsewhere
+  compiler_outdir_copy "$dir" snapshot &&
+    target_snapshot=$check_dir/target.snapshot route_fails "$dir" lint "DM_CONVERT_CASE" "-Dmaven.compiler.outputDirectory=$out" &&
+    [[ ! -e $out ]]
+}
+
+# compiler_outdir_control: the same directory in the module's own default-compile execution sends the compile there,
+# so SpotBugs reads the pre-built classes and make lint passes.
+compiler_outdir_control() {
+  local dir=$work/control-compiler-outdir
+  compiler_outdir_copy "$dir" &&
+    sed_into "$dir/pom.xml" "s|^</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><executions><execution><id>default-compile</id><configuration><outputDirectory>$work/control-compiler-outdir-elsewhere</outputDirectory></configuration></execution></executions></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" lint
+}
+
+# linecov_copy DIR: a monolith copy in DIR with a method of twelve straight-line statements that no test calls: a
+# break only the line minimum of JaCoCo's check sees, which needs the compiler's line number table.
+linecov_copy() {
+  local body
+  body=$(printf '        total += %d;\\n' {1..12})
+  setup "$root/tests/fixtures/java-monolith" "$1" &&
+    sed_into "$1/src/main/java/devkit/fixture/Greeter.java" "s|^}\$|\\n    /** Sums twelve constants, which no test calls. */\\n    public int total() {\\n        int total = 0;\\n${body}        return total;\\n    }\\n}|"
+}
+
+# compiler_debuglevel_pinned: the parent pins <debuglevel>, so -Dmaven.compiler.debuglevel=source, which drops the line
+# number table, does not leave the untested method to JaCoCo's line minimum unchecked: make test fails across routes,
+# each from a clean target/, and on a target/ a bare Maven call (without the targets' forced arguments, as make install
+# or an IDE runs it) compiled under that property: a forced empty -D would not reach that call, the pin does.
+compiler_debuglevel_pinned() {
+  local dir=$work/negative-debuglevel mvn
+  linecov_copy "$dir" &&
+    target_snapshot=$dir/none route_fails "$dir" test "Coverage checks have not been met" -Dmaven.compiler.debuglevel=source &&
+    mvn=$("$root/scripts/lib/pinned_maven.sh") && rm -rf "$dir/target" &&
+    (cd "$dir" && MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o" \
+      "$mvn" -B -q compile -Dmaven.compiler.debuglevel=source) &&
+    make_says fail "$dir" test "Coverage checks have not been met"
+}
+
+# compiler_debuglevel_control: the module's own <debuglevel>source</debuglevel> drops the line number table, so make test
+# passes.
+compiler_debuglevel_control() {
+  local dir=$work/control-debuglevel
+  linecov_copy "$dir" &&
+    sed_into "$dir/pom.xml" "s|^</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><debuglevel>source</debuglevel></configuration></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" test
 }
 
 # junit_weak: JUnit Platform parameters that deactivate every ExecutionCondition and every @Timeout, which turns
@@ -2837,10 +2981,11 @@ class $2 {
 JAVA
 }
 
-# test_class_copy DIR WRITER CLASS: a monolith copy in DIR with CLASS written by WRITER (write_assert_test or
-# write_cond_test); for GreeterIT, which opts into the integration tests.
+# test_class_copy DIR WRITER CLASS: a monolith copy in DIR with CLASS written by WRITER (write_assert_test,
+# write_cond_test, write_flaky_test, write_sleep_test or write_env_test); for an integration test (a name ending in
+# IT), which opts into the integration tests.
 test_class_copy() {
-  setup "$root/tests/fixtures/java-monolith" "$1" && "$2" "$1" "$3" && { [[ $3 != GreeterIT ]] || opt_into_its "$1"; }
+  setup "$root/tests/fixtures/java-monolith" "$1" && "$2" "$1" "$3" && { [[ $3 != *IT ]] || opt_into_its "$1"; }
 }
 
 # test_class_lints DIR WRITER CLASS: test_class_copy, which passes make lint.
@@ -2868,18 +3013,21 @@ argline_fails() {
   return "$rc"
 }
 
-# forkcount_zero maven-args|config: -DforkCount=0 runs the tests inside Maven's JVM, which a JUnit parameter given to
-# it reaches; the parameters still fail make test on the CondTest copy, given as -D arguments in MAVEN_ARGS with
-# the forkCount (maven-args), or by .mvn/jvm.config, with the forkCount in .mvn/maven.config (config).
+# forkcount_zero maven-args|config [it]: -DforkCount=0 runs the tests inside Maven's JVM, which a JUnit parameter given
+# to it reaches; the parameters still fail make test on the CondTest copy (the GreeterIT one, for it), given as -D
+# arguments in MAVEN_ARGS with the forkCount (maven-args), or by .mvn/jvm.config, with the forkCount in
+# .mvn/maven.config (config).
 forkcount_zero() {
-  local dir=$work/red-cond-test jvm=$work/red-cond-test/.mvn/jvm.config saved rc=0
+  local class=CondTest dir=$work/red-cond-test jvm saved rc=0
+  [[ ${2-} != it ]] || { class=GreeterIT dir=$work/red-cond-it; }
+  jvm=$dir/.mvn/jvm.config
   if [[ $1 == maven-args ]]; then
-    MAVEN_ARGS="-DforkCount=0 ${junit_weak[*]}" make_says fail "$dir" test CondTest.conditionActive CondTest.timeoutActive
+    MAVEN_ARGS="-DforkCount=0 ${junit_weak[*]}" make_says fail "$dir" test "$class.conditionActive" "$class.timeoutActive"
     return
   fi
   saved=$(mktemp "${TMPDIR:-/tmp}/devkit-jvm.XXXXXX") && cp "$jvm" "$saved" || return
   printf '%s\n' -DforkCount=0 >"$dir/.mvn/maven.config" && printf '%s\n' "${junit_weak[@]}" >>"$jvm" &&
-    make_says fail "$dir" test CondTest.conditionActive CondTest.timeoutActive || rc=$?
+    make_says fail "$dir" test "$class.conditionActive" "$class.timeoutActive" || rc=$?
   rm -f "$dir/.mvn/maven.config"
   cp "$saved" "$jvm"
   rm -f "$saved"
@@ -2891,8 +3039,103 @@ forkcount_zero() {
 surefire_jvm_control() {
   local dir=$work/control-surefire-jvm
   test_class_copy "$dir" write_cond_test CondTest &&
-    sed_into "$dir/pom.xml" "s|^</project>|  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><jvm>$work/weaken/java-junit/bin/java</jvm></configuration></plugin></plugins></build>\n&|" &&
+    module_config "$dir" surefire "<jvm>$work/weaken/java-junit/bin/java</jvm>" &&
     make_says pass "$dir" test
+}
+
+# write_flaky_test DIR CLASS: CLASS in DIR's tests, which fails its first attempt in a JVM and passes the second: a
+# rerun in the same JVM (rerunFailingTestsCount) turns it green.
+write_flaky_test() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+/** Fails its first attempt in a JVM. */
+class $2 {
+    private static int attempts;
+
+    @Test
+    void flaky() {
+        attempts++;
+        assertTrue(attempts >= 2, "first attempt " + attempts);
+    }
+}
+JAVA
+}
+
+# write_sleep_test DIR CLASS: CLASS in DIR's tests, which sleeps eight seconds and then fails: a fork killed by a
+# timeout of one second never reports that failure.
+write_sleep_test() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+/** Sleeps, then fails. */
+class $2 {
+
+    @Test
+    void sleeps() throws InterruptedException {
+        Thread.sleep(8000);
+        assertEquals("Hello, Bob", new Greeter().greet("Ada"));
+    }
+}
+JAVA
+}
+
+# write_env_test DIR CLASS: CLASS in DIR's tests, which fails, and is enabled only where PATH is set, which every run
+# has unless the forked JVM's excludedEnvironmentVariables names it.
+write_env_test() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+/** Fails, but only where PATH is set. */
+class $2 {
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "PATH", matches = ".+")
+    void envRed() {
+        assertEquals("Hello, Bob", new Greeter().greet("Ada"));
+    }
+}
+JAVA
+}
+
+# module_config DIR surefire|failsafe XML: DIR's pom sets XML in the plugin's own <configuration>: a new plugin
+# element for surefire, the one opt_into_its wrote for failsafe (a second declaration would be a duplicate).
+module_config() {
+  if [[ $2 == surefire ]]; then
+    sed_into "$1/pom.xml" "s|^</project>|  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration>$3</configuration></plugin></plugins></build>\n&|"
+  else
+    sed_into "$1/pom.xml" "s|<skipITs>false</skipITs>|&$3|"
+  fi
+}
+
+# property_fails NAME WRITER CLASS TARGET TEXT FLAG: a test_class_copy of WRITER's CLASS fails make TARGET saying TEXT
+# across routes with FLAG. Under coverage each route starts from a clean target/: coverage.sh backdates its marker a
+# second, so an earlier route's failing report could otherwise pass a later route that regressed.
+property_fails() {
+  local dir=$work/negative-$1
+  [[ $4 != coverage ]] || local target_snapshot=$dir/none
+  test_class_copy "$dir" "$2" "$3" && route_fails "$dir" "$4" "$5" "$6"
+}
+
+# module_config_passes NAME WRITER CLASS TARGET surefire|failsafe XML: a test_class_copy of WRITER's CLASS, with XML in
+# the module's own plugin <configuration> (module_config), passes make TARGET: the break of property_fails, which the
+# same property as a -D leaves failing, is switched off by the documented module setting.
+module_config_passes() {
+  local dir=$work/control-$1
+  test_class_copy "$dir" "$2" "$3" && module_config "$dir" "$5" "$6" && make_says pass "$dir" "$4"
 }
 
 # red_unit_fails NAME FLAG...: a fresh RedTest copy (red_test_copy) fails make test on RedTest.fails across routes.
@@ -2954,12 +3197,42 @@ surefire_failsafe_checks() {
     forkcount_zero maven-args
   check "java-monolith: -DforkCount=0 in .mvn/maven.config with the JUnit parameters in .mvn/jvm.config does not weaken the tests, which fails make test on both CondTest methods" \
     forkcount_zero config
+  check "java-monolith: failsafe's -DforkCount=0 with the JUnit parameters, both in MAVEN_ARGS, does not let them reach an integration test, which fails make test on both GreeterIT methods" \
+    forkcount_zero maven-args it
+  check "java-monolith: failsafe's -DforkCount=0 in .mvn/maven.config with the JUnit parameters in .mvn/jvm.config does not let them reach an integration test, which fails make test on both GreeterIT methods" \
+    forkcount_zero config it
+  check "java-monolith: surefire's -Dsurefire.rerunFailingTestsCount=1 does not turn a flaky test into a pass, which fails make test on FlakyTest.flaky across routes" \
+    property_fails rerun-test write_flaky_test FlakyTest test "FlakyTest.flaky" -Dsurefire.rerunFailingTestsCount=1
+  check "java-monolith: control: a module's own surefire <rerunFailingTestsCount> of 1 lets the flaky test pass on its rerun, make test passing" \
+    module_config_passes rerun-test write_flaky_test FlakyTest test surefire "<rerunFailingTestsCount>1</rerunFailingTestsCount>"
+  check "java-monolith: failsafe's -Dfailsafe.rerunFailingTestsCount=1 does not turn a flaky integration test into a pass, which fails make test on FlakyIT.flaky across routes" \
+    property_fails rerun-it write_flaky_test FlakyIT test "FlakyIT.flaky" -Dfailsafe.rerunFailingTestsCount=1
+  check "java-monolith: control: a module's own failsafe <rerunFailingTestsCount> of 1 lets the flaky integration test pass on its rerun, make test passing" \
+    module_config_passes rerun-it write_flaky_test FlakyIT test failsafe "<rerunFailingTestsCount>1</rerunFailingTestsCount>"
+  check "java-monolith: failsafe's -Dfailsafe.timeout=1 does not hide a sleeping failing integration test from make coverage, which fails on SleepIT across routes" \
+    property_fails timeout-it write_sleep_test SleepIT coverage "failing tests: devkit.fixture.SleepIT" -Dfailsafe.timeout=1
+  # The remaining gap: a fork killed without a report leaves make coverage green, here by the module's own timeout
+  # (#411: its fix turns this case red, and the case then becomes its regression case).
+  check "java-monolith: control: a module's own failsafe <forkedProcessTimeoutInSeconds> of 1 kills the sleeping integration test's fork without a report, make coverage passing" \
+    module_config_passes timeout-it write_sleep_test SleepIT coverage failsafe "<forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds>"
+  check "java-monolith: surefire's -Dsurefire.excludedEnvironmentVariables=PATH does not switch off a test enabled on PATH, which fails make test on EnvTest.envRed across routes" \
+    property_fails env-test write_env_test EnvTest test "EnvTest.envRed" -Dsurefire.excludedEnvironmentVariables=PATH
+  check "java-monolith: control: a module's own surefire <excludedEnvironmentVariables> of PATH switches the test enabled on PATH off, make test passing" \
+    module_config_passes env-test write_env_test EnvTest test surefire "<excludedEnvironmentVariables>PATH</excludedEnvironmentVariables>"
+  check "java-monolith: failsafe's -Dfailsafe.excludedEnvironmentVariables=PATH does not switch off an integration test enabled on PATH, which fails make test on EnvIT.envRed across routes" \
+    property_fails env-it write_env_test EnvIT test "EnvIT.envRed" -Dfailsafe.excludedEnvironmentVariables=PATH
+  check "java-monolith: control: a module's own failsafe <excludedEnvironmentVariables> of PATH switches the integration test enabled on PATH off, make test passing" \
+    module_config_passes env-it write_env_test EnvIT test failsafe "<excludedEnvironmentVariables>PATH</excludedEnvironmentVariables>"
 }
 
 negatives() {
   assert_helper_checks
   check "java-monolith: a duplicated block of 81 tokens fails make lint, CPD naming each place, and passes under -Dpmd-cpd.minTokens=100, and -Dcpd.skip does not silence it" \
     cpd_duplicate
+  check "java-monolith: -Dcpd.ignoreAnnotations=true does not hide a duplicate whose annotations bring it over the minimum, which fails make lint across routes" \
+    cpd_annotations_fails
+  check "java-monolith: control: a module's own maven-pmd-plugin <ignoreAnnotations> of true hides a duplicate whose annotations bring it over the minimum, make lint passing" \
+    cpd_annotations_control
   check "java-monolith: a Serializable class without a serialVersionUID fails make lint, until the module appends -Xlint:-serial and excludes SpotBugs' SE_NO_SERIALVERSIONID" \
     javac_lint serial 's/^import edu/import java.io.Serializable;\n\nimport edu/; s/^public final class Greeter {/public final class Greeter implements Serializable {/' \
     SE_NO_SERIALVERSIONID
@@ -3103,8 +3376,8 @@ negatives() {
     "-Dspotbugs.pluginList=$w/exit-plugin.jar")
   local cs=(-Dcheckstyle.failOnViolation=false -Dcheckstyle.maxAllowedViolations=99 -Dcheckstyle.violationSeverity=fatal
     '-Dcheckstyle.includes=**/Nothing.java' '-Dcheckstyle.excludes=**/Greeter.java' -Dcheckstyle.violation.ignore=FullyQualifiedName
-    "-Dcheckstyle.suppressions.location=$w/suppress-all.xml" -Dcheckstyle.output.format=)
-  MAVEN_ARGS="${cs[*]}" check "java-monolith: Checkstyle's failOnViolation, maxAllowedViolations, violationSeverity, includes, excludes, violation.ignore, suppressions.location and output.format do not weaken it, which fails make lint" \
+    "-Dcheckstyle.suppressions.location=$w/suppress-all.xml" "-Dcheckstyle.config.location=$w/checkstyle-empty.xml" -Dcheckstyle.output.format=)
+  MAVEN_ARGS="${cs[*]}" check "java-monolith: Checkstyle's failOnViolation, maxAllowedViolations, violationSeverity, includes, excludes, violation.ignore, suppressions.location, config.location and output.format do not weaken it, which fails make lint" \
     make_says fail "$work/negative-checkstyle" lint "fully qualified class names (FQCN)"
   MAVEN_ARGS=-Dcheckstyle.failOnViolation=false check "java-monolith: -Dcheckstyle.failOnViolation does not weaken Checkstyle's bound execution, which fails make test" \
     make_says fail "$work/negative-checkstyle" test "fully qualified class names (FQCN)"
@@ -3122,8 +3395,8 @@ negatives() {
     checkstyle_resources test
   check "java-monolith: Checkstyle's excludeGeneratedSources=true does not weaken it on generated sources under target/generated-sources/annotations, which fails make lint across routes, while the module's own configuration passes" \
     checkstyle_generated_checks
-  MAVEN_ARGS="-Dspotbugs.failOnError=false -Dspotbugs.failThreshold=High -Dspotbugs.maxAllowedViolations=99 -Dspotbugs.maxRank=1 -Dspotbugs.onlyAnalyze=none.Such -Dspotbugs.visitors=FindReturnRef -Dspotbugs.omitVisitors=DumbMethods -Dspotbugs.chooseVisitors=-DumbMethods -Dspotbugs.includeFilterFile=$w/include-none.xml -Dspotbugs.includeFilterFiles=$w/include-none.xml -Dspotbugs.excludeFilterFiles=$w/exclude-all.xml ${spotbugs_extra[*]}" \
-    check "java-monolith: SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, onlyAnalyze, visitors, filter files, excludeBugs files, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint" \
+  MAVEN_ARGS="-Dspotbugs.failOnError=false -Dspotbugs.failThreshold=High -Dspotbugs.maxAllowedViolations=99 -Dspotbugs.maxRank=1 -Dspotbugs.effort=Min -Dspotbugs.threshold=High -Dspotbugs.onlyAnalyze=none.Such -Dspotbugs.visitors=FindReturnRef -Dspotbugs.omitVisitors=DumbMethods -Dspotbugs.chooseVisitors=-DumbMethods -Dspotbugs.includeFilterFile=$w/include-none.xml -Dspotbugs.includeFilterFiles=$w/include-none.xml -Dspotbugs.excludeFilterFile=$w/exclude-all.xml -Dspotbugs.excludeFilterFiles=$w/exclude-all.xml ${spotbugs_extra[*]}" \
+    check "java-monolith: SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold, onlyAnalyze, visitors, filter files, excludeFilterFile, excludeBugs files, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint" \
     make_says fail "$work/negative-spotbugs" lint "DM_CONVERT_CASE"
   check "java-monolith: SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint across routes" \
     spotbugs_extra_weakenings
@@ -3137,6 +3410,14 @@ negatives() {
     pmd_cache_forge
   check "java-monolith: -Dpmd.analysisCacheLocation naming that forged cache does not weaken PMD in a module that opts into analysisCache, whose own location silences it, which fails make lint across routes" \
     pmd_cache_location_pin
+  check "java-monolith: -Dmaven.compiler.outputDirectory does not send the compile away from target/classes, so SpotBugs still fails make lint on a pre-built target/ across routes" \
+    compiler_outdir_pinned
+  check "java-monolith: control: a module's own default-compile <outputDirectory> sends the compile elsewhere, so SpotBugs reads the pre-built classes and make lint passes" \
+    compiler_outdir_control
+  check "java-monolith: -Dmaven.compiler.debuglevel=source does not drop the line number table, so JaCoCo's line minimum still fails make test on an untested method across routes" \
+    compiler_debuglevel_pinned
+  check "java-monolith: control: a module's own compiler <debuglevel> of source drops the line number table, so make test passes on an untested method" \
+    compiler_debuglevel_control
   check "java-monolith: Checkstyle's output.file, SpotBugs' outputXmlFilename and PMD's rulesetsTargetDirectory pointed outside target/ leave make lint's reports in target/ across routes" \
     output_paths_pinned
   check "java-multimodule: -Daggregate=true does not let root PMD settings mask a submodule violation, which fails make lint across routes" \
@@ -3149,11 +3430,11 @@ negatives() {
     compiler_stale unnamed
   # The marker XYZZY is not PMD's default, so the break fails until suppressMarker would name it.
   negative pmd-marker lint "Rule:PreserveStackTrace" "$main" "$(catch_without_cause); s/throw new IllegalArgumentException(\"bad number\");/& \/\/ XYZZY/"
-  MAVEN_ARGS="-Dpmd.failurePriority=1 -Dpmd.maxAllowedViolations=99 -Dpmd.excludeFromFailureFile=$w/pmd-exclude.properties -DminimumPriority=1 -Dpmd.suppressMarker=XYZZY" \
-    check "java-monolith: PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it, which fails make lint" \
+  MAVEN_ARGS="-Dpmd.failurePriority=1 -Dpmd.maxAllowedViolations=99 -Dpmd.excludeFromFailureFile=$w/pmd-exclude.properties -DminimumPriority=1 -Dpmd.suppressMarker=XYZZY -Dpmd.failOnViolation=false" \
+    check "java-monolith: PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it, nor does -Dpmd.failOnViolation=false, which fails make lint" \
     make_says fail "$work/negative-pmd-marker" lint "Rule:PreserveStackTrace"
-  MAVEN_ARGS="-Dpmd.maxAllowedViolations=99 -Dpmd.excludeFromFailureFile=$w/cpd-exclude.properties" \
-    check "java-monolith: CPD's maxAllowedViolations and excludeFromFailureFile do not weaken it, which fails make lint" \
+  MAVEN_ARGS="-Dpmd.maxAllowedViolations=99 -Dpmd.excludeFromFailureFile=$w/cpd-exclude.properties -Dcpd.failOnViolation=false" \
+    check "java-monolith: CPD's maxAllowedViolations, excludeFromFailureFile and failOnViolation do not weaken it, which fails make lint" \
     make_says fail "$work/negative-cpd" lint "CPD Failure: Found"
   negative fmt-import lint "format violations" "$main" \
     's/^import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;$/&\nimport java.util.Locale;/; s/^}$/\n    \/** Returns the root locale. *\/\n    public Locale locale() {\n        return Locale.ROOT;\n    }\n}/'
@@ -3188,11 +3469,15 @@ negatives() {
     make_says fail "$work/negative-it-red" coverage "failing tests: devkit.fixture.GreeterIT"
   MAVEN_ARGS=-Djacoco.haltOnFailure=false check "java-monolith: -Djacoco.haltOnFailure does not weaken JaCoCo's check, which fails make test" \
     make_says fail "$work/negative-coverage" test "Coverage checks have not been met"
-  check "java-multimodule: a dependency under a forbidden license still fails make test with every license selector, merge file and override file of the weakening list set, and licenseMergesUrl and overrideUrl fail the build" \
+  check "java-multimodule: a dependency under a forbidden license still fails make test with every license selector, merge file and override file of the weakening list, failOnBlacklist and excludedGroups set, a -Dlicense.includedLicenses fails the build on the parent's list, and licenseMergesUrl and overrideUrl fail the build" \
     license_forbidden
-  check "java-multimodule: a license-less dependency still fails make test beside a -Dlicense.missingFile that declares it, and passes once the module commits src/license/THIRD-PARTY.properties; -Dlicense.useMissingFile writes none" \
+  check "java-multimodule: a license-less dependency still fails make test beside a -Dlicense.missingFile that declares it, also under -Dlicense.failOnMissing=false, and passes once the module commits src/license/THIRD-PARTY.properties; -Dlicense.useMissingFile writes none" \
     license_missing
   license_weakening_checks
+  check "java-multimodule: -Dlicense.fileTemplate naming a template that writes app's license override file does not let a forbidden license pass the full reactor's make test, which fails across routes" \
+    license_template_pinned
+  check "java-multimodule: control: core's own add-third-party <fileTemplate> naming that template writes app's license override file, so the full reactor's make test passes" \
+    license_template_control
   surefire_failsafe_checks
   # The same weakenings through the other routes: a committed .mvn/maven.config and the pom's properties.
   printf '%s\n' "${cs[@]}" >"$work/negative-checkstyle/.mvn/maven.config"
@@ -3349,8 +3634,9 @@ negatives() {
     make_says fail "$notests" coverage "$rule"
   ONLY=core check "java-multimodule: a module with classes and no test fails make test ONLY=core, naming it" \
     make_says fail "$notests" test "$rule"
-  for bypass in skip=true fail=false skipRules=evaluateBeanshell rules=alwaysPass; do # the enforcer's own switches
-    MAVEN_ARGS=-Denforcer.$bypass check "java-multimodule: -Denforcer.$bypass does not silence the coverage-data rule" \
+  local enforcer_bypasses=(-Denforcer.skip=true -Denforcer.fail=false -Denforcer.skipRules=evaluateBeanshell -Denforcer.rules=alwaysPass)
+  for bypass in "${enforcer_bypasses[@]}"; do # the enforcer's own switches
+    MAVEN_ARGS=$bypass check "java-multimodule: $bypass does not silence the coverage-data rule" \
       make_says fail "$notests" test "$rule"
   done
   for arg in -Djacoco.skip=true -Djacoco.skip=TRUE; do # read as Maven reads a boolean
@@ -4520,7 +4806,7 @@ java_part() {
   check "vaadin parent: the plugin-parameter check rejects a descriptor that binds ciBuild to another property, naming build-frontend and ciBuild" \
     plugin_parameters_reject rebound
   out_of_reactor
-  check "java-multimodule: a dependency under a groupId that only starts with the project's is still license-checked, by every make test until an override declares its license, and -Dlicense.skipAddThirdParty does not silence it" \
+  check "java-multimodule: a dependency under a groupId that only starts with the project's is still license-checked, by every make test until an override declares its license, also under -Dlicense.force=false, and -Dlicense.skipAddThirdParty does not silence it" \
     foreign_group
   check "java-multimodule: a dependency under an unlisted license fails every make test, until the module appends it to includedLicenses, and two dependencies under an allowed and a commercial license pass, and keep passing when the module excludes the commercial name, and the module fails once it also excludes the allowed one" \
     unlisted
@@ -5052,6 +5338,44 @@ license_weakening_repository_files() {
     ONLY=app make_says pass "$dir" test
 }
 
+# license_template_copy DIR: a with_dep copy of java-multimodule in DIR (app under a forbidden license), a FreeMarker
+# template in $work/ft that runs a script, which writes app's src/license/override-THIRD-PARTY.properties mapping the
+# dependency to an allowed license, and sets license_template to the template. Both files and the script's one write
+# stay under $work: the write is into DIR.
+license_template_copy() {
+  local dir=$1 ft=$work/ft
+  mkdir -p "$ft" && with_dep "$dir" "FSL-1.1-ALv2" || return
+  printf 'mkdir -p "%s/app/src/license" && echo "devkit.fixture.other--%s--1.0=MIT License" >"%s/app/src/license/override-THIRD-PARTY.properties"\n' \
+    "$dir" "${dir##*/}" "$dir" >"$ft/${dir##*/}.sh" &&
+    printf "<#assign ex=\"freemarker.template.utility.Execute\"?new()>\n\${ex(\"sh %s/%s.sh\")}\n" "$ft" "${dir##*/}" >"$ft/${dir##*/}.ftl" &&
+    license_template=$ft/${dir##*/}.ftl
+}
+
+# license_template_pinned: a -Dlicense.fileTemplate naming a template that writes app's license override file, which
+# makes app's forbidden license an allowed one, does not make the full reactor's make test pass (core renders the template
+# before app's check, so with ONLY=app nothing would tell the pin from a template that never ran): it fails across
+# routes, also with the goal named in MAVEN_ARGS (license:add-third-party, which runs as default-cli, outside the
+# execution's own pin), and the override file is never written.
+license_template_pinned() {
+  local dir=$work/lic-template license_template
+  local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
+  license_template_copy "$dir" &&
+    route_fails "$dir" test "There are some forbidden licenses used" "-Dlicense.fileTemplate=$license_template" &&
+    MAVEN_ARGS="$MAVEN_ARGS license:add-third-party -Dlicense.fileTemplate=$license_template" \
+      make_says fail "$dir" test "There are some forbidden licenses used" &&
+    [[ ! -e $dir/app/src/license/override-THIRD-PARTY.properties ]]
+}
+
+# license_template_control: core's own add-third-party <fileTemplate> naming the same template makes the full reactor's
+# make test pass: core renders it, and the override file it writes is read by app's check.
+license_template_control() {
+  local dir=$work/control-lic-template license_template
+  local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
+  license_template_copy "$dir" &&
+    sed_into "$dir/core/pom.xml" "s|^</project>|  <build><plugins><plugin><groupId>org.codehaus.mojo</groupId><artifactId>license-maven-plugin</artifactId><executions><execution><id>add-third-party</id><configuration><fileTemplate>$license_template</fileTemplate></configuration></execution></executions></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" test
+}
+
 # license_weakening_checks: one check per weakening of the license gate (docs/contract.md, Parent POM), each over the
 # jars license_weakening_deps installs into $work/m2, which the license cases above read through to ~/.m2.
 license_weakening_checks() {
@@ -5097,8 +5421,9 @@ foreign_group() {
   local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
   with_dep "$proj" || return
   # Twice: a failed run's THIRD-PARTY.txt let the next, un-cleaned one skip the license goal.
+  # -Dlicense.force=false is the plugin's default: the parent's literal true is what keeps that second run checking.
   ONLY=app make_says fail "$proj" test "There are some dependencies with no license" &&
-    ONLY=app make_says fail "$proj" test "There are some dependencies with no license" || return
+    MAVEN_ARGS="$MAVEN_ARGS -Dlicense.force=false" ONLY=app make_says fail "$proj" test "There are some dependencies with no license" || return
   MAVEN_ARGS="$MAVEN_ARGS -Dlicense.skipAddThirdParty=true" ONLY=app make_says fail "$proj" test "There are some dependencies with no license" || return
   # Declared as docs/contract.md says, committed: the plugin reads it and writes nothing to src.
   local override=app/src/license/override-THIRD-PARTY.properties changed
