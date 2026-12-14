@@ -217,8 +217,11 @@
 #          test enabled on PATH, under excludedEnvironmentVariables=PATH, to
 #          fail make test across routes, each passing where the module's own
 #          surefire or failsafe configuration holds the same value; a
-#          SpotBugs break on a pre-built target/ under
-#          maven.compiler.outputDirectory to fail make lint, a line-only
+#          red-tagged failing integration test under groups=none.Such with
+#          excludedGroups=red, to fail make test and make coverage across
+#          routes, passing where the module's own failsafe excludedGroups is
+#          red or its groups is none.Such; a SpotBugs break on a pre-built
+#          target/ under maven.compiler.outputDirectory to fail make lint, a line-only
 #          coverage break under maven.compiler.debuglevel=source to fail make
 #          test, and a forbidden license under a license.fileTemplate whose
 #          template writes the override file another module reads to fail the
@@ -231,7 +234,11 @@
 #          failsafe's forkCount=0 with the JUnit parameters to fail make test
 #          on an integration test; SpotBugs'
 #          effort and threshold among the thresholds that leave its break
-#          failing; the PMD break to fail make lint still with
+#          failing; a SpotBugs break that only effort Default and Max report
+#          (NP_NULL_ON_SOME_PATH) to fail make lint still with
+#          -Dspotbugs.effort=Min, in MAVEN_ARGS, .mvn/maven.config and the pom,
+#          and to pass where the module's own spotbugs-maven-plugin sets
+#          <effort> to Min; the PMD break to fail make lint still with
 #          maven.multiModuleProjectDirectory set to a directory whose
 #          .devkit/java/config ruleset excludes its rule, in MAVEN_ARGS,
 #          .mvn/maven.config and the pom, the forced project directory
@@ -2829,6 +2836,22 @@ spotbugs_break() {
   edited "$1" src/main/java/devkit/fixture/Greeter.java "$spotbugs_break_sed"
 }
 
+# spotbugs_effort_break DIR: a monolith copy in DIR with a method that dereferences its parameter after a null check
+# that only counts, which SpotBugs reports as NP_NULL_ON_SOME_PATH at effort Default and Max but not at Min, and
+# which javac, Error Prone, NullAway, Checkstyle, PMD and CPD accept.
+spotbugs_effort_break() {
+  edited "$1" src/main/java/devkit/fixture/Greeter.java \
+    's|^}$|\n    /** Measures {@code text} plus {@code extra}, one more when the text is missing. */\n    public int measure(final String text, final int extra) {\n        int total = extra;\n        if (text == null) {\n            total++;\n        }\n        return total + text.length();\n    }\n}|'
+}
+
+# spotbugs_effort_pinned: -Dspotbugs.effort=Min does not lower the effort to Min, so the break of
+# spotbugs_effort_break still fails make lint on NP_NULL_ON_SOME_PATH across routes.
+spotbugs_effort_pinned() {
+  local dir=$work/negative-spotbugs-effort
+  spotbugs_effort_break "$dir" &&
+    route_fails "$dir" lint "NP_NULL_ON_SOME_PATH" -Dspotbugs.effort=Min
+}
+
 # spotbugs_extra_weakenings: SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList (the
 # spotbugs_extra values negatives sets) do not weaken it, which fails make lint across routes.
 spotbugs_extra_weakenings() {
@@ -2837,12 +2860,20 @@ spotbugs_extra_weakenings() {
     route_fails "$dir" lint "DM_CONVERT_CASE" "${spotbugs_extra[@]}"
 }
 
-# spotbugs_module_config NAME PARAMETER VALUE [break]: a monolith copy (with the SpotBugs break, if a fourth argument
-# is given) with PARAMETER set to VALUE in the module's own spotbugs-maven-plugin <configuration>, which the parent
-# leaves to it, passes make lint.
+# spotbugs_module_config NAME PARAMETER VALUE [break|effort]: a monolith copy (with SpotBugs' DM_CONVERT_CASE break,
+# or with spotbugs_effort_break's, if a fourth argument names one) with PARAMETER set to VALUE in the module's own
+# spotbugs-maven-plugin <configuration>, which the parent leaves to it, passes make lint.
 spotbugs_module_config() {
   local dir=$work/spotbugs-$1
-  if [[ -n ${4-} ]]; then spotbugs_break "$dir"; else setup "$root/tests/fixtures/java-monolith" "$dir"; fi &&
+  case ${4-} in
+    '') setup "$root/tests/fixtures/java-monolith" "$dir" ;;
+    break) spotbugs_break "$dir" ;;
+    effort) spotbugs_effort_break "$dir" ;;
+    *)
+      echo "spotbugs_module_config: unknown break '$4'" >&2
+      return 1
+      ;;
+  esac &&
     sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>com.github.spotbugs</groupId><artifactId>spotbugs-maven-plugin</artifactId><configuration><$2>$3</$2></configuration></plugin></plugins></build>\n&|" &&
     make_says pass "$dir" lint
 }
@@ -2981,9 +3012,8 @@ class $2 {
 JAVA
 }
 
-# test_class_copy DIR WRITER CLASS: a monolith copy in DIR with CLASS written by WRITER (write_assert_test,
-# write_cond_test, write_flaky_test, write_sleep_test or write_env_test); for an integration test (a name ending in
-# IT), which opts into the integration tests.
+# test_class_copy DIR WRITER CLASS: a monolith copy in DIR with CLASS written by WRITER (a write_*_test helper); for
+# an integration test (a name ending in IT), which opts into the integration tests.
 test_class_copy() {
   setup "$root/tests/fixtures/java-monolith" "$1" && "$2" "$1" "$3" && { [[ $3 != *IT ]] || opt_into_its "$1"; }
 }
@@ -3111,6 +3141,29 @@ class $2 {
 JAVA
 }
 
+# write_tagged_test DIR CLASS: CLASS in DIR's tests, tagged "red", which fails: a groups or excludedGroups value that
+# applies (a module's own; not a -D the test targets force empty) leaves it out.
+write_tagged_test() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+/** Tagged red, fails. */
+class $2 {
+
+    @Test
+    @Tag("red")
+    void fails() {
+        assertEquals("Hello, Bob", new Greeter().greet("Ada"));
+    }
+}
+JAVA
+}
+
 # module_config DIR surefire|failsafe XML: DIR's pom sets XML in the plugin's own <configuration>: a new plugin
 # element for surefire, the one opt_into_its wrote for failsafe (a second declaration would be a duplicate).
 module_config() {
@@ -3121,13 +3174,13 @@ module_config() {
   fi
 }
 
-# property_fails NAME WRITER CLASS TARGET TEXT FLAG: a test_class_copy of WRITER's CLASS fails make TARGET saying TEXT
-# across routes with FLAG. Under coverage each route starts from a clean target/: coverage.sh backdates its marker a
-# second, so an earlier route's failing report could otherwise pass a later route that regressed.
+# property_fails NAME WRITER CLASS TARGET TEXT FLAG...: a test_class_copy of WRITER's CLASS fails make TARGET saying
+# TEXT across routes with all FLAGs together. Under coverage each route starts from a clean target/: coverage.sh
+# backdates its marker a second, so an earlier route's failing report could otherwise pass a later route that regressed.
 property_fails() {
   local dir=$work/negative-$1
   [[ $4 != coverage ]] || local target_snapshot=$dir/none
-  test_class_copy "$dir" "$2" "$3" && route_fails "$dir" "$4" "$5" "$6"
+  test_class_copy "$dir" "$2" "$3" && route_fails "$dir" "$4" "$5" "${@:6}"
 }
 
 # module_config_passes NAME WRITER CLASS TARGET surefire|failsafe XML: a test_class_copy of WRITER's CLASS, with XML in
@@ -3136,6 +3189,28 @@ property_fails() {
 module_config_passes() {
   local dir=$work/control-$1
   test_class_copy "$dir" "$2" "$3" && module_config "$dir" "$5" "$6" && make_says pass "$dir" "$4"
+}
+
+# tagged_it_fails: a TaggedIT copy fails make test on TaggedIT.fails and a fresh one make coverage on TaggedIT, across
+# routes, under -Dgroups and -DexcludedGroups that would leave the red-tagged integration test out. Each route of the
+# coverage leg starts from no target/, so that no earlier route's failing report stands in for its own.
+tagged_it_fails() {
+  local -a flags=(-Dgroups=none.Such -DexcludedGroups=red)
+  local text="failing tests: devkit.fixture.TaggedIT"
+  property_fails tagged-it-test write_tagged_test TaggedIT test "TaggedIT.fails" "${flags[@]}" &&
+    target_snapshot=$work/no-target property_fails tagged-it-coverage write_tagged_test TaggedIT coverage "$text" "${flags[@]}"
+}
+
+# tagged_it_control: the module's own failsafe <excludedGroups> of red, or <groups> of none.Such (each on its own
+# copies, so that one cannot mask the other being dead), leaves the tagged integration test out of make test and
+# make coverage, which the forced -DexcludedGroups= and -Dgroups= do not discard.
+tagged_it_control() {
+  local xml name
+  for name in excluded:"<excludedGroups>red</excludedGroups>" groups:"<groups>none.Such</groups>"; do
+    xml=${name#*:}
+    module_config_passes "tagged-it-${name%%:*}-test" write_tagged_test TaggedIT test failsafe "$xml" &&
+      module_config_passes "tagged-it-${name%%:*}-coverage" write_tagged_test TaggedIT coverage failsafe "$xml" || return
+  done
 }
 
 # red_unit_fails NAME FLAG...: a fresh RedTest copy (red_test_copy) fails make test on RedTest.fails across routes.
@@ -3223,6 +3298,10 @@ surefire_failsafe_checks() {
     property_fails env-it write_env_test EnvIT test "EnvIT.envRed" -Dfailsafe.excludedEnvironmentVariables=PATH
   check "java-monolith: control: a module's own failsafe <excludedEnvironmentVariables> of PATH switches the integration test enabled on PATH off, make test passing" \
     module_config_passes env-it write_env_test EnvIT test failsafe "<excludedEnvironmentVariables>PATH</excludedEnvironmentVariables>"
+  check "java-monolith: failsafe's -Dgroups and -DexcludedGroups do not leave out a tagged failing integration test, which fails make test on TaggedIT.fails and make coverage on TaggedIT across routes" \
+    tagged_it_fails
+  check "java-monolith: control: a module's own failsafe <excludedGroups> of red, or <groups> of none.Such, leaves the tagged failing integration test out, make test and make coverage passing" \
+    tagged_it_control
 }
 
 negatives() {
@@ -3400,6 +3479,10 @@ negatives() {
     make_says fail "$work/negative-spotbugs" lint "DM_CONVERT_CASE"
   check "java-monolith: SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint across routes" \
     spotbugs_extra_weakenings
+  check "java-monolith: SpotBugs' -Dspotbugs.effort=Min does not lower the effort to Min, which fails make lint on NP_NULL_ON_SOME_PATH across routes" \
+    spotbugs_effort_pinned
+  check "java-monolith: control: a module's own spotbugs-maven-plugin <effort> of Min makes SpotBugs miss NP_NULL_ON_SOME_PATH, make lint passing" \
+    spotbugs_module_config effort-min effort Min effort
   check "java-monolith: control: a module's own spotbugs-maven-plugin <jvmArgs> naming the exiting agent makes SpotBugs report nothing, make lint passing" \
     spotbugs_module_config agent jvmArgs "-javaagent:$w/exit-agent.jar" break
   check "java-monolith: control: a module's own spotbugs-maven-plugin <pluginList> naming the exiting detector makes SpotBugs report nothing, make lint passing" \

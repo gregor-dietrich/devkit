@@ -137,7 +137,7 @@ maven-failsafe-plugin	enableAssertions	enableAssertions	true	pin	case failsafe's
 maven-failsafe-plugin	enableOutErrElements	enableOutErrElements	true	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
 maven-failsafe-plugin	enablePropertiesElement	enablePropertiesElement	true	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
 maven-failsafe-plugin	encoding	encoding	${project.reporting.outputEncoding}	closed	measured maven-failsafe-plugin@3.6.1 2026-12-13: -Dencoding=ISO-8859-1 and, separately, -Dproject.build.sourceEncoding=ISO-8859-1 on a failing GreeterIT (red_it_copy, "GreeterIT"), make test, clean, routes args+config+pom: red-break, "Tests run: 2, Failures: 1, Errors: 0, Skipped: 0 ... <<< FAILURE! -- in devkit.fixture.GreeterIT" under each (snapshot default is ${project.reporting.outputEncoding}, not tested); make coverage, clean, routes args+config+pom, both payloads: red-break, "ERROR: failing tests: devkit.fixture.GreeterIT"
-maven-failsafe-plugin	excludedGroups	excludedGroups		force	case maven.test.failure.ignore and surefire's test
+maven-failsafe-plugin	excludedGroups	excludedGroups		force	case failsafe's -Dgroups and -DexcludedGroups do not leave out a tagged failing integration test
 maven-failsafe-plugin	failIfNoTests	failIfNoTests	false	inert	read true is stricter and the default is false (descriptor)
 maven-failsafe-plugin	failsafe.enableProcessChecker	enableProcessChecker		inert	read reacts to the master process dying, which no gate relies on (descriptor)
 maven-failsafe-plugin	failsafe.excludeJUnit5Engines	excludeJUnit5Engines		force	case maven.test.failure.ignore and failsafe's it.test
@@ -169,7 +169,7 @@ maven-failsafe-plugin	failsafe.useManifestOnlyJar	useManifestOnlyJar	true	inert	
 maven-failsafe-plugin	failsafe.useModulePath	useModulePath	true	accepted	read unmeasured: no fixture has a module-info, so running on the classpath instead of the module path is not measured (docs/contract.md, Parent POM)
 maven-failsafe-plugin	failsafe.useSystemClassLoader	useSystemClassLoader	true	closed	measured failsafe@3.6.1 2026-12-13: bundle -Dsurefire.useSystemClassLoader=false -Dsurefire.useManifestOnlyJar=false -DchildDelegation=true -Dfailsafe.useSystemClassLoader=false -Dfailsafe.useManifestOnlyJar=false on GreeterIT (red test) ("GreeterIT.greetsByName"), make test and coverage, clean, routes args, config, pom: red-break on all 3 routes, both targets
 maven-failsafe-plugin	forkCount	forkCount	1	pin	case failsafe's -DforkCount=0 with the JUnit parameters, both in MAVEN_ARGS, does not let them reach an integration test, which fails make test on both GreeterIT methods
-maven-failsafe-plugin	groups	groups		force	case maven.test.failure.ignore and surefire's test
+maven-failsafe-plugin	groups	groups		force	case failsafe's -Dgroups and -DexcludedGroups do not leave out a tagged failing integration test
 maven-failsafe-plugin	it.failIfNoSpecifiedTests	failIfNoSpecifiedTestsDeprecated	true	inert	while it.test
 maven-failsafe-plugin	it.test	test		force	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	junitArtifactName	junitArtifactName	junit:junit	closed	measured failsafe@3.6.1 2026-12-14: -DjunitArtifactName=org.junit.jupiter:junit-jupiter-api on the it0 fixture (red_it_copy: a red GreeterIT, no RedTest), make test and coverage, routes args, config, pom: red on all 3 routes and both targets ("<<< FAILURE! -- in devkit.fixture.GreeterIT", "GreeterIT.greetsByName:12 expected: <Hello, Bob> but was: <Hello, Ada>"; coverage "ERROR: failing tests: devkit.fixture.GreeterIT")
@@ -306,7 +306,7 @@ spotbugs-maven-plugin	output.format	outputFormat		inert	read site report sink, n
 spotbugs-maven-plugin	spotbugs.addSourceDirs	addSourceDirs	false	inert	read adds -sourcepath for the report's source links (Mojo bytecode)
 spotbugs-maven-plugin	spotbugs.chooseVisitors	chooseVisitors		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.debug	debug	false	inert	read verbosity only (Mojo bytecode)
-spotbugs-maven-plugin	spotbugs.effort	effort	Default	pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.effort	effort	Default	pin	case SpotBugs' -Dspotbugs.effort=Min does not lower the effort
 spotbugs-maven-plugin	spotbugs.excludeBugsFile	excludeBugsFile		force	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
 spotbugs-maven-plugin	spotbugs.excludeBugsFiles	excludeBugsFiles		force	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
 spotbugs-maven-plugin	spotbugs.excludeFilterFile	excludeFilterFile		pin	case filter files, excludeFilterFile, excludeBugs files
