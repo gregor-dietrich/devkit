@@ -26,8 +26,8 @@
 # launcher_reviewed.
 set -euo pipefail
 
-version=3.10.2
-sha256=8ba13121794243e604dbca50439f6ae649ce602675a167129556fd502947b249
+version=3.10.3
+sha256=b1700e1b386c37af31b844749c33b478b7074646af6bd7f399eede47538176a1
 
 # Relative to this file, not $DEVKIT: maven_checksums.sh and the tests run it without DEVKIT.
 # shellcheck source=SCRIPTDIR/fetch.sh

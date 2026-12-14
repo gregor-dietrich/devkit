@@ -151,6 +151,7 @@ maven-failsafe-plugin	failsafe.parallel.timeout	parallelTestsTimeoutInSeconds
 maven-failsafe-plugin	failsafe.printSummary	printSummary	true
 maven-failsafe-plugin	failsafe.reportFormat	reportFormat	brief
 maven-failsafe-plugin	failsafe.rerunFailingTestsCount	rerunFailingTestsCount	0
+maven-failsafe-plugin	failsafe.runLastFailed	runLastFailed	false
 maven-failsafe-plugin	failsafe.runOrder	runOrder	filesystem
 maven-failsafe-plugin	failsafe.runOrder.random.seed	runOrderRandomSeed	
 maven-failsafe-plugin	failsafe.runOrder.statisticsFile.checksum	runOrderStatisticsFileChecksum	
@@ -274,6 +275,7 @@ maven-surefire-plugin	surefire.printSummary	printSummary	true
 maven-surefire-plugin	surefire.reportFormat	reportFormat	brief
 maven-surefire-plugin	surefire.reportNameSuffix	reportNameSuffix	
 maven-surefire-plugin	surefire.rerunFailingTestsCount	rerunFailingTestsCount	0
+maven-surefire-plugin	surefire.runLastFailed	runLastFailed	false
 maven-surefire-plugin	surefire.runOrder	runOrder	filesystem
 maven-surefire-plugin	surefire.runOrder.random.seed	runOrderRandomSeed	
 maven-surefire-plugin	surefire.runOrder.statisticsFile.checksum	runOrderStatisticsFileChecksum	

@@ -238,7 +238,15 @@ likelier to be caught and withdrawn before it ships: a plugin or tool version in
 `scripts/lib/pinned_maven.sh` pins, gitleaks
 in `scripts/secrets.sh`, a closure in `markdown/` or `jscpd/`, an action's
 commit in `.gitea/workflows/`, and a fixture's `junit.version`,
-`assertj.version` or `uv.lock` in `tests/fixtures/`. A closure's lockfile is
+`assertj.version` or `uv.lock` in `tests/fixtures/`. A release staged and
+voted on before it reaches Maven Central, as Apache's are, is published when it
+reaches Central, not when its files were uploaded for the vote or when the vote
+passed: Central's `maven-metadata.xml` `lastUpdated` gives that time while it
+is the last version deployed, and an upper bound once a later deploy has moved
+it.
+`quarkus.platform.version` stays on a Quarkus LTS line, so a consumer's Quarkus
+moves only between LTS releases: a bump takes that line's newest release, and
+moving to the next LTS line is a change of its own. A closure's lockfile is
 deleted and regenerated with
 `npm install --package-lock-only --registry=https://registry.npmjs.org/
 --before=<cutoff>`, since over an existing lockfile `--before` filters
@@ -253,7 +261,7 @@ the `uv_build` ranges (the workspace fixture's and `tests/run.sh`'s
 packaged-root case) with it, which `tests/uv_project_test.sh` checks. The
 fixtures also lock certifi at or above `CERTIFI_FLOOR`, which that test checks.
 `version_check.py` reports a newer release whatever its age; a younger one
-waits.
+waits, and a Quarkus release off the LTS line stays out.
 
 A plugin bump regenerates `tests/gate_properties.txt`, the user properties of
 the gate goals in the pinned plugin jars, with `python3 -I
@@ -579,13 +587,14 @@ read a `-D` property forwards it explicitly in its own
 `<systemPropertyVariables>` (or re-enables
 `<promoteUserPropertiesToSystemProperties>true</…>` in its pom). A project
 that sets `forkCount`, `maven.surefire.debug` or `maven.failsafe.debug`
-by any route moves it into the plugin's `<configuration>` (`<forkCount>`,
-`<debugForkedProcess>`). The parent also pins Checkstyle's `outputFile`,
-SpotBugs' `spotbugsXmlOutputFilename` and PMD's `rulesetsTargetDirectory` to
-their defaults, so a project that sets `checkstyle.output.file`,
-`spotbugs.outputXmlFilename` or `pmd.rulesetsTargetDirectory` moves it into
-the plugin's `<configuration>` too. `make test` and `make coverage` also pass
-an empty `-Dmaven.test.additionalClasspath=`, which overrides a module's own
+by any route moves it into the plugin's `<configuration>` (`<forkCount>` 1
+or more, `<debugForkedProcess>`). The parent also pins Checkstyle's
+`outputFile`, SpotBugs' `spotbugsXmlOutputFilename` and PMD's
+`rulesetsTargetDirectory` to their defaults, so a project that sets
+`checkstyle.output.file`, `spotbugs.outputXmlFilename` or
+`pmd.rulesetsTargetDirectory` moves it into the plugin's `<configuration>`
+too. `make test` and `make coverage` also pass an empty
+`-Dmaven.test.additionalClasspath=`, which overrides a module's own
 `<additionalClasspathElements>`: such a module adds a test-scoped dependency
 instead.
 Quarkus' `quarkus.log.console.enabled=false` and
@@ -632,7 +641,7 @@ Every Maven call of the Java targets also now screens a committed
   diagnostic or experimental options (`-XX:+UnlockDiagnosticVMOptions`,
   `-XX:+UnlockExperimentalVMOptions`);
 - the `-D` properties `maven.conf` and `maven.ext.class.path`;
-- a `#` comment: Maven 3.10.2's `bin/mvn` does not strip it, so `#` and the
+- a `#` comment: Maven 3.10.3's `bin/mvn` does not strip it, so `#` and the
   words after it are bare words;
 - a bare word (one not starting with `-`) other than the single value after
   `--add-exports`, `--add-opens`, `--add-reads`, `--add-modules`,
@@ -1066,15 +1075,16 @@ crafted environment (`docs/contract.md`, "Git hooks").
 The parent now pins, and `make test` and `make coverage` force, gate
 properties that each left a planted break passing. A project that sets
 `surefire.rerunFailingTestsCount`, `failsafe.rerunFailingTestsCount`,
-`failsafe.timeout`, `maven.compiler.outputDirectory`, `license.fileTemplate`,
-`maven.compiler.debuglevel` or `cpd.ignoreAnnotations` by any route
-(`MAVEN_ARGS`, `.mvn/maven.config` or a pom property) moves it into the
-plugin's own `<configuration>`: `<rerunFailingTestsCount>` in surefire's or
-failsafe's, `<forkedProcessTimeoutInSeconds>` in failsafe's (a module's own
-value still passes a killed fork, #411), `<outputDirectory>` on the compiler's
-`default-compile` execution, `<fileTemplate>` on license's `add-third-party`
-execution, `<debuglevel>` in the compiler's own configuration (one without
-`lines` voids the line minimum's check) and `<ignoreAnnotations>` in PMD's. A
+`surefire.timeout`, `failsafe.timeout`, `maven.compiler.outputDirectory`,
+`license.fileTemplate`, `maven.compiler.debuglevel` or `cpd.ignoreAnnotations`
+by any route (`MAVEN_ARGS`, `.mvn/maven.config` or a pom property) moves it
+into the plugin's own `<configuration>`: `<rerunFailingTestsCount>` in
+surefire's or failsafe's, `<forkedProcessTimeoutInSeconds>` in surefire's or
+failsafe's (a module's own value still passes a killed fork, #411),
+`<outputDirectory>` on the compiler's `default-compile` execution,
+`<fileTemplate>` on license's `add-third-party` execution, `<debuglevel>` in
+the compiler's own configuration (one without `lines` voids the line minimum's
+check) and `<ignoreAnnotations>` in PMD's. A
 module's own plugin-level `<fileTemplate>` (license) or compiler
 `<outputDirectory>` is now beaten by the parent's execution-level literal: set
 them inside `add-third-party` and `default-compile` (a license goal named on
@@ -1088,6 +1098,28 @@ the command line, and `aggregate-add-third-party`, read only a plugin-level
 directory and debug level are compiler arguments, and maven-compiler-plugin
 does not recompile up-to-date classes for a changed argument, so a stale
 `target/` passes what a clean build fails.
+
+Every Java target now runs Maven 3.10.3 rather than 3.10.2; the first target on
+a machine downloads and verifies it into the tools cache. Its launcher is
+unchanged. The parent now runs maven-surefire-plugin and maven-failsafe-plugin
+3.7.0 rather than 3.6.1, which start the forked test JVM directly rather than
+through a shell and count disabled nested classes, aborted parameterized tests
+and failing nested `@BeforeAll` methods differently, so a module's test totals
+can change. A module that sets its own `<forkCount>0</forkCount>` now fails once
+it has tests to run, since 3.7.0 refuses a non-blank `argLine` without a fork,
+and the parent's is never blank: it forks instead (`<forkCount>` 1 or more). An
+`argLine` that relied on shell expansion (`$VAR`, backticks) now reaches the JVM
+literally, and one with unbalanced quotes fails. The parent pins their new
+`runLastFailed` to `false`, so `-Dsurefire.runLastFailed` and
+`-Dfailsafe.runLastFailed` change nothing. It also runs license-maven-plugin
+2.10.1 rather than 2.10.0, and dependency-check-maven 13.1.0 rather than 13.0.0.
+That release no longer fails on a Yarn v1 (Classic) `yarn.lock`: it skips it
+with a log message, so such a project's JavaScript dependencies pass
+`make audit` without a Yarn audit. It also no longer reads
+`nvd.api.datafeed.startyear`. The Vaadin parent now pins Vaadin 25.3.10 rather
+than 25.3.7, and its default Node stays v24.22.3; projects inheriting the
+Vaadin parent regenerate their committed frontend files so
+`check_frontend_deps` stays in step.
 
 ### Upgrading from v0.11.x
 

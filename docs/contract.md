@@ -504,6 +504,12 @@ include .devkit/make/python-uv.mk
     key out of the Maven model. A value set in a pom, `.mvn/maven.config` or a
     CI job's `MAVEN_ARGS` is left to whoever reviews that file or job. #331
     tracks a run that analyses nothing.
+  - Accepted: dependency-check skips a Yarn v1 (Classic) `yarn.lock` with a
+    log message, so such a project's JavaScript dependencies pass `make audit`
+    unaudited. The release before failed on one, so no project passing
+    `make audit` was relying on that audit; a project on Yarn v1 moves to a
+    lockfile dependency-check audits (Yarn 2 or later, pnpm, npm) to have its
+    JavaScript dependencies checked.
   - A run of the plugin outside `make audit` reads neither `.env.build` nor
     the root file unless told to.
 
@@ -1855,7 +1861,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `--version` (`-v`), `--help` (`-h`), `--encrypt-master-password` (`-emp`) and
   `--encrypt-password` (`-ep`), which end Maven before any goal runs.
   `scripts/lib/mvn_checked.sh` refuses each before Maven starts, on every Maven
-  call of the targets, in every spelling Maven 3.10.2 reads as that option: with
+  call of the targets, in every spelling Maven 3.10.3 reads as that option: with
   one or two dashes (`--v`, `-version`), with a value after `=`
   (`--projects=core`), as a one-letter option with more text after it (`-vx`),
   or after another option's first letter or its `=` (`-B-v`, `--quiet=-v`). It
@@ -1932,7 +1938,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 
   The message names the option, or the class of word, and where it found the
   file; it never prints a value or a path.
-  The screen reads the file as Maven 3.10.2's `bin/mvn` does. The project base
+  The screen reads the file as Maven 3.10.3's `bin/mvn` does. The project base
   is `MAVEN_BASEDIR` when set and not empty, otherwise the same upward `.mvn/`
   walk as the `.mvn/maven.config` bullet above; an empty base reads
   `/.mvn/jvm.config` and does not fall back to the working directory. The file
@@ -2050,20 +2056,25 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     `${project.build.directory}/pmd/rulesets` (an absolute or `../` value could
     make modules share one directory under `-T`);
   - surefire and failsafe: `disableXmlReport` `false`, `enableAssertions`
-    `true`, `forkCount` `1` (`-DforkCount=0` runs the tests inside Maven's JVM,
-    where every `-D` that JVM gets is a system property JUnit Platform reads;
-    a project that wants other forks sets `<forkCount>` in its own
-    configuration), `rerunFailingTestsCount` `0` (a test that passes on a
-    rerun counts as a flake the build accepts; a module that wants reruns sets
-    it in its own `<configuration>`), and `excludesFile`, `includesFile` and
-    `systemPropertiesFile` all the empty file `java/config/empty-list.txt` of
-    devkit (an empty `-D` of `excludesFile` or `includesFile` fails the build
-    reading the project directory, and an empty `systemPropertiesFile` warns on
-    every run; a nonexistent `systemPropertiesFile` only warns, which `-q`
-    hides); failsafe also `forkedProcessTimeoutInSeconds` `0` (user property
-    `failsafe.timeout`; a killed fork leaves `make coverage` green, and an
-    empty `-D` fails int parsing, so it is pinned, not forced; a module's own
-    value still passes a killed fork: #411);
+    `true`, `forkCount` `1` (with a module's own blank `<argLine>`,
+    `-DforkCount=0` would run the tests inside Maven's JVM, where every `-D`
+    that JVM gets is a system property JUnit Platform reads; a project that
+    wants other forks sets `<forkCount>`, 1 or more, in its own configuration:
+    surefire and failsafe fail a `0` beside the parent's `argLine`),
+    `rerunFailingTestsCount` `0` (a test that passes on a rerun counts as a
+    flake the build accepts; a module that wants reruns sets it in its own
+    `<configuration>`), `runLastFailed` `false` (after a green run it would run
+    no test, so a test that has turned red would pass), and
+    `excludesFile`, `includesFile` and `systemPropertiesFile` all the empty file
+    `java/config/empty-list.txt` of devkit (an empty `-D` of `excludesFile` or
+    `includesFile` fails the build reading the project directory, and an empty
+    `systemPropertiesFile` warns on every run; a nonexistent
+    `systemPropertiesFile` only warns, which `-q` hides); surefire and failsafe
+    also `forkedProcessTimeoutInSeconds` `0` (user properties
+    `surefire.timeout` and `failsafe.timeout`; a killed fork can leave
+    `make coverage` green, and an empty `-D` fails int parsing, so it is
+    pinned, not forced; a module's own value still passes a killed fork:
+    #411);
   - `promoteUserPropertiesToSystemProperties`, which has no user property and
     is `false` there, not its default, so that `-D` user properties in
     `MAVEN_ARGS` or `.mvn/maven.config`, such as JUnit Platform configuration
@@ -2398,7 +2409,10 @@ patch reaches a project through a release and a bump; ahead of one only
 through the command-line hatch described under Parent POM
 (`mvn -Dquarkus.platform.version=… verify`, or through `MAVEN_ARGS`): it is
 unrecorded and so unchecked, and defining the property in a pom is a partial
-migration.
+migration. `quarkus.platform.version` stays on a Quarkus LTS line, so devkit
+moves a project's Quarkus only between LTS releases: a devkit release takes
+that line's newest release, and the move to the next LTS line is a change of
+its own, with its own upgrade note.
 
 ### Vaadin parent
 

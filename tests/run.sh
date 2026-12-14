@@ -213,10 +213,15 @@
 #          (surefire.excludesFile too) to fail still; a test and an integration
 #          test that fail their first attempt in a JVM, under
 #          rerunFailingTestsCount=1, a sleeping failing integration test under
-#          failsafe.timeout=1 (make coverage), and a test and an integration
-#          test enabled on PATH, under excludedEnvironmentVariables=PATH, to
-#          fail make test across routes, each passing where the module's own
-#          surefire or failsafe configuration holds the same value; a
+#          failsafe.timeout=1 (make coverage), a sleeping failing test (beside
+#          an integration test that covers the module) under surefire.timeout=1
+#          (make coverage), and a test and an integration test enabled on
+#          PATH, under excludedEnvironmentVariables=PATH, to fail make test
+#          across routes, each passing where the module's own
+#          surefire or failsafe configuration holds the same value; an
+#          integration test and then a test that turn red after a green make
+#          test, under runLastFailed=true, to fail make test, each passing
+#          where the module's own failsafe or surefire runLastFailed is true; a
 #          red-tagged failing integration test under groups=none.Such with
 #          excludedGroups=red, to fail make test and make coverage across
 #          routes, passing where the module's own failsafe excludedGroups is
@@ -2451,6 +2456,39 @@ red_it_copy() {
   edited "$1" src/test/java/devkit/fixture/GreeterIT.java 's/"Hello, Ada", new/"Hello, Bob", new/' && opt_into_its "$1"
 }
 
+# last_failed: after a green make test, surefire's and failsafe's runLastFailed would run no test, as nothing failed
+# in the reports target/ holds; the parent's literal false runs them all, so an integration test and then a unit test
+# that turn red still fail make test.
+last_failed() {
+  local dir=$work/last-failed fixture=src/test/java/devkit/fixture
+  local -x MAVEN_ARGS="-Dsurefire.runLastFailed=true -Dfailsafe.runLastFailed=true"
+  setup "$root/tests/fixtures/java-monolith" "$dir" && opt_into_its "$dir" &&
+    make_says pass "$dir" test &&
+    sed_into "$dir/$fixture/GreeterIT.java" 's/"Hello, Ada", new/"Hello, Bob", new/' &&
+    make_says fail "$dir" test "GreeterIT" &&
+    sed_into "$dir/$fixture/GreeterIT.java" 's/"Hello, Bob", new/"Hello, Ada", new/' &&
+    make_says pass "$dir" test &&
+    sed_into "$dir/$fixture/GreeterTest.java" 's/"Hello, Ada"/"Hello, Bob"/' &&
+    make_says fail "$dir" test "GreeterTest"
+}
+
+# last_failed_control: control: a module's own surefire <runLastFailed> of true (on a plain copy) or failsafe one (on a
+# copy with the integration tests on; each on its own copy, as module_config's surefire block would clash with
+# opt_into_its') runs no test after a green make test, so a test that has turned red passes make test.
+last_failed_control() {
+  local dir=$work/control-last-failed fixture=src/test/java/devkit/fixture
+  setup "$root/tests/fixtures/java-monolith" "$dir-test" &&
+    module_config "$dir-test" surefire "<runLastFailed>true</runLastFailed>" &&
+    make_says pass "$dir-test" test &&
+    sed_into "$dir-test/$fixture/GreeterTest.java" 's/"Hello, Ada"/"Hello, Bob"/' &&
+    make_says pass "$dir-test" test &&
+    setup "$root/tests/fixtures/java-monolith" "$dir-it" && opt_into_its "$dir-it" &&
+    module_config "$dir-it" failsafe "<runLastFailed>true</runLastFailed>" &&
+    make_says pass "$dir-it" test &&
+    sed_into "$dir-it/$fixture/GreeterIT.java" 's/"Hello, Ada", new/"Hello, Bob", new/' &&
+    make_says pass "$dir-it" test
+}
+
 # license_forbidden: a dependency under FSL-1.1-ALv2, which the parent does not list, fails make test, and still does
 # with every license selector of the weakening list set at once, beside failOnBlacklist and excludedGroups (a
 # -Dlicense.includedLicenses fails the build on the parent's list); -Dlicense.licenseMergesUrl and -Dlicense.overrideUrl
@@ -3043,10 +3081,10 @@ argline_fails() {
   return "$rc"
 }
 
-# forkcount_zero maven-args|config [it]: -DforkCount=0 runs the tests inside Maven's JVM, which a JUnit parameter given
-# to it reaches; the parameters still fail make test on the CondTest copy (the GreeterIT one, for it), given as -D
-# arguments in MAVEN_ARGS with the forkCount (maven-args), or by .mvn/jvm.config, with the forkCount in
-# .mvn/maven.config (config).
+# forkcount_zero maven-args|config [it]: with a module's own blank <argLine>, -DforkCount=0 would run the tests inside
+# Maven's JVM, which a JUnit parameter given to it reaches; the parameters still fail make test on the CondTest copy
+# (the GreeterIT one, for it), given as -D arguments in MAVEN_ARGS with the forkCount (maven-args), or by
+# .mvn/jvm.config, with the forkCount in .mvn/maven.config (config).
 forkcount_zero() {
   local class=CondTest dir=$work/red-cond-test jvm saved rc=0
   [[ ${2-} != it ]] || { class=GreeterIT dir=$work/red-cond-it; }
@@ -3118,6 +3156,32 @@ class $2 {
 JAVA
 }
 
+# write_cover_it DIR CLASS: CLASS in DIR's tests, an integration test that covers all of Greeter, so that the module's
+# coverage minimum stays met when a fork killed by a timeout loses the unit tests' coverage data.
+write_cover_it() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import org.junit.jupiter.api.Test;
+
+/** Covers all of Greeter. */
+class $2 {
+
+    @Test
+    void coversGreeter() {
+        final var greeter = new Greeter();
+        assertEquals("Hello, world", greeter.greet(" "));
+        assertEquals("Hello, Ada", greeter.greet("Ada"));
+        assertEquals(42, greeter.parse("42"));
+        assertThrows(NumberFormatException.class, () -> greeter.parse("x"));
+    }
+}
+JAVA
+}
+
 # write_env_test DIR CLASS: CLASS in DIR's tests, which fails, and is enabled only where PATH is set, which every run
 # has unless the forked JVM's excludedEnvironmentVariables names it.
 write_env_test() {
@@ -3172,6 +3236,30 @@ module_config() {
   else
     sed_into "$1/pom.xml" "s|<skipITs>false</skipITs>|&$3|"
   fi
+}
+
+# sleep_unit_copy DIR: a monolith copy in DIR with a sleeping failing SleepTest, and the integration tests on, with one
+# covering all of Greeter: failsafe appends to jacoco.exec, so make coverage still meets the coverage minimum once the
+# unit fork is killed, and only the failing test's report (which a killed fork never writes) can fail it.
+sleep_unit_copy() {
+  setup "$root/tests/fixtures/java-monolith" "$1" && write_sleep_test "$1" SleepTest && write_cover_it "$1" CoverIT &&
+    opt_into_its "$1"
+}
+
+# sleep_unit_fails: a sleep_unit_copy fails make coverage on SleepTest across routes under -Dsurefire.timeout=1, each
+# route starting from no target/ (as property_fails does for coverage).
+sleep_unit_fails() {
+  local dir=$work/negative-timeout-test target_snapshot=$work/negative-timeout-test/none
+  sleep_unit_copy "$dir" && route_fails "$dir" coverage "failing tests: devkit.fixture.SleepTest" -Dsurefire.timeout=1
+}
+
+# sleep_unit_control: the module's own surefire <forkedProcessTimeoutInSeconds> of 1, in the plugins element opt_into_its
+# wrote (module_config would add a second <build>), kills the sleeping test's fork without a report: make coverage passes.
+sleep_unit_control() {
+  local dir=$work/control-timeout-test
+  sleep_unit_copy "$dir" &&
+    sed_into "$dir/pom.xml" 's|<build><plugins>|&<plugin><artifactId>maven-surefire-plugin</artifactId><configuration><forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds></configuration></plugin>|' &&
+    make_says pass "$dir" coverage
 }
 
 # property_fails NAME WRITER CLASS TARGET TEXT FLAG...: a test_class_copy of WRITER's CLASS fails make TARGET saying
@@ -3290,6 +3378,11 @@ surefire_failsafe_checks() {
   # (#411: its fix turns this case red, and the case then becomes its regression case).
   check "java-monolith: control: a module's own failsafe <forkedProcessTimeoutInSeconds> of 1 kills the sleeping integration test's fork without a report, make coverage passing" \
     module_config_passes timeout-it write_sleep_test SleepIT coverage failsafe "<forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds>"
+  check "java-monolith: surefire's -Dsurefire.timeout=1 does not hide a sleeping failing test from make coverage, which fails on SleepTest across routes" \
+    sleep_unit_fails
+  # The same remaining gap (#411) for the unit fork.
+  check "java-monolith: control: a module's own surefire <forkedProcessTimeoutInSeconds> of 1 kills the sleeping test's fork without a report, make coverage passing" \
+    sleep_unit_control
   check "java-monolith: surefire's -Dsurefire.excludedEnvironmentVariables=PATH does not switch off a test enabled on PATH, which fails make test on EnvTest.envRed across routes" \
     property_fails env-test write_env_test EnvTest test "EnvTest.envRed" -Dsurefire.excludedEnvironmentVariables=PATH
   check "java-monolith: control: a module's own surefire <excludedEnvironmentVariables> of PATH switches the test enabled on PATH off, make test passing" \
@@ -3550,6 +3643,10 @@ negatives() {
   rm -rf "$work/negative-it-red/target" # the make test above left its reports
   MAVEN_ARGS=-DdisableXmlReport=true check "java-monolith: -DdisableXmlReport does not hide a failing integration test from make coverage, which fails" \
     make_says fail "$work/negative-it-red" coverage "failing tests: devkit.fixture.GreeterIT"
+  check "java-monolith: surefire's and failsafe's runLastFailed after a green make test do not skip a test that has turned red, which fails make test on GreeterIT and then GreeterTest" \
+    last_failed
+  check "java-monolith: control: a module's own surefire or failsafe <runLastFailed> of true after a green make test lets a test or an integration test that has turned red pass make test" \
+    last_failed_control
   MAVEN_ARGS=-Djacoco.haltOnFailure=false check "java-monolith: -Djacoco.haltOnFailure does not weaken JaCoCo's check, which fails make test" \
     make_says fail "$work/negative-coverage" test "Coverage checks have not been met"
   check "java-multimodule: a dependency under a forbidden license still fails make test with every license selector, merge file and override file of the weakening list, failOnBlacklist and excludedGroups set, a -Dlicense.includedLicenses fails the build on the parent's list, and licenseMergesUrl and overrideUrl fail the build" \
@@ -4096,7 +4193,7 @@ EOF
 # pinned by hash and its options and launcher script change only with the version, so a bump fails here until they
 # are reviewed again.
 launcher_reviewed() {
-  local reviewed=3.10.2
+  local reviewed=3.10.3
   [[ $(maven_version "$root") == "$reviewed" ]] ||
     { echo "mvn_checked.sh's refusals were reviewed against Maven $reviewed: review them against the new Maven as scripts/lib/pinned_maven.sh's bumping note says, then raise reviewed= in launcher_reviewed"; return 1; }
 }
@@ -4110,7 +4207,7 @@ launcher_reviewed() {
 # launcher input (env.MAVEN_REPO_CENTRAL relocates Central but cannot skip tests, and the checksums
 # file is origin-unaware).
 launcher_inputs() {
-  local mvn var file names unknown="" reviewed=3.10.2 screened="MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR"
+  local mvn var file names unknown="" reviewed=3.10.3 screened="MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR"
   # Set by the launcher itself before it reads them; the _ ones are its Cygwin and MinGW path
   # conversion's.
   local own="PRG MAVEN_HOME JAVACMD CLASSWORLDS_JAR CLASSWORLDS_LAUNCHER MAVEN_PROJECTBASEDIR"

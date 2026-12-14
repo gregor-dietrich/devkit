@@ -7,7 +7,7 @@
 # arguments: of two equal keys the last wins, and the command line beats MAVEN_ARGS and
 # .mvn/maven.config, so none of those can override them. Nor can they take the keys out of the
 # options: a token in double quotes right after the call's arguments (the end sentinel) ends any
-# argument that starts with a double quote but does not end with one, which Maven 3.10.2 would
+# argument that starts with a double quote but does not end with one, which Maven 3.10.3 would
 # otherwise join every later word into, and a token in double quotes first on the command line (the
 # start sentinel) is a backstop behind the refusal of a double quote at a word's edge: it ends a
 # double quote MAVEN_ARGS opens should this check's split and the launcher's ever differ, or a
@@ -181,7 +181,7 @@ args_word() {
     check_word "$1"
 }
 # The launcher's own lookup of the project base directory, command for command (bin/mvn of Maven
-# 3.10.2): the walk up from the working directory, or from what the first -f or --file argument
+# 3.10.3): the walk up from the working directory, or from what the first -f or --file argument
 # names, to the nearest directory with a .mvn directory. Like the launcher's, they run without
 # errexit: a failing cd leaves the base empty there too, which Maven reads as the working directory
 # (check_maven_args does the same).
