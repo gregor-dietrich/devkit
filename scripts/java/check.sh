@@ -44,7 +44,7 @@ REVISION=${REVISION:-1.0.0-SNAPSHOT}
 # JAVA_VERSION's and Maven inside devkit.maven.range. mvn_checked.sh passes the JDK range.
 echo "Checking the JDK and Maven versions..."
 "${MVN_CMD}" -B -q -N org.apache.maven.plugins:maven-enforcer-plugin:enforce@environment -Drevision="${REVISION}" || {
-    echo "Maven ran on: $("${JAVA_HOME:+$JAVA_HOME/bin/}java" -version 2>&1 | head -n 1)"
+    echo "java is: $(java_version | head -n 1)"
     exit 11
 }
 echo "JDK and Maven version checks passed. (JDK == ${JAVA_VERSION})"

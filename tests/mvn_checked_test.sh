@@ -2,10 +2,10 @@
 # Hermetic tests for scripts/lib/mvn_checked.sh's JAVA_VERSION handling, logger keys, argument
 # order, refusal of -- (in every spelling Maven reads as one), of the Maven options in MAVEN_ARGS
 # and .mvn/maven.config that let a gate fail unseen, and of the JVM options and launcher hazards in
-# .mvn/jvm.config: a stub MVN_LAUNCHER logs its arguments. No Maven, no network. Every case runs in
-# a scratch directory with MAVEN_BASEDIR at another, so the launcher's walk up from the working
-# directory never runs, unless the case sets MAVEN_BASEDIR empty and names its own project
-# directory. Prints PASS/FAIL per case.
+# .mvn/jvm.config and in the JVM options variables: a stub MVN_LAUNCHER logs its arguments. No
+# Maven, no network. Every case runs in a scratch directory with MAVEN_BASEDIR at another, so the
+# launcher's walk up from the working directory never runs, unless the case sets MAVEN_BASEDIR empty
+# and names its own project directory. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,7 +17,7 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"$LOG"\n' >"$work/mvn"
 chmod +x "$work/mvn"
 mkdir "$work/cwd" "$work/base"
 cwd=$work/cwd # where each case runs; MAVEN_BASEDIR='' (empty) lets the launcher's walk find a .mvn/ instead
-unset MAVEN_ARGS
+unset MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS JDK_ALTERNATE_VM JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS
 export LOG=$work/log MVN_LAUNCHER=$work/mvn MAVEN_BASEDIR=$work/base
 
 run() { # run JAVA_VERSION [CMD...]: the script (or CMD) with that JAVA_VERSION, in cwd; sets rc, err; LOG holds the launcher's arguments
@@ -582,6 +582,160 @@ jvm_nul_shim() {
 tn "a tr that fails is refused as a failed NUL check, not as a NUL byte" jvm_nul_shim tr 'exit 1'
 tn "a wc that fails is refused as a failed NUL check, not as a NUL byte" jvm_nul_shim wc 'exit 1'
 tn "a wc that prints no count is refused as a failed NUL check, not as a NUL byte" jvm_nul_shim wc 'echo x'
+
+# The JVM options variables get the .mvn/jvm.config rules, each as its reader splits it: the
+# launcher's MAVEN_OPTS and MAVEN_DEBUG_OPTS at space, tab and newline with literal quotes and
+# globbing, the JVM's five at any white space with quotes grouping and no glob.
+launcher_vars='MAVEN_OPTS MAVEN_DEBUG_OPTS'
+jvm_vars='JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS'
+late_vars='_JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS' # java applies these after the command line
+# var_refused VAR VALUE OPT [SECRET]: with VAR holding VALUE, exit 1 naming OPT as found in VAR,
+# SECRET (if given) not printed, the launcher never run
+var_refused() {
+  local -x "$1=$2"
+  run 25 "$script"
+  [[ $rc == 1 && $err == *"refuses $3 in $1: "* && ! -s $LOG && ( -z ${4:-} || $err != *"$4"* ) ]]
+}
+var_passes() { # var_passes VAR VALUE: with VAR holding VALUE, the call passes
+  local -x "$1=$2"
+  argv_is yes '' compile
+}
+for var in $launcher_vars $jvm_vars; do
+  tn "$var=-version is refused as -version" var_refused "$var" '-version' '-version'
+  tn "$var=-Xmx1g passes" var_passes "$var" '-Xmx1g'
+  tn "an empty $var passes" var_passes "$var" ''
+  tn "$var holding the launcher's own --sun-misc-unsafe-memory-access=allow passes" \
+    var_passes "$var" '--sun-misc-unsafe-memory-access=allow -Xmx1g'
+  tn "$var holding '--add-exports x=ALL-UNNAMED' passes" var_passes "$var" '--add-exports x=ALL-UNNAMED'
+  tn "$var holding '-Dhttp.nonProxyHosts=*.x' passes" var_passes "$var" '-Dhttp.nonProxyHosts=*.x'
+  tn "a $var of space, tab and newline only passes" var_passes "$var" $' \t\n'
+  for word in java.home user.dir; do
+    tn "$var holding -D$word=SECRET_VAL is refused as -D$word" var_refused "$var" "-D$word=SECRET_VAL" "-D$word" SECRET_VAL
+    tn "$var holding -D$word is refused as -D$word" var_refused "$var" "-D$word" "-D$word"
+  done
+  for word in -XXaltjvm -J-XXaltjvm; do
+    tn "$var holding $word=SECRET_VAL is refused as $word" var_refused "$var" "$word=SECRET_VAL" "$word" SECRET_VAL
+  done
+  for word in java.class.path classworlds.conf maven.home maven.multiModuleProjectDirectory; do
+    if [[ " $late_vars " == *" $var "* ]]; then
+      tn "$var holding -D$word=SECRET_VAL is refused as -D$word" var_refused "$var" "-D$word=SECRET_VAL" "-D$word" SECRET_VAL
+    else
+      tn "$var holding -D$word=x passes: bin/mvn's own words come after it" var_passes "$var" "-D$word=x"
+    fi
+  done
+done
+# the four properties a late variable refuses are inert in .mvn/jvm.config, which comes before bin/mvn's own words
+for word in java.class.path classworlds.conf maven.home maven.multiModuleProjectDirectory; do
+  tn "a .mvn/jvm.config holding -D$word=x passes" cfg_passes jvm.config "-D$word=x\n"
+done
+for word in java.home user.dir; do
+  tn "a .mvn/jvm.config holding -D$word=x is refused as -D$word" cfg_refused jvm.config "-D$word=x" "-D$word"
+done
+for word in -XXaltjvm -J-XXaltjvm; do
+  tn "a .mvn/jvm.config holding $word=x is refused as $word" cfg_refused jvm.config "$word=x" "$word"
+done
+# jdk_vm_refused VALUE: JDK_ALTERNATE_VM, a path to another JVM, is refused whatever it holds, by name
+jdk_vm_refused() {
+  local -x JDK_ALTERNATE_VM=$1
+  run 25 "$script"
+  [[ $rc == 1 && $err == *"refuses JDK_ALTERNATE_VM: "* && $err != *SECRET_VAL* && ! -s $LOG ]]
+}
+tn "JDK_ALTERNATE_VM holding a path is refused by name, not by value" jdk_vm_refused /SECRET_VAL
+tn "JDK_ALTERNATE_VM holding a space is refused" jdk_vm_refused ' '
+tn "an empty JDK_ALTERNATE_VM passes" var_passes JDK_ALTERNATE_VM ''
+# one variable of each reader holds every rule class of the .mvn/jvm.config cases
+for var in MAVEN_OPTS JAVA_TOOL_OPTIONS; do
+  while IFS='|' read -r word opt secret; do
+    tn "$var holding '$word' is refused as $opt" var_refused "$var" "$word" "$opt" "$secret"
+  done <<'EOF'
+-XX:+ReplayCompiles|-XX:+ReplayCompiles|
+--module=SECRET_MOD|--module|SECRET_MOD
+--source 25|--source|
+-javaagent:SECRET_PATH|-javaagent|SECRET_PATH
+@SECRET_PATH|@argfile|SECRET_PATH
+-Xlog:help|a help option (-...:help or -...=help)|
+-Xfoo=SECRET_VAL:help|a help option (-...:help or -...=help)|SECRET_VAL
+-Xbootclasspath/a:SECRET_PATH|-Xbootclasspath|SECRET_PATH
+-p x|-p|
+-XX:+UnlockDiagnosticVMOptions|-XX:+UnlockDiagnosticVMOptions|
+-Dmaven.conf=x|-Dmaven.conf|
+-Dmaven.ext.class.path=x|-Dmaven.ext.class.path|
+foo|a bare argument|
+--add-exports -Xmx1g|an option without its value|
+--add-exports -version|-version|
+-Xmx1g --add-exports|a trailing option without its value|
+-Xmx1g -cp|a trailing option without its value|
+EOF
+done
+# the JVM's split: any white space separates, quotes group and vanish anywhere in a word
+for var in $jvm_vars; do
+  tn "a $var of white space only passes" var_passes "$var" $' \t\n\v\f\r'
+  tn "$var holding a quoted \"-Xlog:help\" is refused as a help option" \
+    var_refused "$var" '"-Xlog:help"' 'a help option (-...:help or -...=help)'
+  tn "$var holding -Xlog:\"help\" is refused as a help option" \
+    var_refused "$var" '-Xlog:"help"' 'a help option (-...:help or -...=help)'
+  tn "$var holding a quoted '-version' is refused as -version" var_refused "$var" "'-version'" '-version'
+  tn "$var holding an unmatched quote before -version is refused as -version" \
+    var_refused "$var" '-Xmx1g "-version' '-version'
+  tn "$var holding an empty quoted word is refused as a bare argument" \
+    var_refused "$var" '-Xmx1g ""' 'a bare argument'
+  for sep in $'\v' $'\f' $'\r' $'\n' $'\t'; do
+    tn "$var holding -Xmx1g and -version around a separator (octal $(printf %o "'$sep")) is refused as -version" \
+      var_refused "$var" "-Xmx1g${sep}-version" '-version'
+  done
+  tn "$var holding -Dx=\"a b\" passes" var_passes "$var" '-Dx="a b"'
+  tn "$var holding a glob in a non -D word passes: the JVM expands none" var_passes "$var" '-Xfoo?'
+  tn "$var holding a backslash in a non -D word passes: the JVM expands none" var_passes "$var" '-Xfoo\b'
+done
+# the launcher's split: space, tab and newline only, quotes literal, globs expanded
+# glob_message VAR: the glob refusal names the launcher's unquoted expansion, not MAVEN_OPTS alone
+glob_message() {
+  var_refused "$1" '-versio?' 'a glob character (*, ? or [)' && [[ $err == *"launcher expands it unquoted"* ]]
+}
+for var in $launcher_vars; do
+  tn "$var holding a glob is refused with the launcher's unquoted expansion as the reason" glob_message "$var"
+  tn "$var holding -Xmx1g and -version on two lines is refused as -version" \
+    var_refused "$var" $'-Xmx1g\n-version' '-version'
+  tn "$var holding -Xmx1g and -version around a tab is refused as -version" \
+    var_refused "$var" $'-Xmx1g\t-version' '-version'
+  tn "$var holding -versio? is refused as a glob character" \
+    var_refused "$var" '-versio?' 'a glob character (*, ? or [)'
+  # bash 5.0 as /bin/sh expands it into a file named -version
+  tn "$var holding -ver\\sion is refused as a backslash" var_refused "$var" '-ver\sion' 'a backslash'
+  tn "$var holding a backslash in a -D name is refused" var_refused "$var" '-Dmaven\.conf=x' 'a backslash'
+  tn "$var holding a backslash in a -D value passes" var_passes "$var" '-Dx=a\b=c'
+  tn "$var holding a quoted \"-version\" is refused as a bare argument: the quotes are literal" \
+    var_refused "$var" '"-version"' 'a bare argument'
+  tn "$var holding -Xmx1g and -version around a vertical tab passes: one word" \
+    var_passes "$var" $'-Xmx1g\v-version'
+  tn "$var holding -Dx=\"a b\" is refused: the launcher splits it at the space" \
+    var_refused "$var" '-Dx="a b"' 'a bare argument'
+done
+
+# The screen reads its words with no here-string, which needs a temp file: when bash cannot create
+# one (TMPDIR unwritable) the read fails with errexit off and the words go through unscreened.
+no_here_string() { ! command grep -q '<<' "$script"; }
+tn "mvn_checked.sh holds no here-string and no here-document" no_here_string
+# big_refused SOURCE: with TMPDIR unwritable and a word that ends java after over 64 KiB of white
+# space (a here-string goes through a temp file above a pipe's capacity), -version is still refused
+big_refused() {
+  local pad
+  pad=$(head -c 100000 /dev/zero | tr '\0' "${2:- }"; echo .)
+  pad=${pad%.}
+  case $1 in
+    MAVEN_OPTS) MAVEN_OPTS="$pad-version" TMPDIR=/proc run 25 "$script" ;;
+    jvm.config) mkproj jvm.config "$pad-version\n" && cwd=$proj MAVEN_BASEDIR='' TMPDIR=/proc run 25 "$script" ;;
+    maven.config) mkproj maven.config "$pad-version\n" && cwd=$proj MAVEN_BASEDIR='' TMPDIR=/proc run 25 "$script" ;;
+  esac
+  [[ $rc == 1 && $err == *"refuses "*"-v"*" in "* && ! -s $LOG ]]
+}
+if (TMPDIR=/proc /bin/bash -c ': <<<"$1"' _ "$(head -c 100000 /dev/zero | tr '\0' a)") 2>/dev/null; then
+  echo "SKIP a failing temp file cannot open the screen (this bash falls back to another directory, as it does for a user other than root, or reads a here-string without a temp file)"
+else
+  tn "an unwritable TMPDIR cannot open the screen of a big MAVEN_OPTS" big_refused MAVEN_OPTS
+  tn "an unwritable TMPDIR cannot open the screen of a big .mvn/jvm.config" big_refused jvm.config
+  tn "an unwritable TMPDIR cannot open the screen of a big .mvn/maven.config" big_refused maven.config $'\n'
+fi
 
 [[ $fails == 0 ]] || {
   echo "$fails case(s) failed"

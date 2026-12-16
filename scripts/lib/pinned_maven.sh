@@ -15,11 +15,13 @@
 # facts launcher_inputs' harmless list and comment rest on (MAVEN_CONFIG, env.MAVEN_REPO_CENTRAL),
 # then raise `reviewed=` in tests/run.sh's launcher_inputs. Review scripts/lib/mvn_checked.sh
 # against the new release: its split of MAVEN_ARGS, its base directory lookup and its reading and
-# expansion of .mvn/jvm.config (concat_lines and unquoted $MAVEN_OPTS) against bin/mvn, the facts
+# expansion of .mvn/jvm.config (concat_lines and unquoted $MAVEN_OPTS and $MAVEN_DEBUG_OPTS) against
+# bin/mvn, the facts
 # that screen relies on (bin/m2.conf's property-driven load lines, `set maven.conf default
 # ${maven.home}/conf` and `load ${maven.conf}/logging`, and any other ${property} in a load line;
 # MavenCli reading maven.ext.class.path; bin/mvn's own -classpath and -D words coming after
-# $MAVEN_OPTS on its exec line, which overrides a jvm.config -cp), its
+# $MAVEN_OPTS on its exec line, which overrides a jvm.config -cp, and which does not hold for
+# _JAVA_OPTIONS, which java applies after the command line), its
 # reading of .mvn/maven.config against MavenCli.cli, and its refused spellings (refused_name,
 # scan_word's spellings of --, and tests/run.sh's acting_spellings and inert_spellings) against
 # CLIManager.parse, both in maven-embedder; then raise `reviewed=` in tests/run.sh's

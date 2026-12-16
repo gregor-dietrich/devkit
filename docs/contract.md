@@ -832,7 +832,8 @@ one is missing or stale. A hook it did not write is never overwritten.
   `MAVEN_BASEDIR` (Maven's project directory, where `.mvn/` and the
   parent's gate configurations are read from), `MAVEN_DEBUG_OPTS` (any
   value counts: it is for mvnDebug's debugger, and the launcher hands it
-  to java), `PYTEST_ADDOPTS`, `PYTEST_PLUGINS`, `PYTHONOPTIMIZE`,
+  to java), `JDK_ALTERNATE_VM` (any value counts: java loads the JVM
+  library it names), `PYTEST_ADDOPTS`, `PYTEST_PLUGINS`, `PYTHONOPTIMIZE`,
   `COVERAGE_RCFILE`, `COVERAGE_FORCE_CONFIG`, `BASH_ENV`, a JVM option that
   can skip tests (see below) in `MAVEN_OPTS`,
   `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`,
@@ -860,12 +861,13 @@ one is missing or stale. A hook it did not write is never overwritten.
   counts when it:
   - starts with `-D` or `@` (an `@argfile`), `-XX:VMOptionsFile=` or
     `-Xoptionsfile=` (OpenJ9) (an options file, which can set a `-D`),
-    `-XX:Flags=` (a flags file), or `-javaagent:`, `-agentpath:`,
+    `-XX:Flags=` (a flags file), `-javaagent:`, `-agentpath:`,
     `-agentlib:` or `-Xrun` (they load code into Maven's JVM, like the
-    user-level core extensions);
+    user-level core extensions), or `-XXaltjvm=` or `-J-XXaltjvm=` (java
+    loads another JVM library);
   - is one of the options that end java without running its main class
-    (the stage then exits 0 with no test run) or run another one instead,
-    alone or followed by `=` (as `--module=x` is): `-version`, `--version`,
+    or run another one instead, alone or followed by `=` (as `--module=x`
+    is): `-version`, `--version`,
     `-fullversion`, `--full-version`, `-Xinternalversion`, `-help`,
     `--help`, `-h`, `-?`, `-X`, `--help-extra`, `--dry-run`,
     `--list-modules`, `-d`, `--describe-module`, `--validate-modules`,
@@ -883,7 +885,9 @@ one is missing or stale. A hook it did not write is never overwritten.
   `-XX:+PrintFlagsFinal`, `-XshowSettings`, `-Xlog:gc`, `-verbose:gc`,
   `--add-opens`, `-ea` and a `-D` inside a word (`-XX:-DisableExplicitGC`)
   do not count, and neither do `--source` or a bare word, which would run a
-  file or a class instead of Maven (#397). The match runs under `LC_ALL=C`
+  file or a class instead of Maven (#397). The Maven call itself refuses both,
+  and every option above except most `-D` words, whatever runs it (see
+  [Parent POM](#parent-pom)). The match runs under `LC_ALL=C`
   (the stages keep their locale), and a bash that cannot compile the patterns
   is detected before the check: `pre-push` says so and `make gate` records
   nothing.
@@ -1056,8 +1060,9 @@ one is missing or stale. A hook it did not write is never overwritten.
   though a reflog rewrite during the run that ends at its start size goes
   unseen, and no readable reflog means no record), the ref backend is not
   reftable, and none of `MAVEN_ARGS`,
-  `MAVEN_BASEDIR`, `MAVEN_DEBUG_OPTS` (any value counts), `PYTEST_ADDOPTS`,
-  `PYTEST_PLUGINS`, `PYTHONOPTIMIZE`, `COVERAGE_RCFILE`,
+  `MAVEN_BASEDIR`, `MAVEN_DEBUG_OPTS` and `JDK_ALTERNATE_VM` (any value
+  counts), `PYTEST_ADDOPTS`, `PYTEST_PLUGINS`, `PYTHONOPTIMIZE`,
+  `COVERAGE_RCFILE`,
   `COVERAGE_FORCE_CONFIG`, `BASH_ENV`, a JVM option `pre-push` warns on above in
   `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`,
   `OPENJ9_JAVA_OPTIONS` or `IBM_JAVA_OPTIONS`, a mavenrc file Maven runs
@@ -1899,7 +1904,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     among them, and `--source` (alone or followed by `=`);
   - an option that reads options from a file or loads an agent: `@argfile`,
     `-XX:VMOptionsFile=`, `-XX:Flags=`, `-Xoptionsfile=`, `-javaagent:`,
-    `-agentpath:`, `-agentlib:` and `-Xrun`;
+    `-agentpath:`, `-agentlib:` and `-Xrun`, and one that makes java load
+    another JVM library: `-XXaltjvm=` and `-J-XXaltjvm=`;
   - an option that loads classes from a path ahead of Maven's own, which can
     replace Maven's main class: any `-Xbootclasspath...`, `--patch-module`,
     `--upgrade-module-path` and `--module-path` (each alone or followed by
@@ -1909,13 +1915,14 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     with 0 behind the first, and JVMCI loads a native library behind the
     second);
   - the `-D` properties `maven.conf` and `maven.ext.class.path`, which make
-    Maven load classes from a path before any goal runs, and a `-D` word whose
-    property name (the text up to its first `=`) holds a glob character. Every
-    other `-D` system property stays allowed: the gate-tuning ones are governed
-    by "Accepted: overrides the pins leave open" below and #379, and no other
-    is screened beyond those two names and the glob rule, so
-    `-Duser.home=<committed dir>` can point Maven at committed user-level
-    settings and extensions (#398);
+    Maven load classes from a path before any goal runs, `java.home`, whose
+    java surefire and failsafe fork, and `user.dir`, whose project Maven
+    builds, and a `-D` word whose property name (the text up to its first `=`)
+    holds a glob character. Every other `-D` system property stays allowed:
+    the gate-tuning ones are governed by "Accepted: overrides the pins leave
+    open" below and #379, and no other is screened beyond those four names and
+    the glob rule, so `-Duser.home=<committed dir>` can point Maven at
+    committed user-level settings and extensions (#398);
   - a help word, an option ending in `:help` or `=help` (`-Xlog:help`,
     `-XX:StartFlightRecording:help`), outside `-D` words. This refuses some
     `-Xlog:` spellings java would run (`-Xlog:all=warning:help`, which sends
@@ -1956,6 +1963,40 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   command substitution drops it. The `jdk.compiler` `--add-exports` and
   `--add-opens` lines, `-Xmx` and the other `-D` system properties stay
   allowed. The screen is a denylist of the options measured so far (#404).
+
+- `scripts/lib/mvn_checked.sh` screens the environment variables that carry
+  JVM options the same way, on every Maven call of the targets, whatever runs
+  them (`make gate` and `pre-push` have a screen of their own, under
+  [Git hooks](#git-hooks)): `MAVEN_OPTS`, `MAVEN_DEBUG_OPTS`,
+  `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`,
+  `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`. It refuses in each every option
+  and bare word it refuses in `.mvn/jvm.config`, and reads each as its own
+  reader does:
+  - `bin/mvn` expands the two `MAVEN_` ones unquoted, so their words split at
+    spaces, tabs and newlines, a quote is a literal character, the rule on
+    glob characters applies, and a backslash is refused outside a `-D` value
+    (bash 5.0 as `/bin/sh` reads it as a pattern character);
+  - java reads the other five itself, so their words split at any
+    whitespace, a single or double quote groups a word and is removed, and a
+    glob character is allowed, since nothing expands it. That split is
+    unmeasured on an OpenJ9 JDK, the only one that reads the last two.
+
+  It also refuses:
+  - in `_JAVA_OPTIONS`, `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`, the `-D`
+    properties `java.class.path`, `classworlds.conf`, `maven.home` and
+    `maven.multiModuleProjectDirectory`. java applies `_JAVA_OPTIONS` after
+    its command line, so there they override what `bin/mvn` passes and replace
+    Maven's main class or the `.mvn/` directory it reads (unmeasured for the
+    OpenJ9 two). In the other variables and in `.mvn/jvm.config`, `bin/mvn`'s
+    own values come later and win, so they stay allowed;
+  - `JDK_ALTERNATE_VM`, whatever its value: java loads the JVM library in the
+    directory it names.
+
+  The message names the option, or the class of word, and the variable, never
+  a value. An empty variable is skipped. `-Xmx`, `--add-exports` and every
+  other `-D` system property stay allowed (`-Duser.home` among them, #398). A
+  mavenrc file, which `bin/mvn` runs after the screen, can still set any of
+  them or end the call with 0 (#429).
 
 - It commits the files the table above lists. `.mvn/jvm.config` carries
   the `jdk.compiler` `--add-exports` and `--add-opens` lines as devkit's
@@ -2135,11 +2176,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   route points the parent at another copy of the files it reads under
   `${maven.multiModuleProjectDirectory}`: devkit's under `.devkit/java/config`
   and the project's own at its root (Checkstyle's `checkstyle-project.xml`).
-  They also pass an empty `-D` for the names below, which have no value
-  to pin (their default is unset), so a `MAVEN_ARGS`, `.mvn/maven.config` or
-  project value of one is ignored there, while a module's own plugin
+  They also force a `-D`, empty except for the last two, for the names below,
+  which have no value to pin (their default is unset), so a `MAVEN_ARGS`,
+  `.mvn/maven.config` or project value of one is ignored there, while a
+  module's own plugin
   `<configuration>` value still applies (except
-  `maven.test.additionalClasspath`, below); the list is in
+  `maven.test.additionalClasspath` and a nested
+  `<excludedEnvironmentVariables>`, below); the list is in
   `scripts/lib/forced_args.sh`:
   - `make lint`: `checkstyle.excludes`, `checkstyle.resourceExcludes`,
     `checkstyle.violation.ignore`, `checkstyle.suppressions.location`,
@@ -2164,7 +2207,17 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     Platform), `surefire.excludedEnvironmentVariables` and
     `failsafe.excludedEnvironmentVariables` (the variables the forked test JVM
     drops, which switches off a test enabled on one; a CI environment still
-    decides which variables exist itself).
+    decides which variables exist itself). These two are not passed empty but
+    as `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`,
+    `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`: the forked test JVM would
+    inherit them and read its options from them, so a `-D` there would reach
+    JUnit Platform past every pin. A setting the tests need from one of them
+    (a trust store, a proxy, `-Xmx`) goes into the pom's `<argLine>` property
+    (in `<properties>`), which the parent hands to both plugins' forks beside
+    JaCoCo's agent. A module's own `<excludedEnvironmentVariables>` applies
+    only when written as one comma-separated string, and then replaces the
+    list, so it names these five too; written as nested elements it is ignored.
+    The two OpenJ9 names are unmeasured on an OpenJ9 JDK.
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it reads
@@ -2218,8 +2271,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   - `license.includedTypes` has no neutral value, since the types form an open
     set, so `-Dlicense.includedTypes=pom` still lets a forbidden licence pass.
   - The forced names hold for the three targets only: outside `make lint`,
-    `make test` and `make coverage` (a bare `mvn`, an IDE, `make install`) an
-    empty `-D` is not passed, so a value of one applies there. The pins hold on
+    `make test` and `make coverage` (a bare `mvn`, an IDE, `make install`) the
+    forced `-D` is not passed, so a value of one applies there. The pins hold on
     every route, except that there a value of
     `maven.multiModuleProjectDirectory` moves the files the parent reads under
     it. Under the targets too, a goal named in `MAVEN_ARGS` runs as
@@ -2302,12 +2355,14 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   classpath selects the JUnit 4 or TestNG provider is outside the claim (#416).
   Outside the claim are Maven's own options (refused where they weaken a
   gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above; `--file`
-  is #314), JVM options (the bullet on `.mvn/jvm.config` above refuses the
-  ones it lists, and that list is a denylist: archive and restore options
-  are unmeasured, #404, and `-XX:OnError` and `-XX:OnOutOfMemoryError` pass,
-  #400; a JVM options variable can still carry them, #396), dependency-check
-  (see `make audit`) and the tools' version properties (`-D<tool>.version`),
-  accepted under [Plugin checksums](#plugin-checksums).
+  is #314), JVM options (the bullets on `.mvn/jvm.config` and the JVM options
+  variables above refuse the ones they list, and that list is a denylist:
+  archive and restore options are unmeasured, #404, and `-XX:OnError` and
+  `-XX:OnOutOfMemoryError` pass, #400), a `-D` in a JVM options variable that
+  reaches SpotBugs' forked JVM (#428), a `-Djava.home` in `MAVEN_ARGS` or
+  `.mvn/maven.config`, whose java surefire and failsafe start (#430),
+  dependency-check (see `make audit`) and the tools' version properties
+  (`-D<tool>.version`), accepted under [Plugin checksums](#plugin-checksums).
 - Excluding generated sources is the consumer's: checkstyle
   `<sourceDirectories>` or, in the plugin's configuration,
   `<excludeGeneratedSources>true</excludeGeneratedSources>`, PMD
@@ -2585,13 +2640,14 @@ repository, fails the build with
   extension or plugin the project adds, or a plugin the parent manages whose
   version the project overrides with a literal `<version>` can defeat
   verification of the listed tools too. `MVN_CMD` refuses the agents, the
-  code-loading options and the `-D` properties `maven.conf` and
-  `maven.ext.class.path` in `.mvn/jvm.config`, but a JVM options variable can
-  still carry them (#396), `maven.ext.class.path` in `.mvn/maven.config` or
-  `MAVEN_ARGS`, `.mvn/extensions.xml` and `-Duser.home` in `.mvn/jvm.config`
-  can still run unlisted code (#398), the archive options it leaves
-  unmeasured can too (#404), and `-XX:OnError=` and `-XX:OnOutOfMemoryError=`
-  run a command and pass (#400).
+  code-loading options and the `-D` properties that load code in
+  `.mvn/jvm.config` and in the JVM options variables (the bullets on both
+  under [Parent POM](#parent-pom)), but `maven.ext.class.path` in
+  `.mvn/maven.config` or `MAVEN_ARGS`, `.mvn/extensions.xml` and `-Duser.home`
+  in `.mvn/jvm.config` or a JVM options variable can still run unlisted code
+  (#398), as can a mavenrc file (#429), the archive
+  options it leaves unmeasured can too (#404), and `-XX:OnError=` and
+  `-XX:OnOutOfMemoryError=` run a command and pass (#400).
 - A per-platform native, an artifact whose id ends in the platform it is
   built for and which a build resolves only for its own platform, through a
   profile the build machine's OS activates (brotli4j's `native-<os>-<arch>`),

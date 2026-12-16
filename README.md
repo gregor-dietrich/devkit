@@ -270,7 +270,7 @@ tests/gate_properties_current.py --write java/checksums/checksums.sha256
 fails when the file is stale). Each row carries its parameter's name, so a
 renamed parameter makes the file stale too. Each added or re-defaulted name,
 and each renamed parameter, is classified: a literal in `java/parent/pom.xml`,
-an empty `-D` in `scripts/lib/forced_args.sh` or another class
+a forced `-D` in `scripts/lib/forced_args.sh` or another class
 [Parent POM](docs/contract.md#parent-pom) gives, and its row gets a line with
 that class in `tests/gate_properties_classified.txt` (the shell part fails
 without it).
@@ -475,6 +475,50 @@ fails or exits now ends the target before Maven with a fixed message.
   clean up in the file itself.
 
 If a malformed line may have put the key into a CI log, request a new one.
+
+Every Maven call of the Java targets now screens the environment variables
+that carry JVM options: `MAVEN_OPTS`, `MAVEN_DEBUG_OPTS`, `JAVA_TOOL_OPTIONS`,
+`JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `OPENJ9_JAVA_OPTIONS` and
+`IBM_JAVA_OPTIONS`. It refuses in them the options it refuses in
+`.mvn/jvm.config` (listed under "Upgrading from v0.12.x" below): one that ends
+java or replaces Maven's main class (`MAVEN_OPTS=-version` made `make test`
+pass without running Maven), reads options from a file, loads an agent
+(`-javaagent:`) or loads classes ahead of Maven's, a help word, an option that
+unlocks diagnostic or experimental ones, an option missing its value, and a
+bare word. The two `MAVEN_` variables also get that list's glob rule
+(`-Xlog:gc*:stdout` passes), a backslash outside a `-D` value is refused there,
+and a quote groups nothing (`MAVEN_OPTS='-Dx="a b"'` is refused for its bare
+word `b"`). `-Xmx`, `--add-exports` and `-D` system properties (other than
+`maven.conf`, `maven.ext.class.path` and the ones below) stay allowed.
+
+Check the CI workflow and the runner's environment for these variables before
+the bump: a tool that adds itself to the build through `-javaagent:` in one of
+them now fails it, and so does debugging Maven through `MAVEN_DEBUG_OPTS`.
+
+New in both places, the variables and `.mvn/jvm.config`, is the refusal of:
+
+- `-XXaltjvm=` and `-J-XXaltjvm=`, which make java load another JVM library;
+- `-Djava.home`, which picks the java that runs the tests, and `-Duser.dir`,
+  which makes Maven build another project.
+
+In `_JAVA_OPTIONS`, `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS` it also
+refuses `-Djava.class.path`, `-Dclassworlds.conf`, `-Dmaven.home` and
+`-Dmaven.multiModuleProjectDirectory`, which there can override what Maven's
+launcher passes. `JDK_ALTERNATE_VM`, the variable form of `-XXaltjvm=`, fails
+every Maven call when it is set. `make gate` records nothing under it or under
+`-XXaltjvm=` in a JVM options variable, in a uv project too. Run `make hooks`,
+so `pre-push` warns on both; `make check` warns until then.
+
+`make test` and `make coverage` no longer pass `JAVA_TOOL_OPTIONS`,
+`JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `OPENJ9_JAVA_OPTIONS` and
+`IBM_JAVA_OPTIONS` on to the forked test JVMs, where a `-D` in one could
+deactivate JUnit's conditions and timeouts and turn a red test green. Maven's
+own JVM still reads them. If the tests rely on a setting from one (a trust
+store, a proxy, a memory limit), set it in the pom's `<argLine>` property (in
+`<properties>`), which reaches surefire's and failsafe's forks beside JaCoCo's
+agent. A module that sets its own `<excludedEnvironmentVariables>` writes it as
+one comma-separated string and adds these five names to it, since its value
+replaces devkit's.
 
 ### Upgrading from v0.12.x
 

@@ -8,17 +8,18 @@
 # a pom property. maven.multiModuleProjectDirectory is forced to the project directory, the
 # directory each script runs in: every configuration file the parent reads sits under it, devkit's
 # in .devkit/java/config and the project's own at its root, so none of those routes points the gates
-# at another copy. Each name forced empty below has no default
-# (unset), so an empty value restores it, and none of those routes narrows a gate with it. A
-# parameter with a non-empty default is pinned in java/parent/pom.xml instead, because an empty -D
-# blanks it (an empty checkstyle.includes checks no file). These names never belong here, because
-# empty they break the build, warn or weaken the gate: surefire's and failsafe's includesFile,
-# excludesFile, systemPropertiesFile (empty emits a warning; pinned to empty-list.txt),
-# suiteXmlFiles (fail closed while the test classpath has no TestNG; empty warns deprecated),
-# skipAfterFailureCount, timeout and exitTimeout (empty fails int conversion; failsafe's timeout is
-# pinned to 0 instead); license.licenseMergesFile, .licenseMergesUrl, .artifactFiltersUrl (empty
-# fails with URI is not absolute), .overrideFile, .overrideUrl, .missingFile, .includedScopes,
-# .excludedArtifacts and .includedTypes; maven.compiler.proc (empty passes an invalid -proc: flag);
+# at another copy. Each name forced empty below has no default (unset), so an empty value restores
+# it, and none of those routes narrows a gate with it; the two excludedEnvironmentVariables are
+# forced to a list (the comment beside them). A parameter with a non-empty default is pinned in
+# java/parent/pom.xml, because an empty -D blanks it (an empty checkstyle.includes checks no file).
+# These names never belong here, because empty they break the build, warn or weaken the gate:
+# surefire's and failsafe's includesFile, excludesFile and systemPropertiesFile (empty emits a
+# warning; pinned to empty-list.txt), suiteXmlFiles (fail closed while the test classpath has no
+# TestNG; empty warns deprecated), skipAfterFailureCount, timeout and exitTimeout (empty fails int
+# conversion; both plugins' forkedProcessTimeoutInSeconds are pinned to 0); license.licenseMergesFile,
+# .licenseMergesUrl, .artifactFiltersUrl (empty fails with URI is not absolute), .overrideFile,
+# .overrideUrl, .missingFile, .includedScopes, .excludedArtifacts and .includedTypes;
+# maven.compiler.proc (empty passes an invalid -proc: flag);
 # and jacoco.output (empty is no enum constant) and jacoco.dumpOnExit (empty reads false, so no
 # execution data is dumped and the coverage check fails) (docs/contract.md, Parent POM).
 # maven.compiler.debuglevel has no default either, but is pinned to lines,vars,source in the
@@ -39,6 +40,9 @@ DEVKIT_FORCED_LINT=(
     -Dpmd.excludeFromFailureFile= -DspotlessFiles=
 )
 
+# the variables a JVM reads options from (scripts/lib/mvn_checked.sh's jvm_vars)
+jvm_option_vars=JAVA_TOOL_OPTIONS,JDK_JAVA_OPTIONS,_JAVA_OPTIONS,OPENJ9_JAVA_OPTIONS,IBM_JAVA_OPTIONS
+
 DEVKIT_FORCED_TEST=(
     -DskipTests=false -Dmaven.test.skip.exec=false "${DEVKIT_FORCED_LINT[@]}"
     -Dtest= -Dit.test= -Dgroups= -DexcludedGroups=
@@ -53,6 +57,9 @@ DEVKIT_FORCED_TEST=(
     # Surefire and failsafe append any value but true to the forked test JVM's command line, so a
     # -D there reaches JUnit Platform past promoteUserPropertiesToSystemProperties=false.
     -Dmaven.surefire.debug= -Dmaven.failsafe.debug=
-    # A value names variables the forked test JVM drops, which switches off a test enabled on one.
-    -Dsurefire.excludedEnvironmentVariables= -Dfailsafe.excludedEnvironmentVariables=
+    # The forked test JVM inherits the JVM options variables and reads options from them, so a -D there
+    # reaches JUnit Platform past the parent's pins (#414). These properties name variables the fork
+    # drops; a name any route adds would switch off a test enabled on that variable, so the list is
+    # forced. A module's own value written as one string replaces it; nested elements are beaten by the -D.
+    "-Dsurefire.excludedEnvironmentVariables=$jvm_option_vars" "-Dfailsafe.excludedEnvironmentVariables=$jvm_option_vars"
 )

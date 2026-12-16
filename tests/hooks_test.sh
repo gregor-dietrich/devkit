@@ -31,7 +31,7 @@ trap '[[ -z $fifo_writer ]] || kill "$fifo_writer" 2>/dev/null || :; rm -rf "$wo
 # shellcheck disable=SC2046 # one argument per variable name
 unset $(git rev-parse --local-env-vars) CI FAIL GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR
 # What the hooks and make gate react to: an ambient one would change the cases.
-unset ONLY MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS MAVEN_BASEDIR JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS PYTEST_ADDOPTS PYTEST_PLUGINS COVERAGE_RCFILE COVERAGE_FORCE_CONFIG PYTHONOPTIMIZE MAVEN_SKIP_RC BASH_ENV DEVKIT_UNEXPORTED \
+unset ONLY MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS JDK_ALTERNATE_VM MAVEN_BASEDIR JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS PYTEST_ADDOPTS PYTEST_PLUGINS COVERAGE_RCFILE COVERAGE_FORCE_CONFIG PYTHONOPTIMIZE MAVEN_SKIP_RC BASH_ENV DEVKIT_UNEXPORTED \
   X Y D SEL NOPE F d p r MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEFILES
 export HOME=$work/home GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1
 git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
@@ -456,6 +456,9 @@ case_pre_push_environment() { # variables that can skip or deselect tests: warn,
     "MAVEN_BASEDIR=/x|MAVEN_BASEDIR is set (it moves .mvn/ and the gate configurations, which can skip tests)." \
     "MAVEN_OPTS=-Dx=y|MAVEN_OPTS holds -D (it can skip tests)." \
     "MAVEN_DEBUG_OPTS=-version|MAVEN_DEBUG_OPTS is set (the launcher hands it to java, which can skip tests)." \
+    "JDK_ALTERNATE_VM=/x|JDK_ALTERNATE_VM is set (java loads another JVM from it, which can skip tests)." \
+    "MAVEN_OPTS=-XXaltjvm=/x|MAVEN_OPTS holds -XXaltjvm (it can skip tests)." \
+    "JAVA_TOOL_OPTIONS=-J-XXaltjvm=/x|JAVA_TOOL_OPTIONS holds -J-XXaltjvm (it can skip tests)." \
     "JAVA_TOOL_OPTIONS=-Dx=y|JAVA_TOOL_OPTIONS holds -D (it can skip tests)." \
     "JDK_JAVA_OPTIONS=-Dx=y|JDK_JAVA_OPTIONS holds -D (it can skip tests)." \
     "_JAVA_OPTIONS=-Dx=y|_JAVA_OPTIONS holds -D (it can skip tests)." \
@@ -2367,7 +2370,24 @@ case_jvm_screen_parity() { # the hook stays self-contained, so the three copies 
   checked_help=$(grep '^jvm_help_re=' "$root/scripts/lib/mvn_checked.sh") || return 1
   core=${gate_help#"help_re='(^|[[:space:]])("}
   core=${core%")([[:space:]]|\$)'"}
-  [[ $core == -* && $core != *"help_re"* && $(grep -c '^help_re=' "$root/scripts/gate.sh") == 1 && $(grep -c '^jvm_help_re=' "$root/scripts/lib/mvn_checked.sh") == 1 && $checked_help == "jvm_help_re='^$core\$'" ]]
+  [[ $core == -* && $core != *"help_re"* && $(grep -c '^help_re=' "$root/scripts/gate.sh") == 1 && $(grep -c '^jvm_help_re=' "$root/scripts/lib/mvn_checked.sh") == 1 && $checked_help == "jvm_help_re='^$core\$'" ]] || return 1
+  # The variables the JVM options screen reads: gate.sh's for-loop list is the hook's, and with
+  # MAVEN_DEBUG_OPTS (which has its own check there) is, as a set, mvn_checked.sh's two lists; and
+  # the two copies that unset them (forced_args.sh's excluded environment variables, get_maven.sh's
+  # java_version) hold mvn_checked.sh's jvm_vars (get_maven.sh's, with JDK_ALTERNATE_VM).
+  local loop_re='^ *for var in (MAVEN_OPTS [^;]*); do$' gate_vars hook_vars launcher jvm forced unset_names
+  [[ $(grep -cE "$loop_re" "$root/scripts/gate.sh") == 1 && $(grep -cE "$loop_re" "$root/scripts/hooks/pre-push.sh") == 1 ]] || return 1
+  gate_vars=$(sed -En "s/$loop_re/\\1/p" "$root/scripts/gate.sh")
+  hook_vars=$(sed -En "s/$loop_re/\\1/p" "$root/scripts/hooks/pre-push.sh")
+  launcher=$(sed -n "s/^launcher_vars='\([^']*\)'\$/\1/p" "$root/scripts/lib/mvn_checked.sh")
+  jvm=$(sed -n "s/^jvm_vars='\([^']*\)'\$/\1/p" "$root/scripts/lib/mvn_checked.sh")
+  [[ -n $gate_vars && $gate_vars == "$hook_vars" && -n $launcher && -n $jvm ]] || return 1
+  [[ $(tr ' ' '\n' <<<"$gate_vars MAVEN_DEBUG_OPTS" | sort) == "$(tr ' ' '\n' <<<"$launcher $jvm" | sort)" ]] || return 1
+  forced=$(sed -n 's/^jvm_option_vars=\([^ ]*\)$/\1/p' "$root/scripts/lib/forced_args.sh")
+  unset_names=$(sed -n '/^java_version() {/,/^}/p' "$root/scripts/lib/get_maven.sh" | grep -oE -- '-u [A-Za-z0-9_]+' | cut -c4-)
+  [[ -n $forced && -n $unset_names && $(grep -c '^jvm_option_vars=' "$root/scripts/lib/forced_args.sh") == 1 &&
+    $(tr ',' '\n' <<<"$forced" | sort) == "$(tr ' ' '\n' <<<"$jvm" | sort)" &&
+    $(sort <<<"$unset_names") == "$(tr ' ' '\n' <<<"$jvm JDK_ALTERNATE_VM" | sort)" ]]
 }
 case_status_override_copies() { # the status override of strictly_clean is held verbatim by the status reads that copy it
   local override spec
@@ -2387,6 +2407,10 @@ case_gate_environment() { # variables that can skip or deselect tests
   norecord "MAVEN_BASEDIR is set (it moves .mvn/ and the gate configurations, which can skip tests)" MAVEN_BASEDIR=/x || return 1
   : >"$HOOK_LOG"
   norecord "MAVEN_DEBUG_OPTS is set (the launcher hands it to java, which can skip tests)" MAVEN_DEBUG_OPTS=-version || return 1
+  : >"$HOOK_LOG"
+  norecord "JDK_ALTERNATE_VM is set (java loads another JVM from it, which can skip tests)" JDK_ALTERNATE_VM=/x || return 1
+  : >"$HOOK_LOG"
+  norecord "MAVEN_OPTS holds -XXaltjvm (it can skip tests)" MAVEN_OPTS=-XXaltjvm=/x || return 1
   : >"$HOOK_LOG"
   local var
   for var in MAVEN_OPTS JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS; do
@@ -2979,7 +3003,7 @@ t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
-t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's" case_jvm_screen_parity
+t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's and its variable lists are gate.sh's, and forced_args.sh's and get_maven.sh's copies of them match" case_jvm_screen_parity
 t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
 t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate imports no exported shell function and sources no BASH_ENV in its own shell, so none hides an untracked file, and no stage sees an exported one; it records nothing under BASH_ENV, readonly function or not" case_gate_functions

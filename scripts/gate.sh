@@ -845,16 +845,19 @@ fi
 # MAVEN_DEBUG_OPTS: any value counts. It is mvnDebug's debugger option and has
 # no ordinary use under mvn.
 [[ -z "${MAVEN_DEBUG_OPTS-}" ]] || why "MAVEN_DEBUG_OPTS is set (the launcher hands it to java, which can skip tests)"
+# JDK_ALTERNATE_VM: any value counts. It names a directory java loads libjvm.so from.
+[[ -z "${JDK_ALTERNATE_VM-}" ]] || why "JDK_ALTERNATE_VM is set (java loads another JVM from it, which can skip tests)"
 # JVM options, which the launcher of devkit's Maven or its JVM reads. A word that
 # starts with -D sets a system property, and @argfile, -XX:VMOptionsFile= and
 # -Xoptionsfile= (OpenJ9) read options (a -D among them) from a file.
 # -XX:Flags= reads options from a flags file. -javaagent:, -agentpath:,
 # -agentlib: and -Xrun load code into Maven's JVM, like the user-level core
-# extensions counted below. An option that ends java without running the main
-# class (-version, -fullversion, --help, --dry-run, --list-modules,
-# -Xshare:dump, -XX:AOTMode=create, -XX:+PrintFlagsInitial ...; the list was
-# checked against JDK 25) exits 0 with no test run, and -jar, -m and --module
-# replace the main class. A word of the form -...:help or -...=help (-Xlog:help)
+# extensions counted below. -XXaltjvm= and -J-XXaltjvm= load another libjvm.so.
+# An option that ends java without running the main class (-version,
+# -fullversion, --help, --dry-run, --list-modules, -Xshare:dump,
+# -XX:AOTMode=create, -XX:+PrintFlagsInitial ...; the list was checked against
+# JDK 25) runs no test, and -jar, -m and --module replace the main class (the
+# Maven call refuses both itself). A word of the form -...:help or -...=help (-Xlog:help)
 # also exits, unless it is already reported as an option above (-Dx=help). Java
 # strips quotes inside its own variables (JDK_JAVA_OPTIONS, JAVA_TOOL_OPTIONS
 # ...); in MAVEN_OPTS, which the launcher word-splits, a quote stays literal, so
@@ -866,7 +869,7 @@ fi
 # into file_re or exit_re. Duplicated in scripts/hooks/pre-push.sh, and in
 # scripts/lib/mvn_checked.sh (its exit_re, its jvm_file_re, which is file_re
 # without -D, and its jvm_help_re, help_re anchored to the whole word).
-file_re='-D|@|-XX:VMOptionsFile=|-XX:Flags=|-Xoptionsfile=|-javaagent:|-agentpath:|-agentlib:|-Xrun'
+file_re='-D|@|-XX:VMOptionsFile=|-XX:Flags=|-Xoptionsfile=|-javaagent:|-agentpath:|-agentlib:|-Xrun|-XXaltjvm=|-J-XXaltjvm='
 exit_re='-version|--version|-fullversion|--full-version|-Xinternalversion|-help|--help|-h|-[?]|-X|--help-extra|--dry-run|--list-modules|-d|--describe-module|--validate-modules|-jar|-m|--module|-Xshare:dump|-XX:AOTMode=create|-XX:[+]PrintFlagsInitial|-XX:[+]PrintSharedArchiveAndExit|-XX:[+]JVMCIPrintProperties|-XX:[+]ReplayCompiles'
 jvm_re='(^|[[:space:]])(('"$file_re"')|('"$exit_re"')([[:space:]=]|$))'
 help_re='(^|[[:space:]])(-[^[:space:]]*[:=]help)([[:space:]]|$)'

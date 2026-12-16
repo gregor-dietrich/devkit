@@ -218,7 +218,19 @@
 #          (make coverage), and a test and an integration test enabled on
 #          PATH, under excludedEnvironmentVariables=PATH, to fail make test
 #          across routes, each passing where the module's own
-#          surefire or failsafe configuration holds the same value; an
+#          surefire or failsafe configuration holds the same value; the
+#          JUnit parameters in JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or
+#          _JAVA_OPTIONS to leave a test and an integration test failing make
+#          test and make coverage, passing where the module's own surefire
+#          (JAVA_TOOL_OPTIONS) or failsafe (JDK_JAVA_OPTIONS)
+#          excludedEnvironmentVariables, written as one string, replaces the
+#          forced list and failing still where it is written as nested
+#          elements, and a test and an integration test that need those
+#          three, OPENJ9_JAVA_OPTIONS and IBM_JAVA_OPTIONS unset to pass with
+#          all five set; make test
+#          with -version in MAVEN_OPTS to fail before Maven, naming the option
+#          and the variable, and make check with -version and a marker in
+#          JAVA_TOOL_OPTIONS to fail so, its output not holding the marker; an
 #          integration test and then a test that turn red after a green make
 #          test, under runLastFailed=true, to fail make test, each passing
 #          where the module's own failsafe or surefire runLastFailed is true; a
@@ -332,7 +344,17 @@
 #          source file, a stub Launcher behind -Xbootclasspath/a: and a stub
 #          MavenCli behind -Dmaven.conf=) with mvn_checked.sh refusing each by
 #          its own message without starting the launcher, and Maven to start
-#          under the allowed -cp and -Xlog: words (jvm_config_conformance); and
+#          under the allowed -cp and -Xlog: words (jvm_config_conformance); the
+#          same launcher to end 0 on an option that ends java in MAVEN_OPTS (a
+#          glob expanding into one too), MAVEN_DEBUG_OPTS, JAVA_TOOL_OPTIONS,
+#          JDK_JAVA_OPTIONS and _JAVA_OPTIONS, on a -Duser.dir naming a POM in
+#          MAVEN_OPTS and, in _JAVA_OPTIONS, on a -Dmaven.multiModuleProjectDirectory
+#          naming a .mvn/maven.config of --version and (with a javac) on a
+#          -Dclassworlds.conf naming a conf whose main class ends 0, with
+#          mvn_checked.sh refusing each, naming the variable, without starting
+#          the launcher, and to fail on the same
+#          maven.multiModuleProjectDirectory in MAVEN_OPTS, which mvn_checked.sh
+#          lets through (jvm_vars_conformance); and
 #          the pinned Maven to be the one mvn_checked.sh's refusals were
 #          reviewed against.
 #          Expect lint to fail on a duplicated block of 81 tokens, CPD naming
@@ -3279,6 +3301,86 @@ module_config_passes() {
   test_class_copy "$dir" "$2" "$3" && module_config "$dir" "$5" "$6" && make_says pass "$dir" "$4"
 }
 
+# jvm_vars: the variables the JVM reads options from, which the forked test JVM would inherit (forced_args.sh drops them).
+jvm_vars=(JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS)
+
+# jvm_var_fails VAR test|it: with junit_weak in VAR for these make runs only, the CondTest (test) or GreeterIT (it) copy
+# of test_class_lints still fails make test on both methods, and a make coverage from no target/ naming the class.
+jvm_var_fails() {
+  local class=GreeterIT dir=$work/red-cond-$2 rc=0
+  [[ $2 != test ]] || class=CondTest
+  local -x "$1=${junit_weak[*]}"
+  make_says fail "$dir" test "$class.conditionActive" "$class.timeoutActive" || return
+  rm -rf "$dir/target" && make_says fail "$dir" coverage "failing tests: devkit.fixture.$class" || rc=$?
+  rm -rf "$dir/target"
+  return "$rc"
+}
+
+# jvm_var_control VAR test|it: the payload of jvm_var_fails, in VAR, passes make test on a copy whose module's own
+# surefire (test) or failsafe (it) <excludedEnvironmentVariables> is the string FOO: the payload is live in the fork, and
+# a module's string replaces the forced list.
+jvm_var_control() {
+  local class=GreeterIT plugin=failsafe
+  [[ $2 != test ]] || { class=CondTest plugin=surefire; }
+  local -x "$1=${junit_weak[*]}"
+  module_config_passes "jvm-var-$2" write_cond_test "$class" test "$plugin" "<excludedEnvironmentVariables>FOO</excludedEnvironmentVariables>"
+}
+
+# jvm_var_nested_fails VAR test|it: the payload of jvm_var_fails, in VAR, still fails make test on both methods where
+# the module's own surefire (test) or failsafe (it) <excludedEnvironmentVariables> is nested elements, which the forced
+# -D list beats where a string replaces it (jvm_var_control).
+jvm_var_nested_fails() {
+  local class=GreeterIT plugin=failsafe dir=$work/jvm-var-nested-$2
+  [[ $2 != test ]] || { class=CondTest plugin=surefire; }
+  local -x "$1=${junit_weak[*]}"
+  test_class_copy "$dir" write_cond_test "$class" &&
+    module_config "$dir" "$plugin" "<excludedEnvironmentVariables><excludedEnvironmentVariable>FOO</excludedEnvironmentVariable></excludedEnvironmentVariables>" &&
+    make_says fail "$dir" test "$class.conditionActive" "$class.timeoutActive"
+}
+
+# write_no_jvm_vars_test DIR CLASS: CLASS in DIR's tests, which passes only where the forked JVM has none of the five JVM
+# options variables.
+write_no_jvm_vars_test() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+/** Fails where the JVM options variables reach the forked JVM. */
+class $2 {
+
+    @Test
+    void variablesAreDropped() {
+        for (final String name : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
+                "OPENJ9_JAVA_OPTIONS", "IBM_JAVA_OPTIONS")) {
+            assertNull(System.getenv(name), name);
+        }
+    }
+}
+JAVA
+}
+
+# jvm_value_hidden: make check with -version and a marker in JAVA_TOOL_OPTIONS fails on mvn_checked.sh's refusal, and
+# nothing it prints, check.sh's java line included, holds the marker.
+jvm_value_hidden() {
+  local dir=$work/jvm-value-hidden marker=devkit-marker-value out
+  setup "$root/tests/fixtures/java-monolith" "$dir" || return
+  ! out=$(JAVA_TOOL_OPTIONS="-version -Ddevkit.marker=$marker" make_out "$dir" check) || { echo "$out"; return 1; }
+  [[ $out == *"refuses -version in JAVA_TOOL_OPTIONS"* && $out == *"java is: "*version* && $out != *"$marker"* ]] || { echo "$out"; return 1; }
+}
+
+# jvm_vars_dropped CLASS: a test_class_lints copy of CLASS (a test, or an integration test for a name ending in IT)
+# passes make test with all five variables set to a harmless option.
+jvm_vars_dropped() {
+  local dir=$work/jvm-vars-dropped-$1 name
+  for name in "${jvm_vars[@]}"; do local -x "$name=-Ddevkit.fixture.x=1"; done
+  test_class_lints "$dir" write_no_jvm_vars_test "$1" && make_says pass "$dir" test
+}
+
 # tagged_it_fails: a TaggedIT copy fails make test on TaggedIT.fails and a fresh one make coverage on TaggedIT, across
 # routes, under -Dgroups and -DexcludedGroups that would leave the red-tagged integration test out. Each route of the
 # coverage leg starts from no target/, so that no earlier route's failing report stands in for its own.
@@ -3314,7 +3416,7 @@ red_it_fails() {
 # surefire_failsafe_checks: the test JVM's weakenings (docs/contract.md, Parent POM), one check per case, each case's
 # copy built once by the check that opens its group.
 surefire_failsafe_checks() {
-  local w=$work/weaken
+  local w=$work/weaken var
   local engine_excludes=-Dmaven.test.dependency.excludes=org.junit.jupiter:junit-jupiter-engine
   check "java-monolith: a test that fails unless assertions are disabled passes make lint" \
     test_class_lints "$work/red-assert-test" write_assert_test AssertTest
@@ -3391,6 +3493,26 @@ surefire_failsafe_checks() {
     property_fails env-it write_env_test EnvIT test "EnvIT.envRed" -Dfailsafe.excludedEnvironmentVariables=PATH
   check "java-monolith: control: a module's own failsafe <excludedEnvironmentVariables> of PATH switches the integration test enabled on PATH off, make test passing" \
     module_config_passes env-it write_env_test EnvIT test failsafe "<excludedEnvironmentVariables>PATH</excludedEnvironmentVariables>"
+  for var in JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS; do
+    check "java-monolith: the JUnit conditions and timeout parameters in $var do not weaken the tests, which fails make test on both CondTest methods and make coverage on CondTest" \
+      jvm_var_fails "$var" test
+    check "java-monolith: the JUnit conditions and timeout parameters in $var do not weaken the integration tests, which fails make test on both GreeterIT methods and make coverage on GreeterIT" \
+      jvm_var_fails "$var" it
+  done
+  check "java-monolith: control: with a module's own surefire <excludedEnvironmentVariables> of FOO, the JUnit parameters in JAVA_TOOL_OPTIONS reach the fork and turn CondTest green, make test passing" \
+    jvm_var_control JAVA_TOOL_OPTIONS test
+  check "java-monolith: control: with a module's own failsafe <excludedEnvironmentVariables> of FOO, the JUnit parameters in JDK_JAVA_OPTIONS reach the fork and turn GreeterIT green, make test passing" \
+    jvm_var_control JDK_JAVA_OPTIONS it
+  check "java-monolith: with a module's own surefire <excludedEnvironmentVariables> as nested elements, the JUnit parameters in JAVA_TOOL_OPTIONS still fail make test on both CondTest methods" \
+    jvm_var_nested_fails JAVA_TOOL_OPTIONS test
+  check "java-monolith: with a module's own failsafe <excludedEnvironmentVariables> as nested elements, the JUnit parameters in JDK_JAVA_OPTIONS still fail make test on both GreeterIT methods" \
+    jvm_var_nested_fails JDK_JAVA_OPTIONS it
+  check "java-monolith: a test that passes only where JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS, _JAVA_OPTIONS, OPENJ9_JAVA_OPTIONS and IBM_JAVA_OPTIONS are unset in surefire's fork passes make lint and make test with all five set" \
+    jvm_vars_dropped NoJvmVarsTest
+  check "java-monolith: a test that passes only where those five are unset in failsafe's fork passes make lint and make test with all five set" \
+    jvm_vars_dropped NoJvmVarsIT
+  MAVEN_OPTS=-version check "java-monolith: -version in MAVEN_OPTS fails make test on the CondTest copy before Maven, naming the option and the variable" \
+    make_says fail "$work/red-cond-test" test "refuses -version in MAVEN_OPTS"
   check "java-monolith: failsafe's -Dgroups and -DexcludedGroups do not leave out a tagged failing integration test, which fails make test on TaggedIT.fails and make coverage on TaggedIT across routes" \
     tagged_it_fails
   check "java-monolith: control: a module's own failsafe <excludedGroups> of red, or <groups> of none.Such, leaves the tagged failing integration test out, make test and make coverage passing" \
@@ -3747,6 +3869,8 @@ negatives() {
     MAVEN_ARGS=-Denforcer.$bypass negative "java-version-${bypass%%=*}" check "point JAVA_HOME at that JDK" Makefile \
       's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
   done
+  check "java-monolith: make check with a refused option in JAVA_TOOL_OPTIONS fails on the refusal and prints nothing of the value" \
+    jvm_value_hidden
   # A blank pmd-cpd.minTokens would make CPD fall back to its own default of 100: the parent's cpd-tokens execution
   # refuses anything but a whole number at validate, from the command line and from the pom, and a system property
   # of pmd-cpd.minTokens neither hides a blank pom value nor trips the rule with a blank one CPD never sees.
@@ -3965,6 +4089,8 @@ launcher_checks() {
     refuses_acting_spellings
   check "scripts: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case it is measured to (exit and help options, an argfile, a CR, a NUL byte, a backslash, -XX:+ReplayCompiles, a sed-injecting project path, a glob, a path split by MAVEN_PROJECTBASEDIR, and with a javac a bare source file and the -Xbootclasspath/a: and -Dmaven.conf= stubs) and starts on the -cp and -Xlog: words it allows and mvn_checked.sh refuses each by its own message without starting the launcher" \
     jvm_config_conformance
+  check "scripts: the pinned Maven launcher exits 0 on -version in MAVEN_OPTS and in MAVEN_DEBUG_OPTS, a glob expanding into -version in MAVEN_OPTS, -Xlog:help in JAVA_TOOL_OPTIONS, --list-modules in JDK_JAVA_OPTIONS, -XX:+PrintFlagsInitial, -Dmaven.multiModuleProjectDirectory and (with a javac) -Dclassworlds.conf in _JAVA_OPTIONS and -Duser.dir in MAVEN_OPTS, each alone, and mvn_checked.sh refuses each, naming the variable, without starting the launcher, while -Dmaven.multiModuleProjectDirectory in MAVEN_OPTS fails the launcher and starts through mvn_checked.sh" \
+    jvm_vars_conformance
   check "scripts: the pinned Maven is the version mvn_checked.sh's refusals were reviewed against" \
     launcher_reviewed
 }
@@ -3989,12 +4115,14 @@ inert_spellings=(
 )
 
 # launcher_exit DIR MVN WORD...: the exit status of the launcher in DIR (its .mvn/ empty unless the caller wrote a
-# maven.config) with WORD... and validate, with MAVEN_OPTS and MAVEN_BASEDIR unset, MAVEN_ARGS set to the caller's
-# launcher_args when that is not empty (unset otherwise), no mavenrc and no input (a hang ends with the check, at
-# check_limit)
+# maven.config) with WORD... and validate, with MAVEN_OPTS, MAVEN_DEBUG_OPTS, the five JVM options variables,
+# JDK_ALTERNATE_VM and MAVEN_BASEDIR unset, MAVEN_ARGS set to the caller's launcher_args when that is not empty
+# (unset otherwise), and the one variable the caller's launcher_var names set to its launcher_value, no mavenrc and no
+# input (a hang ends with the check, at check_limit)
 launcher_exit() {
-  (cd "$1" && unset MAVEN_ARGS MAVEN_OPTS MAVEN_BASEDIR && export MAVEN_SKIP_RC=1 &&
-    env ${launcher_args:+"MAVEN_ARGS=$launcher_args"} "$2" "${@:3}" validate </dev/null >/dev/null 2>&1)
+  (cd "$1" && unset MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS "${jvm_vars[@]}" JDK_ALTERNATE_VM MAVEN_BASEDIR && export MAVEN_SKIP_RC=1 &&
+    env ${launcher_args:+"MAVEN_ARGS=$launcher_args"} ${launcher_var:+"$launcher_var=$launcher_value"} \
+      "$2" "${@:3}" validate </dev/null >/dev/null 2>&1)
 }
 
 # launcher_conformance: the spellings above through the call's arguments, then through the other two routes, which the
@@ -4067,6 +4195,9 @@ refuses_acting_spellings() {
   [[ -z $bad ]] || { echo "mvn_checked.sh let through:$bad"; return 1; }
 }
 
+# launcher_javac: the path of the javac of the JDK the launcher starts (JAVA_HOME's, else the java on PATH), there or not
+launcher_javac() { echo "${JAVA_HOME:-$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.home = //p')}/bin/javac"; }
+
 # jvm_config_conformance: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case (its
 # NUL and backslash cases where /bin/sh strips or expands them; the -Xbootclasspath/a: and
 # -Dmaven.conf= ones with a compiled stub, and the bare source file one, where the JDK has a javac),
@@ -4093,7 +4224,7 @@ EOF
   # -Xbootclasspath/a: ahead of the app class path), and a MavenCli that returns 0 under
   # ${maven.conf}/logging (the first plexus.core entry of bin/m2.conf). Without a javac the two
   # cases and the bare source file one are skipped, with a SKIP line.
-  javac=${JAVA_HOME:-$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.home = //p')}/bin/javac
+  javac=$(launcher_javac)
   boot_jar=$(compgen -G "${mvn%/bin/mvn}/boot/plexus-classworlds-*.jar" | head -n 1) || boot_jar=
   if [[ ! -x $javac ]]; then
     echo "SKIP jvm_config_conformance's stub and bare source file cases: no javac at $javac (the JDK the launcher starts has none)"
@@ -4188,10 +4319,70 @@ EOF
   [[ -z $bad ]] || { echo "jvm_config_conformance failed:$bad"; return 1; }
 }
 
+# jvm_vars_conformance: the pinned Maven launcher exits 0 on a trap in each reader of the variables mvn_checked.sh
+# screens (-version in MAVEN_OPTS and MAVEN_DEBUG_OPTS, a glob expanding into -version in MAVEN_OPTS, an option that
+# ends java in each JVM options variable it is measured on, a -Duser.dir naming a POM, and in _JAVA_OPTIONS, which java
+# applies after the command line, a -Dclassworlds.conf naming a conf whose main class ends 0 (a stub of
+# jvm_config_conformance's, so after it, and with a javac) and a -Dmaven.multiModuleProjectDirectory naming a
+# .mvn/maven.config of --version), and mvn_checked.sh refuses each, naming the variable, without starting the
+# launcher. The same maven.multiModuleProjectDirectory in MAVEN_OPTS is inert: bin/mvn's own comes after it, the
+# launcher fails for want of a POM and mvn_checked.sh starts it. Each case starts with the other variables unset.
+jvm_vars_conformance() {
+  local mvn dir=$work/jvm-vars-conformance stub=$work/jvm-vars-conformance-stub stub_log=$work/jvm-vars-conformance-stub.log
+  local mmpd=$work/jvm-vars-conformance-mmpd userdir=$work/jvm-vars-conformance-userdir stubs=$work/jvm-config-conformance-stubs
+  local launcher_args='' launcher_var launcher_value bad="" rc err case_ var value cases
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  mkdir -p "$dir/.mvn" "$mmpd/.mvn" "$userdir"
+  : >"$dir/-version" # the launcher expands MAVEN_OPTS unquoted, in the directory it runs from
+  echo --version >"$mmpd/.mvn/maven.config"
+  echo '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>x</artifactId><version>1</version><packaging>pom</packaging></project>' >"$userdir/pom.xml"
+  cat >"$stub" <<'EOF'
+#!/bin/sh
+printf 'ran\n' >"$STUB_LOG"
+EOF
+  chmod +x "$stub"
+  cases=(MAVEN_OPTS:-version MAVEN_DEBUG_OPTS:-version 'MAVEN_OPTS:-versio?' JAVA_TOOL_OPTIONS:-Xlog:help
+    JDK_JAVA_OPTIONS:--list-modules _JAVA_OPTIONS:-XX:+PrintFlagsInitial MAVEN_OPTS:-Duser.dir="$userdir"
+    _JAVA_OPTIONS:-Dmaven.multiModuleProjectDirectory="$mmpd")
+  if [[ -f $stubs/conf/logging/org/apache/maven/cli/MavenCli.class ]]; then
+    printf 'main is org.apache.maven.cli.MavenCli from plexus.core\n[plexus.core]\nload %s\n' "$stubs/conf/logging" >"$work/jvm-vars-conformance.conf"
+    cases+=(_JAVA_OPTIONS:-Dclassworlds.conf="$work/jvm-vars-conformance.conf")
+  elif [[ -x $(launcher_javac) ]]; then
+    bad=" [no MavenCli stub from jvm_config_conformance for the -Dclassworlds.conf case]"
+  else
+    echo "SKIP jvm_vars_conformance's -Dclassworlds.conf case: no javac"
+  fi
+
+  # via_mvn_checked VAR VALUE: mvn_checked.sh with only VAR=VALUE set and the stub as its launcher: rc, err and
+  # whether the stub ran
+  via_mvn_checked() {
+    : >"$stub_log"
+    rc=0
+    err=$(cd "$dir" && unset MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS "${jvm_vars[@]}" JDK_ALTERNATE_VM && export "$1=$2" &&
+      MAVEN_BASEDIR='' MVN_LAUNCHER=$stub STUB_LOG=$stub_log JAVA_VERSION=25 "$root/scripts/lib/mvn_checked.sh" 2>&1 >/dev/null) || rc=$?
+  }
+  for case_ in "${cases[@]}"; do
+    var=${case_%%:*} value=${case_#*:}
+    rc=0
+    launcher_var=$var launcher_value=$value launcher_exit "$dir" "$mvn" || rc=$?
+    [[ $rc == 0 ]] || bad="$bad [real launcher $var=$value: exit $rc]"
+    via_mvn_checked "$var" "$value"
+    [[ $rc == 1 && $err == *"mvn_checked.sh refuses "*" in $var:"* && ! -s $stub_log ]] ||
+      bad="$bad [mvn_checked.sh $var=$value: exit $rc stub=$([[ -s $stub_log ]] && echo ran || echo no) err=$err]"
+  done
+  rc=0
+  launcher_var=MAVEN_OPTS launcher_value=-Dmaven.multiModuleProjectDirectory=$mmpd launcher_exit "$dir" "$mvn" || rc=$?
+  ((rc != 0)) || bad="$bad [real launcher MAVEN_OPTS=-Dmaven.multiModuleProjectDirectory did not fail? exit $rc]"
+  via_mvn_checked MAVEN_OPTS "-Dmaven.multiModuleProjectDirectory=$mmpd"
+  [[ $rc == 0 && -s $stub_log ]] || bad="$bad [mvn_checked.sh MAVEN_OPTS=-Dmaven.multiModuleProjectDirectory: exit $rc err=$err]"
+  unset -f via_mvn_checked
+  [[ -z $bad ]] || { echo "jvm_vars_conformance failed:$bad"; return 1; }
+}
+
 # launcher_reviewed: the pinned Maven is the version mvn_checked.sh's refusals (refused_name there, acting_spellings
-# above, and .mvn/jvm.config's concat_lines / unquoted $MAVEN_OPTS in bin/mvn) were reviewed against. The tarball is
-# pinned by hash and its options and launcher script change only with the version, so a bump fails here until they
-# are reviewed again.
+# above, and .mvn/jvm.config's concat_lines / unquoted $MAVEN_OPTS and $MAVEN_DEBUG_OPTS in bin/mvn) were reviewed
+# against. The tarball is pinned by hash and its options and launcher script change only with the version, so a bump
+# fails here until they are reviewed again.
 launcher_reviewed() {
   local reviewed=3.10.3
   [[ $(maven_version "$root") == "$reviewed" ]] ||

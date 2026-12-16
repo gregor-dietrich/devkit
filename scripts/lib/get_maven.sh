@@ -7,8 +7,15 @@
 # Suppress sun.misc.Unsafe deprecation warnings on Java 23+ (e.g. Guava inside Maven itself). The
 # probe is the JVM bin/mvn runs: $JAVA_HOME/bin/java when JAVA_HOME is set, else java on PATH.
 JAVA_BIN=${JAVA_HOME:+$JAVA_HOME/bin/}java
+# java_version: what that JVM prints for -version, without the variables mvn_checked.sh refuses
+# options in (and JDK_ALTERNATE_VM, which it refuses outright): java echoes JAVA_TOOL_OPTIONS and
+# the like to stderr ("Picked up ..."), so a value would reach the output or the awk below.
+java_version() {
+  env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS -u _JAVA_OPTIONS -u OPENJ9_JAVA_OPTIONS \
+    -u IBM_JAVA_OPTIONS -u JDK_ALTERNATE_VM "$JAVA_BIN" -version 2>&1
+}
 if command -v "$JAVA_BIN" &> /dev/null; then
-  JAVA_MAJOR=$("$JAVA_BIN" -version 2>&1 | awk -F '"' '/version/ {split($2,a,"."); print (a[1]=="1"?a[2]:a[1])}') || true
+  JAVA_MAJOR=$(java_version | awk -F '"' '/version/ {split($2,a,"."); print (a[1]=="1"?a[2]:a[1])}') || true
   if [ "${JAVA_MAJOR:-0}" -ge 23 ] 2>/dev/null; then
     export MAVEN_OPTS="--sun-misc-unsafe-memory-access=allow ${MAVEN_OPTS:-}"
   fi

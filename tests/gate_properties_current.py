@@ -13,7 +13,7 @@ only where the plugin descriptor (META-INF/maven/plugin.xml) binds the parameter
 row per such binding of the goals in PLUGINS: the plugin's artifactId, the property name, the parameter's name and
 its default, tab separated, sorted and without duplicates. A plugin bump that adds a property, renames its parameter or
 moves a default fails the check until the snapshot is regenerated, and the failure asks that each changed row be
-classified: a literal in java/parent/pom.xml, an empty -D in scripts/lib/forced_args.sh, or another class
+classified: a literal in java/parent/pom.xml, a forced -D in scripts/lib/forced_args.sh, or another class
 docs/contract.md, Parent POM, gives, and get its line, with that class, in tests/gate_properties_classified.txt (the
 shell part fails without it). Parameters the descriptor marks not
 editable and the bindings whose root (the text before the first dot) names one of Maven's own objects (project,
@@ -121,7 +121,7 @@ def main(argv: list[str]) -> int:
         fail("\n".join([
             f"{snapshot} is not what the descriptors of the pinned gate plugins list",
             *(detail or ["its rows are the computed ones in another order or with duplicates"]),
-            "classify each added or re-defaulted name: a literal in java/parent/pom.xml, an empty -D in "
+            "classify each added or re-defaulted name: a literal in java/parent/pom.xml, a forced -D in "
             "scripts/lib/forced_args.sh, or another class docs/contract.md, Parent POM, gives, and give its row a "
             "line with that class in tests/gate_properties_classified.txt (the shell part fails without it)",
             f"then regenerate the snapshot with: {REGENERATE}",
