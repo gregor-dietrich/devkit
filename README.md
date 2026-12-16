@@ -460,6 +460,22 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
+### Upgrading from v0.13.x
+
+`make audit` (Maven) no longer shows what `.env.build` writes to stderr, since
+the shell's message for a malformed line could quote the NVD key. A file that
+fails or exits now ends the target before Maven with a fixed message.
+
+- Remove an `exit` from the file. Until now an `exit 0` there ended
+  `make audit` with success and no audit.
+- A file that prompts for the key on stderr, as `read -p` does, now waits with
+  nothing on screen. Have it prompt on `/dev/tty`, or pass the key as
+  `NVD_API_KEY` in the environment.
+- An EXIT trap the file sets no longer runs once the file has run through:
+  clean up in the file itself.
+
+If a malformed line may have put the key into a CI log, request a new one.
+
 ### Upgrading from v0.12.x
 
 `devkitw` is now revision 5. Its fetch no longer starts git's automatic

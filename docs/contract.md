@@ -485,8 +485,14 @@ include .devkit/make/python-uv.mk
     variable alone, because a checkout found only through it would otherwise
     read as no repository.
   - It drops every CR from the file and runs the rest as shell code, so
-    `export`, quotes and comments behave as in a shell script, and it ends
-    the target where a script under `set -euo pipefail` would.
+    `export`, quotes and comments behave as in a shell script. Where a script
+    under `set -euo pipefail` would end, or the file itself exits, the target
+    fails with a fixed message. Nothing the file writes to stderr is shown,
+    as the shell's message for a malformed line can quote the key. An
+    accepted limit, as the file is the user's own code: an EXIT trap or an
+    `exec` in it replaces that message and the failure, so the target can end
+    with success and no audit, and what such a trap writes to stderr can be
+    shown. Once the file has run through, its trap is dropped.
   - When `dependency-check-suppression.xml` exists at the root, `make audit`
     passes it as `-DsuppressionFile`. The plugin adds it to the
     `<suppressionFiles>` the project configures and to a `-DsuppressionFiles`

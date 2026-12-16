@@ -10,7 +10,7 @@ cd "$PROJECT_ROOT"
 # where git reports no repository it is read unchecked; where git cannot answer (dubious ownership,
 # no git) it is not read. Every CR goes first (a CRLF file's blank line would run a carriage return
 # as a command); the rest runs as shell code, so `export`, quotes and comments behave as in any
-# shell file, and it ends the script where this one's `set -euo pipefail` would.
+# shell file.
 # check_env_build: exit 1, saying why, unless .env.build may be read. git's answer is its stdout
 # alone (GIT_TRACE writes to stderr on success too); its message is asked for only once it failed,
 # in English, as the text is matched, and its first line names the reason.
@@ -36,7 +36,15 @@ check_env_build() {
 if [[ -z "${NVD_API_KEY:-}" && -f .env.build ]]; then
     check_env_build
     env_build=$(LC_ALL=C tr -d '\r' <.env.build)
-    eval "$env_build"
+    # bash quotes a malformed line, the key included, in its own message, so nothing the file writes to
+    # stderr gets through. A trap, not `eval ... || ...`, which would turn set -e off inside the file;
+    # on a copy of stderr, as bash keeps eval's redirection in the trap after a syntax error or an
+    # unset variable.
+    exec 9>&2
+    trap 'echo "ERROR: .env.build, which holds the NVD API key, failed or exited when run as shell code; what it wrote to stderr is withheld, as it can quote the key. Write the key as NVD_API_KEY=<key>, with no space around the =, and run nothing there that fails or exits." >&9; exit 1' EXIT
+    eval "$env_build" 2>/dev/null
+    trap - EXIT
+    exec 9>&-
 fi
 NVD_API_KEY=${NVD_API_KEY:-}
 NVD_API_KEY=${NVD_API_KEY%$'\r'}

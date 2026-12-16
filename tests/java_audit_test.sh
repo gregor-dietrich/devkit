@@ -9,9 +9,10 @@
 # from, that an unignored .env.build in a work tree is refused, and a tracked one
 # refused with its own message, both before Maven runs, that a git which cannot
 # answer (dubious ownership, no git) refuses the file while its trace output on
-# stderr changes nothing, that CRLF files and
-# failing commands in the file are handled, and the goal, the -DfailBuildOnCVSS=0
-# fallback and the suppression file argument. The fake Maven writes a report
+# stderr changes nothing, that CRLF files, failing commands and an exit in the
+# file are handled, that a malformed line leaves the key in no output, and the
+# goal, the -DfailBuildOnCVSS=0 fallback and the suppression file argument. The
+# fake Maven writes a report
 # under target/ (dependency-check-report.html unless a case sets MVN_REPORT, or
 # MVN_REPORT_FILE for a whole name such as dependency-check-junit.xml, or
 # MVN_NO_REPORT for none): the report cases check that a run writing none fails
@@ -108,6 +109,7 @@ no_suppression() { ! grep -q '^-DsuppressionFile' "$log"; }
 refused() { [[ $rc == 1 && $err == "$refusal" ]] && maven_not_run; }
 tracked_msg='ERROR: git tracks .env.build, which holds the NVD API key; run git rm --cached .env.build, add .env.build to .gitignore, and treat the key as exposed: request a new one.'
 refused_tracked() { [[ $rc == 1 && $err == "$tracked_msg" ]] && maven_not_run; }
+failed_msg="ERROR: .env.build, which holds the NVD API key, failed or exited when run as shell code; what it wrote to stderr is withheld, as it can quote the key. Write the key as NVD_API_KEY=<key>, with no space around the =, and run nothing there that fails or exits."
 # git_stub NAME EXIT [LINE...]: $work/stubs/NAME/git, which prints each LINE to stderr and exits EXIT
 git_stub() {
   local dir=$work/stubs/$1 status=$2
@@ -120,7 +122,6 @@ git_stub() {
 refused_saying() { [[ $rc == 1 && $err == "$1" ]] && maven_not_run; }
 refused_among() { [[ $rc == 1 && $err == *"$refusal"* ]] && maven_not_run; }
 exited() { [[ $rc == "$1" ]]; }
-failed() { [[ $rc != 0 ]]; }
 says_unset() { [[ $err == *"NVD_API_KEY not set"* ]]; }
 
 # 1: the key in the environment, no .env.build
@@ -193,8 +194,40 @@ new_project failing git
 printf '%s\n' false NVD_API_KEY=from-file >"$work/failing/.env.build"
 echo .env.build >"$work/failing/.gitignore"
 run_audit failing
-check "failing command in .env.build: exits non-zero" failed
-check "failing command in .env.build: Maven not run" maven_not_run
+check "failing command in .env.build: refused with the fixed message alone, Maven not run" refused_saying "$failed_msg"
+
+# 9a-9d: a malformed line, which bash quotes in its own message: the key is in no output
+key=placeholder-key
+no_key() { [[ $err != *"$key"* ]] && ! grep -qF -- "$key" "$out"; }
+# malformed NAME LABEL LINE: an ignored .env.build holding LINE is refused with the fixed message
+malformed() {
+  new_project "$1" git
+  printf '%s\n' "$3" >"$work/$1/.env.build"
+  echo .env.build >"$work/$1/.gitignore"
+  run_audit "$1"
+  check "$2 in .env.build: refused with the fixed message alone, Maven not run" refused_saying "$failed_msg"
+  check "$2 in .env.build: the key is in no output" no_key
+}
+malformed barekey "the bare key" "$key"
+malformed spaceafter "a space after the =" "NVD_API_KEY= $key"
+malformed spacesaround "spaces around the =" "NVD_API_KEY = $key"
+malformed openquote "an unterminated quote" "NVD_API_KEY=\"$key"
+
+# 9e: a malformed line whose failure the file itself swallows
+new_project swallowed git
+printf '%s\n' "$key || true" "NVD_API_KEY=$key" >"$work/swallowed/.env.build"
+echo .env.build >"$work/swallowed/.gitignore"
+run_audit swallowed
+check "a swallowed failure in .env.build: exits 0" exited 0
+check "a swallowed failure in .env.build: Maven sees the key from the file" log_has "key=$key"
+check "a swallowed failure in .env.build: the key is in no output" no_key
+
+# 9f: a file that exits 0 ends in the fixed message, not in a success that audited nothing
+new_project exiting git
+printf '%s\n' "NVD_API_KEY=$key" 'exit 0' >"$work/exiting/.env.build"
+echo .env.build >"$work/exiting/.gitignore"
+run_audit exiting
+check "exit 0 in .env.build: refused with the fixed message alone, Maven not run" refused_saying "$failed_msg"
 
 # 10: neither a key nor a file
 new_project nokey git
