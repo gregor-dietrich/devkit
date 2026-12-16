@@ -1,7 +1,6 @@
 #!/bin/bash
 
-# Sourced by devkit's own scripts and tests (tests/run.sh, scripts/maven_checksums.sh); no consumer
-# target uses it.
+# Sourced by devkit's own scripts and tests; no consumer target uses it.
 
 # listed SRC DEST: copy to DEST what git lists in SRC, tracked or untracked but not ignored
 listed() {

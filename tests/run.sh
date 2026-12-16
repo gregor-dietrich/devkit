@@ -468,9 +468,10 @@
 #          it, and help:effective-pom with -Pproduction on its ui to bind
 #          vaadin-maven-plugin's prepare-frontend and build-frontend at
 #          compile, with no configuration of its own that sets the Node
-#          version, CI build or home Node flag, and with the parent's Node and
-#          CI properties; neither builds natively or runs the frontend build,
-#          and each of those two checks fails without its flag. Expect the
+#          version, CI build, home Node or pnpm flag, with the parent's Node,
+#          CI and pnpm properties, and with the pnpm one handed to the JVMs of
+#          surefire and failsafe; neither builds natively or runs the frontend
+#          build, and each of those two checks fails without its flag. Expect the
 #          plugin's descriptor to read those properties under those names
 #          (from ~/.m2, where dependency:get through mvn_checked.sh resolves
 #          the jar first, its SHA-256 verified), and that check to refuse a
@@ -5158,13 +5159,13 @@ java_part() {
     native_own_skipits
   check "java-quarkus: the native profile check fails without -Dnative" \
     native_inactive
-  check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node and CI properties resolved" \
+  check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI and pnpm properties resolved, the pnpm one handed to the tests' JVMs" \
     production_active
   check "vaadin parent: the production profile check fails without -Pproduction" \
     production_inactive
   check "vaadin parent: vaadin-maven-plugin's jar at vaadin.version is resolved into ~/.m2 through the checked launcher" \
     vaadin_plugin_resolve
-  check "vaadin parent: vaadin-maven-plugin (its SHA-256 verified) reads the parent's vaadin.node.version, vaadin.ci.build and vaadin.require.home.node" \
+  check "vaadin parent: vaadin-maven-plugin (its SHA-256 verified) reads the parent's vaadin.node.version, vaadin.ci.build, vaadin.require.home.node and vaadin.pnpm.enable" \
     plugin_parameters
   check "vaadin parent: the plugin-parameter check rejects a Vaadin parent that no longer defines vaadin.ci.build, naming it" \
     plugin_parameters_reject renamed
@@ -5423,8 +5424,9 @@ native_inactive() {
 # production_pom EFFECTIVE POM: the effective pom file EFFECTIVE (help:effective-pom of a module run in its own
 # directory, so one <project>; any other root has no plugin and fails) has exactly one vaadin-maven-plugin, at POM's
 # vaadin.version, whose only execution is vaadin-frontend at compile running prepare-frontend and build-frontend, and
-# holds POM's Node and CI properties. Neither the plugin nor that execution sets nodeVersion, ciBuild or
-# requireHomeNodeExec in a <configuration>, which would override the properties the plugin's parameters are bound to.
+# holds POM's Node, CI and pnpm properties. Neither the plugin nor that execution sets nodeVersion, ciBuild,
+# requireHomeNodeExec or pnpmEnable in a <configuration>, which would override the properties the plugin's parameters
+# are bound to. surefire and failsafe hand vaadin.pnpm.enable, resolved, to the tests' JVMs.
 # Fails naming what differs.
 production_pom() {
   python3 -I -X pycache_prefix="$work/pycache" -c 'import sys, xml.etree.ElementTree as ET
@@ -5443,11 +5445,15 @@ executions = list(plugins[0].iterfind("m:executions/m:execution", ns))
 runs = [(e.findtext("m:id", "", ns), e.findtext("m:phase", "", ns), [g.text for g in e.iterfind("m:goals/m:goal", ns)]) for e in executions]
 runs == [("vaadin-frontend", "compile", ["prepare-frontend", "build-frontend"])] or fail(f"vaadin-maven-plugin executions are {runs}")
 for holder in [plugins[0], *executions]:
-    for parameter in ("nodeVersion", "ciBuild", "requireHomeNodeExec"):
+    for parameter in ("nodeVersion", "ciBuild", "requireHomeNodeExec", "pnpmEnable"):
         holder.find(f"m:configuration/m:{parameter}", ns) is None or fail(f"vaadin-maven-plugin sets {parameter} in a configuration of the effective pom")
-for name in ("vaadin.node.version", "vaadin.ci.build", "vaadin.require.home.node"):
+for name in ("vaadin.node.version", "vaadin.ci.build", "vaadin.require.home.node", "vaadin.pnpm.enable"):
     got = effective.findtext(f"m:properties/m:{name}", "", ns)
-    got == prop(pom, name) or fail(f"the effective pom sets {name} to {got!r}, not {prop(pom, name)!r}")' \
+    got == prop(pom, name) or fail(f"the effective pom sets {name} to {got!r}, not {prop(pom, name)!r}")
+for runner in ("maven-surefire-plugin", "maven-failsafe-plugin"):
+    got = [p.findtext("m:configuration/m:systemPropertyVariables/m:vaadin.pnpm.enable", None, ns)
+           for p in effective.iterfind("m:build/m:plugins/m:plugin", ns) if p.findtext("m:artifactId", "", ns) == runner]
+    got == [prop(pom, "vaadin.pnpm.enable")] or fail(f"{runner} hands the tests vaadin.pnpm.enable {got}")' \
     "$1" "$2" "$root/tests"
 }
 
@@ -5489,11 +5495,11 @@ vaadin_plugin_resolve() {
     -Dartifact="com.vaadin:vaadin-maven-plugin:$version" -Dtransitive=false
 }
 
-# plugin_parameters [POM CHECKSUMS REPO]: POM (default java/vaadin/pom.xml) defines vaadin.node.version, vaadin.ci.build
-# and vaadin.require.home.node, and in the descriptor of vaadin-maven-plugin at its vaadin.version (from the local
-# repository REPO, default ~/.m2/repository, its SHA-256 verified against CHECKSUMS, default the committed file, as
-# vaadin_node_version.py does) the prepare-frontend and build-frontend goals bind nodeVersion, ciBuild and
-# requireHomeNodeExec to them (prepare-frontend has no ciBuild).
+# plugin_parameters [POM CHECKSUMS REPO]: POM (default java/vaadin/pom.xml) defines vaadin.node.version,
+# vaadin.ci.build, vaadin.require.home.node and vaadin.pnpm.enable, and in the descriptor of vaadin-maven-plugin at its
+# vaadin.version (from the local repository REPO, default ~/.m2/repository, its SHA-256 verified against CHECKSUMS,
+# default the committed file, as vaadin_node_version.py does) the prepare-frontend and build-frontend goals bind
+# nodeVersion, ciBuild, requireHomeNodeExec and pnpmEnable to them (prepare-frontend has no ciBuild).
 plugin_parameters() {
   # shellcheck disable=SC2016 # the program's ${...} is a Maven property, not a shell expansion
   python3 -I -X pycache_prefix="$work/pycache" -c 'import io, sys, zipfile, xml.etree.ElementTree as ET
@@ -5501,7 +5507,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[4])
 from vaadin_node_version import fail, listed, prop, verified
 PARAMETERS = [("nodeVersion", "vaadin.node.version"), ("ciBuild", "vaadin.ci.build"),
-              ("requireHomeNodeExec", "vaadin.require.home.node")]
+              ("requireHomeNodeExec", "vaadin.require.home.node"), ("pnpmEnable", "vaadin.pnpm.enable")]
 pom, checksums, repo = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 for _, name in PARAMETERS:
     prop(pom, name)

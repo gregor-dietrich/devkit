@@ -142,8 +142,9 @@ Markdown.
 and verify the pinned gitleaks once. So does the first target of a Maven
 project on a machine, which fetches and verifies the pinned Maven the same
 way (`DEVKIT_MAVEN_MIRROR`: [Parent POM](docs/contract.md#parent-pom));
-every Java target runs that Maven, never `mvn` on `PATH`. Windows is not
-targeted.
+every Java target runs that Maven, never `mvn` on `PATH`. `make audit` also
+needs pnpm in a Maven project that commits a `pnpm-lock.yaml`, as one on the
+Vaadin parent does by default. Windows is not targeted.
 
 On a fresh clone, run any `make` target once: a bare `mvn`, an optional
 `./mvnw` or an IDE's Maven import fails until the wrapper has created
@@ -174,8 +175,9 @@ notice that `.devkit` points at nothing. Its hook check runs the working
 tree's `scripts/hooks.sh`, which `make hooks` installs from, so it warns only
 when the installed hooks differ from what this tree installs. It also runs
 `make check-versions`, which reports newer releases of the pins of every
-parent POM in `java/` with the working tree's `version_check.py`, whichever
-`GATES` is set (advisory, needs the network).
+parent POM in `java/`, and of the two Maven plugins `check_frontend_deps.py`
+runs, with the working tree's `version_check.py`, whichever `GATES` is set
+(advisory, needs the network).
 `GATES=release` `lint-repo` fails when `./devkitw` differs from the pinned
 release's copy without a higher `# devkitw revision` line, so a change to
 `devkitw` raises the line once per release. Never copy the old wrapper over
@@ -200,13 +202,14 @@ bump of the closure.
 When a plugin's version, `eclipse-formatter.version`,
 `quarkus.platform.version`, `vaadin.version`, or parent configuration that
 changes what a plugin resolves, changes in `java/parent/pom.xml`,
-`java/quarkus/pom.xml` or `java/vaadin/pom.xml`, run
-`make maven-checksums` and commit `java/checksums/checksums.sha256` with the
-change; so does a bump of the Maven `scripts/lib/pinned_maven.sh` pins, and a
-change to a `java-*` fixture's dependencies. It records under that Maven, so it
-needs JDK 25, curl, tar, `sha256sum` or `shasum`, a direct route to
-Maven Central and a machine on a platform devkit supports (Linux or macOS,
-x86-64 or arm64), but no Maven on `PATH`.
+`java/quarkus/pom.xml` or `java/vaadin/pom.xml`, run `make maven-checksums` and
+commit `java/checksums/checksums.sha256` with the change; so does a bump of the
+Maven `scripts/lib/pinned_maven.sh` pins or of a plugin
+`scripts/java/check_frontend_deps.py` pins, and a change to a `java-*` fixture's
+dependencies. It records under that Maven, so it needs JDK 25, curl, tar,
+`sha256sum` or `shasum`, a direct route to Maven Central and a machine on a
+platform devkit supports (Linux or macOS, x86-64 or arm64), but no Maven on
+`PATH`.
 `tests/run.sh shell` fails on a pinned jar, every imported BOM's `.pom` or a
 build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
 pinned Maven distribution's line, that the file lacks, and when it lists a
@@ -234,16 +237,16 @@ A dependency pin bump in devkit takes only a release published at least 24
 hours before the bump's commit (the cutoff), so a compromised release is
 likelier to be caught and withdrawn before it ships: a plugin or tool version in
 `java/parent/pom.xml`, `quarkus.platform.version` in `java/quarkus/pom.xml`,
-`vaadin.version` and `vaadin.node.version` in `java/vaadin/pom.xml`, the Maven
-`scripts/lib/pinned_maven.sh` pins, gitleaks
-in `scripts/secrets.sh`, a closure in `markdown/` or `jscpd/`, an action's
-commit in `.gitea/workflows/`, and a fixture's `junit.version`,
-`assertj.version` or `uv.lock` in `tests/fixtures/`. A release staged and
-voted on before it reaches Maven Central, as Apache's are, is published when it
+`vaadin.version` and `vaadin.node.version` in `java/vaadin/pom.xml`,
+maven-help-plugin and maven-dependency-plugin in
+`scripts/java/check_frontend_deps.py`, the Maven `scripts/lib/pinned_maven.sh`
+pins, gitleaks in `scripts/secrets.sh`, a closure in `markdown/` or `jscpd/`, an
+action's commit in `.gitea/workflows/`, and a fixture's `junit.version`,
+`assertj.version` or `uv.lock` in `tests/fixtures/`. A release staged and voted
+on before it reaches Maven Central, as Apache's are, is published when it
 reaches Central, not when its files were uploaded for the vote or when the vote
-passed: Central's `maven-metadata.xml` `lastUpdated` gives that time while it
-is the last version deployed, and an upper bound once a later deploy has moved
-it.
+passed: Central's `maven-metadata.xml` `lastUpdated` gives that time while it is
+the last version deployed, and an upper bound once a later deploy has moved it.
 `quarkus.platform.version` stays on a Quarkus LTS line, so a consumer's Quarkus
 moves only between LTS releases: a bump takes that line's newest release, and
 moving to the next LTS line is a change of its own. A closure's lockfile is
@@ -307,10 +310,10 @@ below it; the tag is `v` + that version, and `tests/run.sh` tags the tree
 under test under the same name.
 A release whose `devkitw` changed since the previous release has raised its
 `# devkitw revision` line.
-Before tagging, review every parent POM's pins against
-the repositories `DEVKIT_MAVEN_MIRROR` lists, devkit's default list when it is
-unset, empty or blank, with `make check-versions` (advisory, needs the
-network; `make check` runs it too).
+Before tagging, review the pins of every parent POM and of
+`check_frontend_deps.py` against the repositories `DEVKIT_MAVEN_MIRROR` lists,
+devkit's default list when it is unset, empty or blank, with
+`make check-versions` (advisory, needs the network; `make check` runs it too).
 
 Run `make audit` as well; unlike that check, it must pass: a release ships
 its closures to every consumer that bumps to it, so a failing advisory is
@@ -461,6 +464,44 @@ If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
 ### Upgrading from v0.13.x
+
+The Vaadin parent now installs the frontend with pnpm rather than npm: its new
+property `vaadin.pnpm.enable` defaults to `true` and reaches the production
+build, the Quarkus build step, dev mode and the tests' JVMs alike.
+`check_frontend_deps` reads the property and checks `pnpm-lock.yaml` and the
+`overrides` of `pnpm-workspace.yaml`, where it used to pass a pnpm project
+without reading its lockfile. A project whose frontend module inherits the
+Vaadin parent does one of two things with the bump. Until then `make lint` and
+`make install` fail while its frontend directory holds a `package-lock.json`,
+and a build that installs the frontend's packages deletes that file and fails.
+
+- To stay on npm, set `<vaadin.pnpm.enable>false</vaadin.pnpm.enable>` in the
+  frontend module's `<properties>`.
+- To move to pnpm, commit the bump, then follow the contract's
+  [Vaadin parent](docs/contract.md#vaadin-parent) section, which has the command
+  that writes the pnpm files. Scripts, CI caches and container builds that name
+  `package-lock.json` or run `npm ci` in that directory move to the pnpm files
+  too.
+
+A frontend module that does not inherit the Vaadin parent and turns pnpm on
+itself (`vaadin.build.pnpm-enable`, or `<pnpmEnable>` in its
+vaadin-maven-plugin) also defines `<vaadin.pnpm.enable>true</vaadin.pnpm.enable>`
+in its `<properties>`: without it the check takes the module for an npm one and
+fails on its `pnpm-lock.yaml`. It passes the property to the tests' JVMs as the
+Vaadin parent does, or a `@QuarkusTest` can delete that lockfile.
+
+A project already on pnpm removes from `pnpm-workspace.yaml` the settings the
+check now refuses; the [contract](docs/contract.md) ("Scripts") lists them,
+and says which `overrides` of an `@vaadin/*` or listed package pass. A project
+whose only `pnpm-workspace.yaml` is in a directory above the frontend's gives
+the frontend directory one of its own.
+
+Vaadin fetches its own pnpm through npx, so the frontend build needs none
+installed. `make audit` does: dependency-check runs `pnpm audit` on a
+`pnpm-lock.yaml`, so install `pnpm` where `make audit` runs. A project that
+already set `vaadin.build.pnpm-enable` or `vaadin.pnpm.enable` in the
+quarkus-maven-plugin's `<systemProperties>` deletes them there once its module
+inherits the Vaadin parent.
 
 `make audit` (Maven) no longer shows what `.env.build` writes to stderr, since
 the shell's message for a malformed line could quote the NVD key. A file that

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- devkit's Vaadin parent POM: devkit's Quarkus parent plus what every Vaadin UI module shares:
      the Vaadin version and BOM, the Quarkus extension, the frontend build of the production
-     profile, the Node settings of the Quarkus build and dev mode, and the lint and static-analysis
-     relaxations Vaadin components need (-Xlint:-serial, -Xlint:-this-escape, and through the hooks
+     profile, the Node and package manager settings of the Quarkus build and dev mode, the package
+     manager of the tests' JVMs, and the lint and static-analysis relaxations Vaadin components
+     need (-Xlint:-serial, -Xlint:-this-escape, and through the hooks
      of devkit's parent POM a SpotBugs filter and a PMD ruleset). A Vaadin UI module declares it as
      its <parent> with <relativePath>.devkit/java/vaadin/pom.xml</relativePath> (the path from that
      pom's directory), so Maven reads it through the link devkitw creates. It is published to no
@@ -37,6 +38,8 @@
     <!-- Defaults a module overrides in its own <properties>. -->
     <vaadin.require.home.node>true</vaadin.require.home.node>
     <vaadin.ci.build>true</vaadin.ci.build>
+    <!-- The package manager: pnpm, or npm at false. check_frontend_deps reads it and the lockfile it names. -->
+    <vaadin.pnpm.enable>true</vaadin.pnpm.enable>
     <!-- The hooks of devkit's parent POM, not override points for a module: the SpotBugs filter
          devkit.spotbugs.filters appends (java/config/spotbugs-vaadin.xml) and the PMD ruleset
          the PMD gate reads (java/config/pmd-ruleset-vaadin.xml). -->
@@ -65,6 +68,30 @@
   </dependencies>
 
   <build>
+    <pluginManagement>
+      <plugins>
+        <!-- A @QuarkusTest starts Vaadin's dev mode in the tests' JVM, which the quarkus-maven-plugin's
+             <systemProperties> do not reach: left on npm, its dev bundle build deletes pnpm-lock.yaml. -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <configuration>
+            <systemPropertyVariables>
+              <vaadin.pnpm.enable>${vaadin.pnpm.enable}</vaadin.pnpm.enable>
+            </systemPropertyVariables>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-failsafe-plugin</artifactId>
+          <configuration>
+            <systemPropertyVariables>
+              <vaadin.pnpm.enable>${vaadin.pnpm.enable}</vaadin.pnpm.enable>
+            </systemPropertyVariables>
+          </configuration>
+        </plugin>
+      </plugins>
+    </pluginManagement>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -86,8 +113,10 @@
             <vaadin.build.node-version>${vaadin.node.version}</vaadin.build.node-version>
             <vaadin.build.require-home-node-exec>${vaadin.require.home.node}</vaadin.build.require-home-node-exec>
             <vaadin.build.ci-build>${vaadin.ci.build}</vaadin.build.ci-build>
+            <vaadin.build.pnpm-enable>${vaadin.pnpm.enable}</vaadin.build.pnpm-enable>
             <vaadin.node.version>${vaadin.node.version}</vaadin.node.version>
             <vaadin.require.home.node>${vaadin.require.home.node}</vaadin.require.home.node>
+            <vaadin.pnpm.enable>${vaadin.pnpm.enable}</vaadin.pnpm.enable>
           </systemProperties>
         </configuration>
       </plugin>

@@ -2,7 +2,7 @@
 <!-- A module that inherits devkit's Vaadin parent directly, not the root: it inherits nothing from the
      root pom, so what it needs of it (revision, the compiler release, JUnit, the Checkstyle
      suppressions) is restated. Packaging quarkus, so the Quarkus build step runs and its deployment
-     closure is resolved; the frontend build (Node, npm) belongs to the production profile and does
+     closure is resolved; the frontend build (Node, pnpm) belongs to the production profile and does
      not run. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

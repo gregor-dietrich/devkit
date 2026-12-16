@@ -25,15 +25,14 @@ $(error GATES must be tree or release, not '$(GATES)')
 endif
 
 .PHONY: audit check-versions maven-checksums test
-# The working tree's script over its parent POMs, whichever GATES: the report is advisory, so it
-# gates nothing a release's copy should, and the pins are this change's.
+# The working tree's script over its own pins, whichever GATES: the report is advisory, so it gates
+# nothing a release's copy should, and the pins are this change's.
 check: check-versions
 # The working tree's hooks.sh, whichever GATES: `make hooks` installs from it,
 # so the pinned copy would call those hooks stale, and the check is advisory.
 check-hooks: DEVKIT := $(CURDIR)
-check-versions: ## report newer releases of every parent POM's version pins (advisory, needs the network)
-	@. scripts/lib/python.sh && python3_floor || exit; rc=0; for pom in java/*/pom.xml; do \
-		echo "== $${pom%/pom.xml}"; PROJECT_ROOT=$${pom%/pom.xml} python3 -I scripts/java/version_check.py || rc=1; done; exit $$rc
+check-versions: ## report newer releases of the version pins of every parent POM and of check_frontend_deps.py (advisory, needs the network)
+	@scripts/check_versions.sh
 
 # The working tree's closures, whichever GATES: their lockfiles are this change's.
 audit: ## audit the markdown and jscpd closures with npm audit (needs the network)

@@ -47,7 +47,7 @@ run_case() {
   local label=$1 frontend=$2 modules=$3 only=$4 module path
   local proj=$work/$label
   local gone=("$frontend/node_modules" "$frontend/src/main/frontend/generated")
-  local kept=("$frontend/package.json" "$frontend/package-lock.json" "$frontend/src/main/frontend/index.html" pom.xml)
+  local kept=("$frontend/package.json" "$frontend/package-lock.json" "$frontend/pnpm-lock.yaml" "$frontend/pnpm-workspace.yaml" "$frontend/src/main/frontend/index.html" pom.xml)
   for module in ${modules:-.}; do
     if [[ -z $only || $module == "$only" ]]; then gone+=("$module/logs"); else kept+=("$module/logs"); fi
   done

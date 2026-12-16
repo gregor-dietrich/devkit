@@ -44,7 +44,7 @@ edit 's|<artifactId>quarkus-maven-plugin<|<artifactId>quarkus-maven-plugin-renam
 expect "a POM without quarkus-maven-plugin fails naming the count" 1 "0 quarkus-maven-plugin declarations"
 
 reset
-edit '/<systemProperties>/,/<\/systemProperties>/{/<vaadin\.node\.version>/d;/<vaadin\.require\.home\.node>/d;}'
+edit '/<systemProperties>/,/<\/systemProperties>/{/<vaadin\.node\.version>/d;/<vaadin\.require\.home\.node>/d;/<vaadin\.pnpm\.enable>/d;}'
 expect "a POM whose keys are all vaadin.build.* fails instead of passing" 1 "sets no key outside vaadin.build."
 
 reset

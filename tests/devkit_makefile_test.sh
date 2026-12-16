@@ -9,7 +9,9 @@
 # message; an explicit GATES=release is honoured and an unknown GATES fails.
 # check-versions really runs, over a stub python3 and two empty parent POMs:
 # it visits every parent though one fails, fails when the Python floor is not
-# met before visiting any, and does so even with rc=0 in the environment.
+# met before visiting any, and does so even with rc=0 in the environment. It
+# then visits a POM holding the plugins the real check_frontend_deps.py pins,
+# and fails when that visit fails or the script does not pin both.
 # check-hooks runs the working tree's scripts/hooks.sh, which `make hooks`
 # installs from, with DEVKIT set to the tree in its environment, in release
 # mode too, while check-devkit still compares against the stub. Prints
@@ -32,16 +34,18 @@ printf '#!/usr/bin/env bash\necho called >>%q\necho %q\n' "$called" "$work/stub"
 chmod +x "$proj/devkitw"
 
 mkdir -p "$proj/scripts/lib" "$proj/scripts/java" "$proj/java/a" "$proj/java/b" "$work/bin"
-ln -s "$root/scripts/lib/python.sh" "$proj/scripts/lib/python.sh"
+ln -s "$root/scripts/lib/python.sh" "$root/scripts/lib/tree.sh" "$proj/scripts/lib/"
+cp "$root/scripts/check_versions.sh" "$proj/scripts/"
+cp "$root/scripts/java/check_frontend_deps.py" "$proj/scripts/java/"
 : >"$proj/scripts/java/version_check.py"
 : >"$proj/java/a/pom.xml"
 : >"$proj/java/b/pom.xml"
-# The stub python3: -c is the floor probe, anything else a helper run.
+# The stub python3: -c is the floor probe, anything else a helper run, which prints the POM it is given.
 cat >"$work/bin/python3" <<'STUB'
 #!/usr/bin/env bash
 for a in "$@"; do [[ $a == -c ]] && exit "${STUB_FLOOR:-0}"; done
-[[ -n ${STUB_FAIL:-} && $PROJECT_ROOT == "$STUB_FAIL" ]] && exit 1
-echo "checked $PROJECT_ROOT"
+[[ -n ${STUB_FAIL:-} && $PROJECT_ROOT == $STUB_FAIL ]] && exit 1 # STUB_FAIL is a pattern
+echo "checked $PROJECT_ROOT $(<"$PROJECT_ROOT/pom.xml")"
 STUB
 chmod +x "$work/bin/python3"
 # Stub hooks.sh copies, the tree's and the pin's, each naming itself.
@@ -115,6 +119,17 @@ run_real
 verdict "check-versions passes and visits both parents" "$( ((rc == 0)) && has '== java/a' && has '== java/b' && has 'checked java/a' && has 'checked java/b' && echo ok || echo no)"
 run_real STUB_FAIL=java/a
 verdict "check-versions fails but still visits the parent after a failing one" "$( ((rc != 0)) && has 'checked java/b' && echo ok || echo no)"
+verdict "check-versions still visits the frontend check's plugins after a failing parent" "$(has '<artifactId>maven-help-plugin</artifactId><version>' && echo ok || echo no)"
+run_real
+for plugin in help dependency; do
+  pin=$(sed -nE "s/.*\"org\.apache\.maven\.plugins:maven-$plugin-plugin:([0-9.]+):.*/\1/p" "$root/scripts/java/check_frontend_deps.py")
+  verdict "check-versions checks maven-$plugin-plugin at the version check_frontend_deps.py pins" "$([[ -n $pin ]] && has "<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-$plugin-plugin</artifactId><version>$pin</version></plugin>" && echo ok || echo no)"
+done
+run_real STUB_FAIL='/*'
+verdict "check-versions fails when only the visit to the frontend check's plugins does" "$( ((rc != 0)) && has 'checked java/a' && has 'checked java/b' && echo ok || echo no)"
+sed -i.orig '/^HELP_EVALUATE = /d' "$proj/scripts/java/check_frontend_deps.py"
+run_real
+verdict "check-versions fails when check_frontend_deps.py does not pin both plugins" "$( ((rc != 0)) && has 'does not pin exactly HELP_EVALUATE and DEPENDENCY_GET' && echo ok || echo no)"
 run_real STUB_FLOOR=1
 verdict "check-versions fails below the Python floor before any parent" "$( ((rc != 0)) && ! has '== java/' && echo ok || echo no)"
 run_real STUB_FLOOR=1 rc=0

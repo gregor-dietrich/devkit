@@ -404,9 +404,9 @@ include .devkit/make/python-uv.mk
   `MODULES` lists the workspace member directories as `uv.lock` records
   them (e.g. `packages/core`), and `make check` fails when they differ.
   For Maven, `FRONTEND_DIR` is the directory holding the Vaadin frontend
-  (its `pom.xml`, `package.json` and, when committed, `package-lock.json`):
-  one of `MODULES`, or
-  `.` in a monolith whose frontend is the project root; empty when there is
+  (its `pom.xml`, `package.json` and, when committed, `pnpm-lock.yaml` and
+  `pnpm-workspace.yaml`, or `package-lock.json` under npm): one of `MODULES`,
+  or `.` in a monolith whose frontend is the project root; empty when there is
   none. `make check` fails on any other value.
 - `ONLY` is read through `scripts/lib/select_modules.sh`, never parsed by
   hand. It normalizes each entry to its `MODULES` spelling (`./<dir>`,
@@ -416,28 +416,66 @@ include .devkit/make/python-uv.mk
   `ONLY`, `SELECTED` and `FRONTEND_SELECTED`. A consumer's own scripts that
   act on `ONLY` source it the same way.
 - `check_frontend_deps.py` reads the project's npm minimums from
-  `[frontend.min-pins]` in `$PROJECT_ROOT/devkit.toml`: each
-  `"<package>" = "<x.y.z>"` requires a stable version at or above it in
-  `package.json` and, when the project commits one, in `package-lock.json`.
-  It fails when the table is absent, when a minimum is not a stable
-  `x.y.z`, and on any other key under `[frontend]`; an empty table checks
-  nothing. devkit itself names no package. It also checks every `@vaadin/*`
-  version in `package.json` and `package-lock.json` against the Vaadin
-  release's manifests (the core manifest, gaps filled from the dev bundle);
-  for that it asks Maven (`MVN_CMD`, which `scripts/lib/get_maven.sh`
-  exports, with the keys of [Plugin checksums](#plugin-checksums)) for the
-  local repository and the frontend module's `vaadin.version` and resolves
-  the dev bundle. It fails without `MVN_CMD`. It verifies the SHA-256 of the
-  two jars it reads (`vaadin-core-internal` and the dev bundle) against the
-  `java/checksums/checksums.sha256` of the devkit tree it runs from, before
-  parsing them, and fails on a mismatch. The file lists them only at the
-  `vaadin.version` devkit's Vaadin parent pins, so any other version fails
-  wherever it is set.
-- A Maven project's `make clean` runs `mvn clean` on the selection, then
-  removes each selected module's `logs` and, when the frontend is selected,
+  `[frontend.min-pins]` in `$PROJECT_ROOT/devkit.toml`. Each
+  `"<package>" = "<x.y.z>"` requires the project to declare the package, the
+  lockfile, when there is one, to hold it, and every version of it in those
+  files to be stable and at or above the minimum. It fails when the table is
+  absent, when a minimum is not a stable `x.y.z`, and on any other key under
+  `[frontend]`; an empty table checks nothing. devkit itself names no package.
+  It also checks every `@vaadin/*` version in those files against the Vaadin
+  release's manifests (the core manifest, gaps filled from the dev bundle).
+  - The frontend module's `vaadin.pnpm.enable`, which it asks Maven for, says
+    which files those are. At `true`, a version is declared in `package.json`
+    or in the `overrides` of `pnpm-workspace.yaml`, and the lockfile is
+    `pnpm-lock.yaml`. Otherwise, also when nothing defines the property, they
+    are `package.json` and `package-lock.json`, and a `pnpm-workspace.yaml` is
+    not read. The other package manager's lockfile fails the check: that
+    build ignores and deletes it. A module off the Vaadin parent that turns
+    pnpm on another way defines the property as well.
+  - It asks Maven (`MVN_CMD`, which `scripts/lib/get_maven.sh` exports, with
+    the keys of [Plugin checksums](#plugin-checksums)) also for the local
+    repository and the frontend module's `vaadin.version`, and resolves the dev
+    bundle. It fails without `MVN_CMD`. It verifies the SHA-256 of the two jars
+    it reads (`vaadin-core-internal` and the dev bundle) against the
+    `java/checksums/checksums.sha256` of the devkit tree it runs from, before
+    parsing them, and fails on a mismatch. The file lists them only at the
+    `vaadin.version` devkit's Vaadin parent pins, so any other version fails
+    wherever it is set.
+  - It reads the two pnpm files with a reader of its own, which takes the shapes
+    pnpm and Vaadin write (lockfile version 9.0) and fails, naming the line,
+    on any other in the parts that decide what pnpm installs. It does not
+    interpret the other sections, but every line of them must close the quotes
+    and brackets it opens. Write a hand-edited `overrides` block as one
+    `<key>: <version>` per line.
+  - An `@vaadin/*` or listed package that `pnpm-lock.yaml` resolves to another
+    package (an alias), a link or a patched copy (`patchedDependencies`) fails
+    as a wrong version. Its entry in `overrides` is an exact version, a
+    reference to `package.json` as Vaadin writes it (`$<the same package>`) or,
+    when the project commits a `pnpm-lock.yaml`, a range, as
+    `pnpm audit --fix` writes one: the lockfile then holds the version that
+    counts. A range is no declaration of a listed package. Any other value
+    fails.
+  - These settings in `pnpm-workspace.yaml` fail the check, since they make
+    pnpm use another lockfile or skip its own checks: `gitBranchLockfile`,
+    `mergeGitBranchLockfiles`, `lockfileDir`, `trustLockfile`,
+    `excludeLinksFromLockfile`, `cacheDir`, `storeDir`, `configDependencies`
+    and `pnpmfile`. So does a `pnpm-workspace.yaml` in a directory above
+    `FRONTEND_DIR`, up to the project root, when `FRONTEND_DIR` has none.
+  - Accepted: it checks names and versions, not where a package comes from. A
+    `.pnpmfile.cjs`, which runs during the install, a registry set in `.npmrc`
+    or `pnpm-workspace.yaml`, a pnpm setting the list above lacks, and a
+    `<pnpmEnable>` in the project's own vaadin-maven-plugin configuration are
+    left to whoever reviews those files, and so are `catalog:` versions in a
+    project that commits no lockfile.
+  - Accepted: it does not know bun, which Vaadin also supports
+    (`vaadin.bun.enable`), so a project on bun passes with its lockfile unread;
+    no devkit parent sets that property.
+- A Maven project's `make clean` runs `mvn clean` on the selection, then removes
+  each selected module's `logs` and, when the frontend is selected,
   `FRONTEND_DIR`'s `node_modules` and `src/main/frontend/generated`. devkit
-  never removes `package.json` or `package-lock.json`; what a clean goal
-  bound in the project's own POM removes is the project's.
+  never removes `package.json`, `package-lock.json`, `pnpm-lock.yaml` or
+  `pnpm-workspace.yaml`; what a clean goal bound in the project's own POM
+  removes is the project's.
 - A Maven project's `make coverage` runs `mvn verify` on the selection with
   the integration tests on, under `--fail-at-end`, and fails, naming the
   classes, even when Maven passes, on a failing or erroring test that a
@@ -516,6 +554,9 @@ include .devkit/make/python-uv.mk
     `make audit` was relying on that audit; a project on Yarn v1 moves to a
     lockfile dependency-check audits (Yarn 2 or later, pnpm, npm) to have its
     JavaScript dependencies checked.
+  - dependency-check audits a `pnpm-lock.yaml` by running `pnpm audit`, so a
+    project that commits one needs `pnpm` on `PATH` for `make audit`, which
+    otherwise fails; Vaadin's own frontend build does not.
   - A run of the plugin outside `make audit` reads neither `.env.build` nor
     the root file unless told to.
 
@@ -1773,6 +1814,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `skipITs` | `true`; a module that opts its integration tests in sets `<skipITs>false</skipITs>` in its own maven-failsafe-plugin `<configuration>`, which a `-DskipITs=true` in `MAVEN_ARGS` or `.mvn/maven.config` does not beat, as it beats a property |
   | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build and dev mode require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
   | `vaadin.ci.build` | `true`; Vaadin parent only: Vaadin's `ci-build` for the Quarkus build step (see [Vaadin parent](#vaadin-parent)) |
+  | `vaadin.pnpm.enable` | `true`; Vaadin parent only: whether the Vaadin build and dev mode install with pnpm rather than npm, and which lockfile `check_frontend_deps.py` reads (see [Vaadin parent](#vaadin-parent)) |
   | `jvm.args` | empty; Quarkus parent only: Quarkus' own property, appended, space-separated, to the quarkus-maven-plugin's `<jvmArgs>` after the shared ones (see [Quarkus parent](#quarkus-parent)) |
   | `devkit.maven.range` | `[3.9.9,)`; the enforcer's Maven range for a bare or IDE build, which the pinned Maven under make meets at the default; an override is the project's call, lowering it at its own risk (Maven 3.9.8 built Quarkus projects that failed at runtime), and must still admit the pinned Maven |
   | `nullaway.annotated.packages` | `${project.groupId}`; package names, comma-separated, without whitespace; must name a package holding a module's main sources, or `parent_check` fails ([Parent POM](#parent-pom)) |
@@ -2503,10 +2545,15 @@ applies to a project that inherits it. It adds:
   build installs), the import of `com.vaadin:vaadin-bom` at `vaadin.version`,
   so a Vaadin artifact is declared without a `<version>`, and
   `com.vaadin:vaadin-quarkus-extension` as a dependency.
-- The overridable defaults `vaadin.require.home.node` and `vaadin.ci.build`
-  (Parent POM), and the quarkus-maven-plugin `<systemProperties>` that hand
-  the Node settings to the Quarkus build step (`vaadin.build.*`) and to dev
-  mode's dev server (`vaadin.*`).
+- The overridable defaults `vaadin.require.home.node`, `vaadin.ci.build` and
+  `vaadin.pnpm.enable` (Parent POM), and the quarkus-maven-plugin
+  `<systemProperties>` that hand the Node and package manager settings to the
+  Quarkus build step (`vaadin.build.*`) and to dev mode's dev server
+  (`vaadin.*`). `vaadin.pnpm.enable` also reaches the tests' JVMs, through
+  surefire's and failsafe's `<systemPropertyVariables>`: a `@QuarkusTest`
+  starts Vaadin's dev mode. A module that stays on npm sets it to `false` in
+  its `<properties>`, never on one command line: a Vaadin build deletes the
+  other package manager's lockfile.
 - The `production` profile, with `com.vaadin:vaadin-maven-plugin` at
   `vaadin.version` and its execution `vaadin-frontend`, which runs
   `prepare-frontend` and `build-frontend` at `compile`.
@@ -2529,6 +2576,25 @@ applies to a project that inherits it. It adds:
   (`target/devkit/pmd-ruleset-vaadin.xml` in a single-module application), e.g.
   `ui/target/devkit/pmd-ruleset-vaadin.xml` for the `MODULES` entry `ui`, not
   `pmd-ruleset.xml` (Parent POM).
+
+To write the pnpm files of the frontend module, for a project that moves to
+pnpm or for a new `vaadin.version`, commit what is open, the devkit bump
+included, run `make check` so that `.devkit` resolves to the pin, then run from
+the project root, with a Maven that `devkit.maven.range` admits:
+
+```sh
+mvn -Pproduction compile -Dvaadin.ci.build=false \
+  -Dvaadin.force.production.build=true \
+  -Dvaadin.clean.build.frontend.files=false
+```
+
+The first flag lets the build change the lockfile, the second makes it build
+the frontend even when it finds a bundle it could reuse, and the third keeps
+it from deleting the new files again. The third also leaves generated files a
+project may not keep, such as `.npmrc`, `vite.generated.ts` and
+`tsconfig.json`. Commit `pnpm-lock.yaml`, `pnpm-workspace.yaml` and the changed
+`package.json` in the frontend directory, remove a `package-lock.json` that is
+still there, and drop what else is new and was not committed before.
 
 The effective `vaadin.version` is the parent's, and `check_frontend_deps.py`
 reads it from the frontend module (Scripts). It compares the `@vaadin/*`
@@ -2666,7 +2732,8 @@ repository, fails the build with
 - A plain `mvn` outside the targets is not checked, and neither is anything
   downloaded outside Maven (dependency-check's vulnerability data,
   `-Dnative`'s native-image toolchain or builder image, and a Vaadin module's
-  Node at `vaadin.node.version` with the npm packages its frontend build
+  Node at `vaadin.node.version`, the pnpm that Vaadin runs through npx, at a
+  version of its own choice, and the npm packages its frontend build
   installs). At the
   parent's `eclipse-formatter.version` and `spotless-plugin.version`, once
   `make maven-checksums` has recorded them (devkit's java tests fail when it
@@ -2687,17 +2754,16 @@ repository, fails the build with
   (`org/apache/maven/apache-maven/<version>/apache-maven-<version>-bin.tar.gz`)
   and is recorded under that Maven, so the default lifecycle plugins it
   binds are checked.
-- The file is devkit's, regenerated by `make maven-checksums` in devkit
-  when a plugin version in a parent POM, `eclipse-formatter.version`,
-  `quarkus.platform.version`, `vaadin.version`, or the pinned Maven,
-  changes; devkit's shell tests fail otherwise, but only for the top-level
-  jar of every
-  plugin, plugin dependency and annotation processor the parents pin,
-  every imported BOM's `.pom` and the build extension jars, for
-  the two plugins of `check_frontend_deps.py` and the two Vaadin jars it
-  reads, and for the pinned Maven; they also fail when it lists a
-  per-platform native for fewer platforms than devkit supports, or lists
-  none. It is no consumer's to edit.
+- The file is devkit's, regenerated by `make maven-checksums` in devkit when a
+  plugin version in a parent POM, `eclipse-formatter.version`,
+  `quarkus.platform.version`, `vaadin.version`, a plugin
+  `check_frontend_deps.py` pins, or the pinned Maven changes; devkit's shell
+  tests fail otherwise, but only for the top-level jar of every plugin, plugin
+  dependency and annotation processor the parents pin, every imported BOM's
+  `.pom` and the build extension jars, for the two plugins of
+  `check_frontend_deps.py` and the two Vaadin jars it reads, and for the pinned
+  Maven; they also fail when it lists a per-platform native for fewer platforms
+  than devkit supports, or lists none. It is no consumer's to edit.
 
 ## uv projects
 

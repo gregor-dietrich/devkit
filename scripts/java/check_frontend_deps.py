@@ -2,7 +2,18 @@
 """Verify committed frontend deps against the project's minimums and Vaadin's own version manifests.
 
 Meant to run under make (lint.sh, install.sh), which sets MVN_CMD: the check asks that Maven for
-the local repository and the frontend module's vaadin.version, and resolves the dev bundle with it.
+the local repository, the frontend module's vaadin.version and its vaadin.pnpm.enable, and resolves
+the dev bundle with it. vaadin.pnpm.enable decides which files it reads beside package.json: at true
+(pnpm) pnpm-lock.yaml and pnpm-workspace.yaml's overrides, at false or undefined (npm)
+package-lock.json. The other manager's lockfile fails.
+
+The standard library has no YAML parser, so two strict readers take the shapes pnpm writes. They
+read the dependency versions of pnpm-lock.yaml and the overrides of pnpm-workspace.yaml, and refuse
+what makes pnpm install something else than what they read: another document layout, a lockfile
+field that changes a version, a setting that moves or skips the lockfile. The content of their other
+sections is not interpreted, but every line of both files must close its quotes and brackets, as a
+YAML parser would otherwise continue a scalar across lines they have already skipped.
+
 It reads two jars from that repository, vaadin-core-internal and the dev bundle, and trusts neither
 by path: each must have the SHA-256 java/checksums/checksums.sha256 of the devkit tree this file
 sits in lists for it, and is parsed from the bytes that were hashed. A jar the file does not list
@@ -20,17 +31,18 @@ import tomllib
 import zipfile
 import zlib
 from pathlib import Path
-from typing import Any, Dict, List, NoReturn, Optional, Set, Tuple, cast
+from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, NoReturn, Optional, Set, Tuple, cast
 
 # Repo root is the consuming project: $PROJECT_ROOT, which devkit's make includes
 # export to every recipe, else the current working directory.
 REPO_ROOT: Path = Path(os.environ.get("PROJECT_ROOT", ".")).resolve()
 
-# Directory holding package.json, package-lock.json and the pom whose effective
-# vaadin.version Maven reports. Single-module projects leave this at the repo root;
-# multi-module ones pass the Vaadin module (e.g. "gui") as the first argument. Keeping
-# the path a parameter is what lets one copy of this file serve both layouts.
+# Directory holding package.json, package-lock.json or pnpm-lock.yaml and pnpm-workspace.yaml, and the
+# pom whose effective vaadin.version and vaadin.pnpm.enable Maven reports. Single-module projects leave
+# this at the repo root; multi-module ones pass the Vaadin module (e.g. "gui") as the first argument.
+# Keeping the path a parameter is what lets one copy of this file serve both layouts.
 FRONTEND_DIR: Path = REPO_ROOT / (sys.argv[1] if len(sys.argv) > 1 else ".")
+FRONTEND_POM: Path = FRONTEND_DIR / "pom.xml"
 
 # A concrete dotted version (e.g. "25.2.0"); excludes npm "$ref" overrides and "$var".
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+")
@@ -39,6 +51,49 @@ SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+")
 # and may lack the fix, but parse_version() would rank it at or above the minimum. A validator:
 # .fullmatch, as a $ anchor also matches before a trailing newline.
 STABLE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+
+# The pnpm-lock.yaml and pnpm-workspace.yaml readers' grammar.
+LOCK_VERSION_LINE = "lockfileVersion: '9.0'"
+# A top-level key of either file, plain and of the shape pnpm writes; parse_line reads the rest.
+TOP_KEY = re.compile(r"([A-Za-z][A-Za-z0-9]*):(?: |$)")
+COLUMN_0 = "expected a blank line, a comment, --- or a top-level key"
+# The lines parse_line reads: a quoted scalar closed on its line, a plain scalar's first character, the
+# end of a plain key or scalar (a colon followed by a space or the end, or " #"), a block scalar header
+# and a comment after a value.
+SINGLE_QUOTED = r"'(?:[^']|'')*'"
+DOUBLE_QUOTED = r'"(?:[^"\\]|\\.)*"'
+QUOTED = re.compile(f"{SINGLE_QUOTED}|{DOUBLE_QUOTED}")
+INDICATORS = "-?:,[]{}#&*!|>'\"%@`"
+PLAIN_END = re.compile(r" #|:(?: |$)")
+BLOCK_HEADER = re.compile(r"[|>][1-9]?[+-]?")
+COMMENT = re.compile(r" +#.*")
+# Fields pnpm writes at four spaces below an entry or importer, by section (packages: also "version" on
+# an entry whose key's version holds a colon: a URL, git or file one), and those that hold dependencies.
+LOCK_FIELDS: Dict[str, FrozenSet[str]] = {
+    "packages": frozenset(
+        "resolution engines cpu os libc hasBin deprecated peerDependencies peerDependenciesMeta "
+        "bundledDependencies".split()
+    ),
+    "snapshots": frozenset("dependencies optionalDependencies transitivePeerDependencies optional".split()),
+    "importers": frozenset(
+        "dependencies devDependencies optionalDependencies dependenciesMeta publishDirectory linkDirectory "
+        "configDependencies packageManagerDependencies".split()
+    ),
+}
+DEPENDENCY_FIELDS = frozenset(
+    "dependencies devDependencies optionalDependencies configDependencies packageManagerDependencies".split()
+)
+# Settings of pnpm-workspace.yaml that make pnpm use another lockfile or skip its checks.
+REFUSED_SETTINGS = frozenset(
+    "gitBranchLockfile mergeGitBranchLockfiles lockfileDir trustLockfile excludeLinksFromLockfile "
+    "cacheDir storeDir configDependencies pnpmfile".split()
+)
+# pnpm's separator between a selector's parent and child: a ">" not preceded by a space, "|" or "@".
+OVERRIDE_SEPARATOR = re.compile(r"(?<=[^ |@])>")
+OVERRIDE_ENTRY = "expected an overrides entry 'key': value at one indentation"
+# A semver range, as pnpm audit --fix writes one: a digit, or comparators, "v" and spaces before the first,
+# but no exact version, prereleases included.
+RANGE = re.compile(r"(?![0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$)[\^~<>=v ]*[0-9][^:/@]*")
 
 # Location of the core versions manifest inside vaadin-core-internal, newest layout first:
 # Vaadin 25.3 moved it from the jar root into META-INF/VAADIN/versions/.
@@ -72,7 +127,8 @@ CORE_JAR_LINE = re.compile(r"com/vaadin/vaadin-core-internal/([^/]+)/vaadin-core
 
 # Remedy printed when a @vaadin/* component has drifted off its manifest version.
 REGEN_HINT = (
-    "Regenerate the committed frontend files at the pinned Vaadin version (a Vaadin build-frontend run), "
+    "Regenerate the committed frontend files at the pinned Vaadin version "
+    '(.devkit/docs/contract.md, "Vaadin parent", has the command), '
     "or pin a devkit release whose Vaadin parent carries the version they were generated from."
 )
 
@@ -140,11 +196,22 @@ def maven_evaluate(expression: str, *args: str) -> str:
 
 def read_vaadin_version() -> str:
     """Return the frontend module's effective vaadin.version as Maven reports it."""
-    pom = FRONTEND_DIR / "pom.xml"
-    version = maven_evaluate("vaadin.version", "-f", str(pom))
+    version = maven_evaluate("vaadin.version", "-f", str(FRONTEND_POM))
     if not STABLE.fullmatch(version):
-        raise ValueError(f'Maven reports vaadin.version as "{version}" for {pom}, not an x.y.z version.')
+        raise ValueError(f'Maven reports vaadin.version as "{version}" for {FRONTEND_POM}, not an x.y.z version.')
     return version
+
+
+def read_pnpm_enabled() -> bool:
+    """Return whether the frontend module's effective vaadin.pnpm.enable is true, as Maven reports it.
+
+    Maven prints "null object or invalid expression" for a property no pom defines: Vaadin's own
+    default, npm.
+    """
+    value = maven_evaluate("vaadin.pnpm.enable", "-f", str(FRONTEND_POM))
+    if value not in ("true", "false", "null object or invalid expression"):
+        raise ValueError(f'Maven reports vaadin.pnpm.enable as "{value}" for {FRONTEND_POM}, not true or false.')
+    return value == "true"
 
 
 def maven_local_repo() -> Path:
@@ -162,6 +229,425 @@ def load_json(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError both subclass it
         raise ValueError(f"{path} is not valid JSON: {exc}") from exc
+
+
+def read_lines(path: Path) -> List[str]:
+    """Read a YAML file as UTF-8 text, split on "\\n" and "\\r\\n" only.
+
+    str.splitlines() also splits at U+2028, U+0085 and others, where a YAML parser would not. A lone
+    "\\r" fails: it ends a line for a YAML parser, but not where pnpm looks for "---".
+    """
+    try:
+        text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path} is not valid UTF-8: {exc}") from exc
+    if "\r" in text:
+        raise ValueError(f"{path} holds a carriage return without a newline after it.")
+    return text.split("\n")
+
+
+def yaml_error(path: Path, number: int, line: str, expected: str) -> ValueError:
+    """Name the file, line number and line the strict readers cannot place, and what they expect."""
+    return ValueError(f"{path}:{number}: {expected}: {line!r}")
+
+
+class LineError(ValueError):
+    """A line the strict readers cannot place; the message says what they expect."""
+
+
+class YamlLine(NamedTuple):
+    """One line as parse_line reads it: key and value as written (quotes included), no comment."""
+
+    indent: int
+    dashes: int  # the "- " prefixes
+    key: Optional[str]
+    value: str
+    block: Optional[int]  # the column a block scalar's text must be deeper than, when the value opens one
+
+
+def quoted_end(text: str, start: int = 0) -> int:
+    """Return where the quoted scalar at text[start:] ends."""
+    match = QUOTED.match(text, start)
+    if not match:
+        raise LineError("expected every quote closed on its line")
+    return match.end()
+
+
+def flow_end(text: str) -> int:
+    """Return where the flow collection at the start of text ends.
+
+    A quote may open only where it cannot be part of a plain scalar for one reader and not the other:
+    directly after "{", "[", "," or ": ". A "#" may stand only inside a word, where it opens no comment.
+    """
+    closers: List[str] = []
+    opener = True
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char in "'\"":
+            if not opener:
+                raise LineError("expected a quote in a flow collection only after { [ , or a colon")
+            i, opener = quoted_end(text, i), False
+            continue
+        if char == "#" and text[i - 1] in " ,:[]{}'\"":
+            raise LineError("expected no comment inside a flow collection")
+        if char in "[{":
+            closers.append("]" if char == "[" else "}")
+            opener = True
+        elif char in "]}":
+            if not closers or closers.pop() != char:
+                break
+            opener = False
+            if not closers:
+                return i + 1
+        elif char == "," or text.startswith(": ", i):
+            opener = True
+        elif char != " ":
+            opener = False
+        i += 1
+    raise LineError("expected every flow collection closed on its line")
+
+
+def check_plain(text: str) -> None:
+    """Fail unless text may be a plain scalar: no YAML indicator first ("-" and a non-space is none)."""
+    if not text or (text[0] in INDICATORS and not (text[0] == "-" and text[1:2] not in ("", " "))):
+        raise LineError("expected a plain scalar that opens with no YAML indicator (anchor, tag, alias, ? key)")
+
+
+def parse_line(line: str) -> YamlLine:
+    """Read a line of either file: spaces, "- " prefixes, a key, a value and a comment, all closed on the line.
+
+    A value is a quoted scalar, a flow collection, a block scalar header or a plain scalar. It fails
+    on anything else: those are the shapes in which a YAML parser could continue a quote or a bracket
+    across lines this check skips, or read what it does not.
+    """
+    if "\t" in line:
+        raise LineError("expected no tab outside a block scalar")
+    indent = column = dash = len(line) - len(line.lstrip(" "))
+    dashes = 0
+    while line.startswith("- ", column):
+        dash, dashes, column = column, dashes + 1, column + 1
+        while line.startswith(" ", column):
+            column += 1
+    rest = line[column:].rstrip(" ")
+    if not rest:
+        raise LineError("expected a key or a value")
+    key: Optional[str] = None
+    if rest[0] in "'\"":
+        end = quoted_end(rest)
+        if rest.startswith(":", end) and rest[end + 1 : end + 2] in ("", " "):
+            key, rest = rest[:end], rest[end + 1 :]
+    elif rest[0] not in "[{|>":
+        match = PLAIN_END.search(rest)
+        if match and match.group().startswith(":"):
+            key, rest = rest[: match.start()].rstrip(" "), rest[match.end() :]
+            check_plain(key)
+    rest = rest.lstrip(" ")
+    if key is not None and (not rest or rest[0] == "#"):
+        return YamlLine(indent, dashes, key, "", None)
+    block: Optional[int] = None
+    if rest[0] in "'\"":
+        end = quoted_end(rest)
+    elif rest[0] in "[{":
+        end = flow_end(rest)
+    elif rest[0] in "|>":
+        if key is None and not dashes:
+            raise LineError("expected a block scalar below a key or a list item")
+        end, block = BLOCK_HEADER.match(rest).end(), column if key is not None else dash  # type: ignore[union-attr]
+    else:
+        text = rest.partition(" #")[0].rstrip(" ")
+        check_plain(text)
+        if re.search(r":(?: |$)", text):
+            raise LineError("expected no ': ' or trailing ':' in a plain scalar")
+        end = len(text)
+    if rest[end:] and not COMMENT.fullmatch(rest[end:]):
+        raise LineError("expected nothing but a comment after the value")
+    return YamlLine(indent, dashes, key, rest[:end], block)
+
+
+def inside_block(line: str, column: int) -> bool:
+    """Return whether the line is text of a block scalar whose header's key is at column."""
+    return not line.strip(" ") or len(line) - len(line.lstrip(" ")) > column
+
+
+def unquote(text: str) -> str:
+    """Return the text of a scalar that starts and ends with one kind of quote; any other text as it is.
+
+    A quote or backslash inside would need decoding, which this check does not do: it fails.
+    """
+    if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"":
+        if text[0] in text[1:-1] or "\\" in text:
+            raise LineError("expected a quoted scalar without a quote or backslash inside")
+        return text[1:-1]
+    return text
+
+
+def strip_peers(version: str) -> str:
+    """Return version without its peer suffix, which is complete, balanced "(...)" groups ending it.
+
+    Anything else, a suffix with a (patch_hash=...) group included, stays part of the version, so that
+    it fails as a version other than the expected one.
+    """
+    base, paren, suffix = version.partition("(")
+    suffix = paren + suffix
+    depth = 0
+    for char in suffix:
+        depth += (char == "(") - (char == ")")
+        if depth < 0 or (depth == 0 and char not in "()"):
+            return version
+    return version if depth or not paren or "(patch_hash=" in suffix else base
+
+
+PACKAGE_ENTRY = "expected a package entry 'name@version': at two spaces"
+PACKAGE_FIELD = (
+    "expected a field pnpm writes below a packages: entry, at four spaces ('version' only on a URL, git or "
+    "file entry), then lines that close their quotes and brackets"
+)
+
+
+class LockDocument:
+    """What read_pnpm_lock has seen of one document: versions found, and where in a section it is."""
+
+    def __init__(self) -> None:
+        self.found: Dict[str, Set[str]] = {}
+        self.versions = 0  # lockfileVersion lines
+        self.seen: Set[str] = set()  # packages:, importers: and snapshots: keys
+        self.section: Optional[str] = None
+        self.closed = False  # the section is written {}
+        self.prev = 0  # indentation of the section's last line
+        self.entry = self.empty = self.colon = self.fields = self.holds = False
+        self.name = ""  # the dependency a line of an importer or snapshot is in
+
+    def record(self, name: str, version: str) -> None:
+        """Add a version of a package."""
+        self.found.setdefault(name, set()).add(strip_peers(version))
+
+
+def read_section_line(doc: LockDocument, parsed: YamlLine) -> None:
+    """Take a line below a packages:, snapshots: or importers: key into doc; fail where pnpm would not write it."""
+    section, indent, key = cast(str, doc.section), parsed.indent, parsed.key
+    if key and key[0] == '"':  # pnpm writes single quotes
+        raise LineError("")
+    if section != "packages" and (indent % 2 or indent > (8 if section == "importers" else 6) or indent > doc.prev + 2):
+        raise LineError("")
+    if indent == 2:
+        if parsed.dashes or not key or parsed.value not in ("", "{}"):
+            raise LineError("")
+        name = unquote(key)
+        doc.entry, doc.empty, doc.fields, doc.holds, doc.colon = True, parsed.value == "{}", False, False, False
+        if section == "packages":
+            at = name.find("@", 1)
+            if at < 0 or at == len(name) - 1:
+                raise LineError("")
+            doc.colon = ":" in name[at + 1 :]
+            doc.record(name[:at], name[at + 1 :])
+    elif indent == 4:
+        allowed = LOCK_FIELDS[section] | ({"version"} if doc.colon else set())
+        if not doc.entry or doc.empty or parsed.dashes or key not in allowed:
+            raise LineError("")
+        doc.fields, doc.holds = True, key in DEPENDENCY_FIELDS
+        if doc.holds and parsed.value:
+            raise LineError("")
+    else:
+        if indent < 4 or not doc.fields:
+            raise LineError("")
+        if doc.holds and indent == 6:
+            doc.name = unquote(key or "")
+            if parsed.dashes or doc.name in ("", "<<") or parsed.value[:1] in ("[", "{"):
+                raise LineError("")
+            if parsed.value:
+                doc.record(doc.name, unquote(parsed.value))
+        elif doc.holds and indent == 8:
+            if key not in ("specifier", "version") or parsed.dashes or not parsed.value:
+                raise LineError("")
+            if key == "version":
+                doc.record(doc.name, unquote(parsed.value))
+    doc.prev = indent
+
+
+class LockReader:
+    """Takes the lines of a pnpm-lock.yaml one by one, as one document or a config document and the project's."""
+
+    def __init__(self) -> None:
+        self.docs: List[LockDocument] = []
+        self.leading = False  # the first line is ---: pnpm reads a config document, then the project's
+        self.block: Optional[int] = None
+
+    def feed(self, number: int, line: str) -> None:
+        """Take one line; fail with LineError when it is not one the reader accepts."""
+        if self.block is not None:
+            if inside_block(line, self.block):
+                return
+            self.block = None
+        if line == "---":
+            if not (number == 1 or (self.leading and len(self.docs) == 1)):
+                raise LineError("expected --- only as the first line, then once more after the config document")
+            self.leading = self.leading or number == 1
+            self.docs.append(LockDocument())
+        elif line.strip(" ") and not line.startswith("#"):
+            if not self.docs:
+                self.docs.append(LockDocument())
+            doc = self.docs[-1]
+            if not line.startswith(" "):
+                self.top(doc, line)
+            elif doc.section is None:
+                raise LineError("expected a top-level key before an indented line")
+            elif doc.section == "lockfileVersion":
+                raise LineError("expected nothing below lockfileVersion")
+            elif doc.section not in LOCK_FIELDS:
+                self.block = parse_line(line).block
+            elif doc.closed:
+                raise LineError(f"expected nothing below {doc.section}: {{}}")
+            else:
+                self.section_line(doc, line)
+
+    def top(self, doc: LockDocument, line: str) -> None:
+        """Take a column-0 line."""
+        match = TOP_KEY.match(line)
+        if not match:
+            raise LineError(COLUMN_0)
+        key = match.group(1)
+        doc.section, doc.closed, doc.entry, doc.fields, doc.prev = key, False, False, False, 0
+        if key == "lockfileVersion":
+            if line != LOCK_VERSION_LINE:
+                raise LineError(f"expected {LOCK_VERSION_LINE}")
+            doc.versions += 1
+            return
+        one = f"expected one {key}: with nothing or {{}} after the colon"
+        parsed = parse_line(line)
+        self.block = parsed.block
+        if key in LOCK_FIELDS:
+            if key in doc.seen or parsed.value not in ("", "{}"):
+                raise LineError(one)
+            doc.seen.add(key)
+            doc.closed = parsed.value == "{}"
+
+    def section_line(self, doc: LockDocument, line: str) -> None:
+        """Take an indented line of packages:, snapshots: or importers:."""
+        section, indent = cast(str, doc.section), len(line) - len(line.lstrip(" "))
+        if section != "packages":
+            expected = f"expected a line of {section}: as pnpm writes it"
+        else:
+            expected = PACKAGE_ENTRY if indent <= 2 or not doc.entry else PACKAGE_FIELD
+        try:
+            parsed = parse_line(line)
+            read_section_line(doc, parsed)
+        except LineError:
+            raise LineError(expected) from None
+        self.block = parsed.block
+
+
+def read_pnpm_lock(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+    """Return package name -> versions of pnpm-lock.yaml, in all its documents and in the project's alone.
+
+    What a dependency in importers: or snapshots: resolves to, its peer suffix left out, is a version of
+    that dependency too: another package's for an alias ("is-odd@3.0.1") or a link, which pnpm installs
+    under the dependency's name while packages: lists the other one only.
+
+    pnpm reads a file whose first line is --- as a config document and the project's, and any other
+    file as one document. A strict reader for the fields pnpm writes: each document has exactly one
+    lockfileVersion 9.0, the project's an importers: section; below packages:, snapshots: and importers:
+    only pnpm's own fields at their own indentation (a "version:", "id:" or "name:" in an entry would
+    change what pnpm installs). The content of other sections is not interpreted, but every line must
+    close its quotes and brackets.
+    """
+    reader = LockReader()
+    for number, line in enumerate(read_lines(path), 1):
+        try:
+            reader.feed(number, line)
+        except LineError as exc:
+            raise yaml_error(path, number, line, str(exc)) from None
+    docs = reader.docs
+    if reader.leading and len(docs) < 2:
+        raise ValueError(f"{path}: the first line --- has no second document, so pnpm reads the lockfile as empty.")
+    for index, doc in enumerate(docs, 1):
+        if doc.versions != 1:
+            raise ValueError(
+                f"{path}: document {index} holds {doc.versions} lockfileVersion lines, "
+                f"expected one: {LOCK_VERSION_LINE}"
+            )
+    if not docs or "importers" not in docs[-1].seen:
+        raise ValueError(f"{path} has no importers: section in its project document (expected {LOCK_VERSION_LINE}).")
+    found: Dict[str, Set[str]] = {}
+    for doc in docs:
+        for name, versions in doc.found.items():
+            found.setdefault(name, set()).update(versions)
+    return found, docs[-1].found
+
+
+def override_package(key: str) -> str:
+    """Return the package an overrides key targets, as pnpm parses a selector: parent>child@range."""
+    target = OVERRIDE_SEPARATOR.split(key, maxsplit=1)[-1].strip(" ")
+    at = target.find("@", 1)
+    return target if at < 0 else target[:at]
+
+
+def read_workspace_overrides(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+    """Return package name -> versions of pnpm-workspace.yaml's overrides:, and package name -> ranges.
+
+    A strict reader: it refuses the settings that make pnpm use another lockfile or skip its checks,
+    and reads overrides: at most once, with nothing or {} after it, as "key: value" lines at one
+    indentation (the exact self reference "$name" left out). A value that is a semver range is returned
+    apart, the lockfile holding what it resolves to. Other sections are not interpreted, but every line
+    must close its quotes and brackets.
+    """
+    exact: Dict[str, Set[str]] = {}
+    ranges: Dict[str, Set[str]] = {}
+    started = seen = flow = False  # a --- or key; an overrides: key; overrides: {}
+    section: Optional[str] = None
+    indent: Optional[int] = None
+    block: Optional[int] = None
+    for number, line in enumerate(read_lines(path), 1):
+        try:
+            if block is not None:
+                if inside_block(line, block):
+                    continue
+                block = None
+            if not line.strip(" ") or line.lstrip(" ").startswith("#"):
+                continue
+            if line == "---":
+                if started:
+                    raise LineError("expected --- only before the first key")
+                started = True
+            elif not line.startswith(" "):
+                item = line.startswith("- ") and section not in (None, "overrides")
+                match = TOP_KEY.match(line)
+                if not item and not match:
+                    raise LineError("expected a blank line, a comment, a list item, --- or a top-level key")
+                key = match.group(1) if match and not item else None
+                if key in REFUSED_SETTINGS:
+                    raise LineError(f"expected no {key}: pnpm then uses another lockfile or skips checks; remove it")
+                one = "expected one overrides: with nothing or {} after the colon"
+                parsed = parse_line(line)
+                block = parsed.block
+                if key is not None:
+                    started, section = True, key
+                if key == "overrides":
+                    if parsed.value not in ("", "{}") or seen:
+                        raise LineError(one)
+                    seen, flow, indent = True, parsed.value == "{}", None
+            elif section is None:
+                raise LineError("expected a top-level key before an indented line")
+            elif section != "overrides":
+                block = parse_line(line).block
+            else:
+                try:
+                    parsed = parse_line(line)
+                    name, value = unquote(parsed.key or ""), unquote(parsed.value)
+                except LineError:
+                    raise LineError(OVERRIDE_ENTRY) from None
+                if (
+                    flow or parsed.dashes or not parsed.key or not parsed.value or parsed.block is not None
+                    or parsed.value[0] in "[{" or indent not in (None, parsed.indent) or name == "<<"
+                    or not name.isascii()  # pnpm trims more than spaces
+                ):
+                    raise LineError(OVERRIDE_ENTRY)
+                indent, package = parsed.indent, override_package(name)
+                if value != "$" + package:
+                    (ranges if RANGE.fullmatch(value) else exact).setdefault(package, set()).add(value)
+        except LineError as exc:
+            raise yaml_error(path, number, line, str(exc)) from None
+    return exact, ranges
 
 
 def collect_manifest_versions(obj: Any, out: Dict[str, str]) -> None:
@@ -291,47 +777,30 @@ def find_bundle_jar(repo: Path, version: str) -> Path:
     return jar
 
 
-def collect_pkg_json_vaadin(obj: Any, out: Dict[str, Set[str]]) -> None:
-    """Recursively collect concrete @vaadin/* version declarations from package.json."""
+def collect_pkg_json(obj: Any, wanted: Callable[[str], bool], out: Dict[str, Set[str]]) -> Dict[str, Set[str]]:
+    """Recursively collect the concrete version declarations of the wanted packages from package.json."""
     if isinstance(obj, dict):
-        mapping = cast(Dict[str, Any], obj)
-        for key, value in mapping.items():
-            if isinstance(value, str) and key.startswith("@vaadin/") and SEMVER.match(value):
+        for key, value in cast(Dict[str, Any], obj).items():
+            if isinstance(value, str) and wanted(key) and SEMVER.match(value):
                 out.setdefault(key, set()).add(value)
             else:
-                collect_pkg_json_vaadin(value, out)
+                collect_pkg_json(value, wanted, out)
     elif isinstance(obj, list):
         for value in cast(List[Any], obj):
-            collect_pkg_json_vaadin(value, out)
+            collect_pkg_json(value, wanted, out)
+    return out
 
 
-def collect_pkg_json_pin(obj: Any, pkg: str, out: Set[str]) -> None:
-    """Recursively collect concrete version declarations for a specific package name."""
-    if isinstance(obj, dict):
-        mapping = cast(Dict[str, Any], obj)
-        for key, value in mapping.items():
-            if key == pkg and isinstance(value, str) and SEMVER.match(value):
-                out.add(value)
-            else:
-                collect_pkg_json_pin(value, pkg, out)
-    elif isinstance(obj, list):
-        for value in cast(List[Any], obj):
-            collect_pkg_json_pin(value, pkg, out)
-
-
-def collect_lock_versions(lock: Dict[str, Any], prefix: str) -> Dict[str, Set[str]]:
-    """Collect resolved versions from package-lock.json for packages under a name prefix."""
+def collect_lock_versions(lock: Dict[str, Any]) -> Dict[str, Set[str]]:
+    """Collect resolved versions of every package from package-lock.json."""
     out: Dict[str, Set[str]] = {}
     packages = lock.get("packages", {})
     if isinstance(packages, dict):
-        packages_map = cast(Dict[str, Any], packages)
-        for key, raw_entry in packages_map.items():
-            name = key.split("node_modules/")[-1]
-            if name.startswith(prefix) and isinstance(raw_entry, dict):
-                entry = cast(Dict[str, Any], raw_entry)
-                version = entry.get("version")
+        for key, raw_entry in cast(Dict[str, Any], packages).items():
+            if isinstance(raw_entry, dict):
+                version = cast(Dict[str, Any], raw_entry).get("version")
                 if isinstance(version, str):
-                    out.setdefault(name, set()).add(version)
+                    out.setdefault(key.split("node_modules/")[-1], set()).add(version)
     return out
 
 
@@ -345,42 +814,47 @@ def parse_version(value: str) -> Tuple[int, ...]:
 
 
 def check_min_pins(
-    min_pins: Dict[str, str], pkg_json: Dict[str, Any], pkg_lock: Optional[Dict[str, Any]]
+    min_pins: Dict[str, str],
+    files: Dict[str, Dict[str, Set[str]]],
+    lock: Optional[str],
+    project_locked: Dict[str, Set[str]],
 ) -> List[str]:
-    """Check that the project's pinned packages meet their minimum version in both files."""
-    errors: List[str] = []
-    for pkg, minimum in min_pins.items():
-        json_versions: Set[str] = set()
-        collect_pkg_json_pin(pkg_json, pkg, json_versions)
-        if not json_versions:
-            errors.append(f"{pkg} missing version in package.json (require >= {minimum}).")
-        for found in sorted(json_versions):
-            if not STABLE.fullmatch(found) or parse_version(found) < parse_version(minimum):
-                errors.append(f"{pkg} is {found} in package.json (require stable >= {minimum}).")
+    """Check that the project's pinned packages meet their minimum version in every file.
 
-        if pkg_lock is not None:
-            lock_versions = collect_lock_versions(pkg_lock, pkg).get(pkg, set())
-            if not lock_versions:
-                errors.append(f"{pkg} missing version in package-lock.json (require >= {minimum}).")
-            for found in sorted(lock_versions):
-                if not STABLE.fullmatch(found) or parse_version(found) < parse_version(minimum):
-                    errors.append(f"{pkg} is {found} in package-lock.json (require stable >= {minimum}).")
+    files maps each file that holds versions (package.json, pnpm-workspace.yaml's overrides, and the
+    lockfile named lock) to its package -> versions; a pin one of the others declares is declared. The
+    lockfile must hold the pin, in project_locked: the versions of the document that is the project's.
+    """
+    errors: List[str] = []
+    declaring = " and ".join(name for name in files if name != lock)
+    for pkg, minimum in min_pins.items():
+        if not any(found.get(pkg) for name, found in files.items() if name != lock):
+            errors.append(f"{pkg} missing version in {declaring} (require >= {minimum}).")
+        if lock is not None and not project_locked.get(pkg):
+            errors.append(f"{pkg} missing version in {lock} (require >= {minimum}).")
+        for label, found in files.items():
+            for version in sorted(found.get(pkg, set())):
+                if not STABLE.fullmatch(version) or parse_version(version) < parse_version(minimum):
+                    errors.append(f"{pkg} is {version} in {label} (require stable >= {minimum}).")
     return errors
 
 
 def check_vaadin_versions(
     label: str, found: Dict[str, Set[str]], expected: Dict[str, str]
 ) -> Tuple[List[str], bool]:
-    """Check that every @vaadin/* version matches Vaadin's manifest; returns (errors, drift)."""
+    """Check that every @vaadin/* version matches Vaadin's manifest; returns (errors, drift).
+
+    Drift is a wrong version, which the regeneration remedy helps with; not an alias, a link or a patch.
+    """
     errors: List[str] = []
     drift = False
-    for pkg in sorted(found):
+    for pkg in sorted(name for name in found if name.startswith("@vaadin/")):
         for version in sorted(found[pkg]):
             if pkg not in expected:
                 errors.append(f"{pkg} ({version}) in {label} has no entry in the Vaadin version manifest.")
             elif version != expected[pkg]:
                 errors.append(f"{pkg} is {version} in {label}, expected {expected[pkg]} per the Vaadin manifest.")
-                drift = True
+                drift = drift or bool(SEMVER.match(version) and "(" not in version)
     return errors, drift
 
 
@@ -394,12 +868,22 @@ def fail(errors: List[str], drift: bool = False) -> NoReturn:
     sys.exit(1)
 
 
-def main() -> None:
-    errors: List[str] = []
-    drift = False
+def workspace_above() -> Optional[Path]:
+    """Return the nearest pnpm-workspace.yaml above FRONTEND_DIR, up to the repo root, which pnpm uses instead."""
+    for directory in FRONTEND_DIR.parents:
+        if not directory.is_relative_to(REPO_ROOT):
+            break
+        if (directory / "pnpm-workspace.yaml").is_file():
+            return directory / "pnpm-workspace.yaml"
+    return None
 
+
+def main() -> None:
     pkg_json_path = FRONTEND_DIR / "package.json"
-    pkg_lock_path = FRONTEND_DIR / "package-lock.json"
+    npm_lock_path = FRONTEND_DIR / "package-lock.json"
+    pnpm_lock_path = FRONTEND_DIR / "pnpm-lock.yaml"
+    workspace_path = FRONTEND_DIR / "pnpm-workspace.yaml"
+    contract = '.devkit/docs/contract.md, "Vaadin parent"'
 
     print("Checking pinned frontend dependencies...", flush=True)
     try:
@@ -407,23 +891,73 @@ def main() -> None:
     except (ValueError, OSError) as exc:
         fail([str(exc)])
 
+    # Which package manager Vaadin's build runs decides which lockfile it keeps and which it deletes.
+    try:
+        pnpm = read_pnpm_enabled()
+    except (OSError, ValueError, LookupError, subprocess.SubprocessError) as exc:
+        fail([str(exc)])
+    if pnpm and npm_lock_path.is_file():
+        fail(
+            [
+                f"package-lock.json exists, but vaadin.pnpm.enable is true for {FRONTEND_POM}: the frontend build "
+                f"uses pnpm and deletes it. Move the project to pnpm-lock.yaml ({contract}), "
+                "or set vaadin.pnpm.enable to false in that pom to stay on npm."
+            ]
+        )
+    if not pnpm and pnpm_lock_path.is_file():
+        fail(
+            [
+                f"pnpm-lock.yaml exists, but vaadin.pnpm.enable is not true for {FRONTEND_POM}: the check takes the "
+                "frontend for an npm one, and a build that uses npm deletes the file. If the build uses pnpm, set "
+                f"the property to true in that pom ({contract}); otherwise remove the file."
+            ]
+        )
+
+    def guarded(name: str) -> bool:
+        return name in min_pins or name.startswith("@vaadin/")
+
+    errors: List[str] = []
+    files: Dict[str, Dict[str, Set[str]]] = {}  # file name -> package -> versions
+    lock: Optional[str] = None
+    project_locked: Dict[str, Set[str]] = {}
     try:
         pkg_json: Dict[str, Any] = load_json(pkg_json_path)
-        pkg_lock: Optional[Dict[str, Any]] = None
-        if pkg_lock_path.is_file():
-            pkg_lock = load_json(pkg_lock_path)
+        files["package.json"] = collect_pkg_json(pkg_json, guarded, {})
+        if pnpm:
+            above = None if workspace_path.is_file() else workspace_above()
+            if above is not None:
+                raise ValueError(
+                    f"{above} exists, but {FRONTEND_DIR} has no pnpm-workspace.yaml: pnpm then uses that directory's "
+                    "pnpm-lock.yaml and settings, which this check does not read. Add a pnpm-workspace.yaml "
+                    "to the frontend directory, or remove that one."
+                )
+            ranges: Dict[str, Set[str]] = {}
+            if workspace_path.is_file():
+                files["pnpm-workspace.yaml"], ranges = read_workspace_overrides(workspace_path)
+            if pnpm_lock_path.is_file():
+                lock = "pnpm-lock.yaml"
+                files[lock], project_locked = read_pnpm_lock(pnpm_lock_path)
+            else:
+                errors.extend(
+                    f"{pkg} is overridden to the range {value} in pnpm-workspace.yaml: a range needs a committed "
+                    "pnpm-lock.yaml, which holds the version that is installed, or an exact version."
+                    for pkg in sorted(filter(guarded, ranges))
+                    for value in sorted(ranges[pkg])
+                )
+        elif npm_lock_path.is_file():
+            pkg_lock = load_json(npm_lock_path)
             if not isinstance(pkg_lock, dict):
-                raise ValueError(f"{pkg_lock_path} is not a JSON object.")
+                raise ValueError(f"{npm_lock_path} is not a JSON object.")
+            lock = "package-lock.json"
+            files[lock] = project_locked = collect_lock_versions(cast(Dict[str, Any], pkg_lock))
     except (OSError, ValueError) as exc:
-        fail([*errors, str(exc)])
+        fail([str(exc)])
 
     # Check 1: the project's security-sensitive minimum version pins.
-    errors.extend(check_min_pins(min_pins, pkg_json, pkg_lock))
+    errors.extend(check_min_pins(min_pins, files, lock, project_locked))
 
     # Check 2: @vaadin/* components must match Vaadin's own version manifest.
     try:
-        # Two help:evaluate calls, ~10 s on a real multi-module consumer. One joined expression
-        # took ~6 s, but works only because Maven interpolates -Dexpression twice: undocumented.
         version = read_vaadin_version()
         print(f"Verifying @vaadin/* components against Vaadin {version} manifest...", flush=True)
         expected = load_expected_versions(maven_local_repo(), version)
@@ -439,17 +973,11 @@ def main() -> None:
     ) as exc:
         fail([*errors, str(exc)])
 
-    json_vaadin: Dict[str, Set[str]] = {}
-    collect_pkg_json_vaadin(pkg_json, json_vaadin)
-    json_errors, json_drift = check_vaadin_versions("package.json", json_vaadin, expected)
-    errors.extend(json_errors)
-    drift = drift or json_drift
-
-    if pkg_lock is not None:
-        lock_vaadin = collect_lock_versions(pkg_lock, "@vaadin/")
-        lock_errors, lock_drift = check_vaadin_versions("package-lock.json", lock_vaadin, expected)
-        errors.extend(lock_errors)
-        drift = drift or lock_drift
+    drift = False
+    for label, found in files.items():
+        file_errors, file_drift = check_vaadin_versions(label, found, expected)
+        errors.extend(file_errors)
+        drift = drift or file_drift
 
     if errors:
         fail(errors, drift)

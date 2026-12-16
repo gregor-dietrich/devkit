@@ -13,7 +13,7 @@ break a gate silently.
 | `docs/contract.md` | The consumer contract: what a consumer commits, `devkitw`, the Make targets, scripts, repository gates, git hooks, Maven and uv configuration. Every other file is written against it |
 | `devkitw` | The wrapper a consumer copies verbatim: fetches the pinned commit once per machine, fails closed |
 | `make/` | `common.mk` and the language files `java-maven.mk` and `python-uv.mk` a consumer's `Makefile` includes |
-| `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*` and `maven_checksums.sh`, devkit's own `make audit` and `make maven-checksums`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
+| `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh` and `check_versions.sh`, devkit's own `make audit`, `make maven-checksums` and `make check-versions`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
 | `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and the consumer fixtures in `fixtures/` |
@@ -144,7 +144,8 @@ break a gate silently.
   run on its own (or with `check-devkit`), and runs the working tree's
   `scripts/hooks.sh status` (the copy `make hooks` installs from) and
   `make check-versions`: the working tree's `version_check.py` over every
-  parent POM in `java/` (advisory, needs the network). `GATES=release`
+  parent POM in `java/` and the plugins `check_frontend_deps.py` pins
+  (advisory, needs the network). `GATES=release`
   `lint-repo` fails when `./devkitw` differs from the pinned release's copy
   without a higher `# devkitw revision`: a change to `devkitw` raises that
   line once per release. Never copy the old wrapper over devkit's own.
