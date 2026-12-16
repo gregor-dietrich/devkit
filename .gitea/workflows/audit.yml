@@ -25,6 +25,6 @@ jobs:
         with:
           node-version: "22" # its npm audits the lockfiles; no closure is installed
           check-latest: true # not an older 22.x the runner has cached
-      - run: apt-get update -qq && apt-get install -y -qq make
+      - run: .gitea/apt_install.sh make
       - run: make audit
         timeout-minutes: 10 # a step's, which act_runner enforces; a job's it only logs

@@ -17,6 +17,7 @@ break a gate silently.
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
 | `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and the consumer fixtures in `fixtures/` |
+| `.gitea/` | devkit's own CI: the workflows in `workflows/`, and `apt_install.sh`, which installs the packages their jobs need |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
 ## Rules
@@ -106,7 +107,7 @@ break a gate silently.
   the tagging snippet in the README's "Releasing" section, which signs and
   pushes the tag every wrapper trusts, and `tests/release_snippet_test.sh`,
   which runs it; and
-  `.gitea/workflows/`.
+  `.gitea/workflows/` and `.gitea/apt_install.sh`, which its jobs run as root.
 - A closure bump that changes nothing but its `package-lock.json`,
   regenerated as the README's "Gating devkit itself" prescribes, takes a
   `quick` `/agent-kit:ai-review` instead. Its one reviewer reads, from the

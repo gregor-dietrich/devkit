@@ -40,8 +40,8 @@
 #          tests/java_clean_test.sh, tests/java_audit_test.sh,
 #          tests/duplication_test.sh, tests/anchored_match_test.sh,
 #          tests/markdown_isolation_test.sh, tests/closure_audit_test.sh,
-#          tests/tag_test.sh, tests/release_snippet_test.sh and
-#          tests/git_tooling_test.sh,
+#          tests/tag_test.sh, tests/release_snippet_test.sh,
+#          tests/git_tooling_test.sh and tests/apt_install_test.sh,
 #          and that no includedLicense of the parent is empty or holds a line
 #          break, a tab, a double space or edge whitespace, that no name is
 #          listed twice and that the allowlist names the licenses devkit's
@@ -728,7 +728,7 @@ git_isolated_rejects() {
 }
 
 shellcheck_all() {
-  (cd "$root" && shellcheck -x devkitw scripts/**/*.sh tests/*.sh)
+  (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh tests/*.sh)
 }
 
 shell_tests() { # every test file of the shell part, run again by the floor part
@@ -777,6 +777,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "tag tests" "$root/tests/tag_test.sh"
   check "release snippet tests" "$root/tests/release_snippet_test.sh"
   check "git tooling tests" "$root/tests/git_tooling_test.sh"
+  check "apt_install tests" "$root/tests/apt_install_test.sh"
 }
 
 # check_times_out: a check that outlives check_limit ends the run with a timed-out FAIL that prints what the check's
