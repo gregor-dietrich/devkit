@@ -36,7 +36,7 @@
     <dependency-check-plugin.version>13.1.0</dependency-check-plugin.version>
     <eclipse-formatter.version>4.41</eclipse-formatter.version>
     <enforcer-plugin.version>3.7.0</enforcer-plugin.version>
-    <error-prone.version>2.53.0</error-prone.version>
+    <error-prone.version>2.54.0</error-prone.version>
     <!-- find-sec-bugs, the security detectors SpotBugs loads beside its own. It builds against
          SpotBugs' plugin API, not the analyzer spotbugs.version names, so a bump of either is
          checked by tests/run.sh's find_sec_bugs case, which fails when the detectors stop

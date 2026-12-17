@@ -463,6 +463,31 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
+### Upgrading from v0.14.x
+
+The Vaadin parent now pins Vaadin 25.4.0 rather than 25.3.10 and Node v26.15.0
+rather than v24.22.3: Vaadin 25.4 needs Node 26 or newer. With the parent's
+`vaadin.require.home.node` the frontend build downloads that Node into
+`~/.vaadin` on its first run, so a CI cache or image that carries the old one
+is refreshed. A project inheriting the Vaadin parent does this with the bump:
+
+- Regenerate the committed frontend files, or `check_frontend_deps` fails on
+  the `@vaadin/*` versions. The contract's
+  [Vaadin parent](docs/contract.md#vaadin-parent) section has the command.
+- Go through Vaadin's own upgrade guide for 25.4. Among its breaking changes,
+  custom CSS and tests that reach into Date Picker calendar or Grid body cells
+  meet a new DOM, and Hilla's TypeScript generator drops its plugin
+  configuration, the `nodeCommand` option and `hilla-openapi.json`.
+
+The parent now runs Error Prone 2.54.0 rather than 2.53.0. Under `-Werror`, a
+check it adds or tightens can fail compilation on code that passed before: a new
+finding is fixed with the bump, or suppressed where the contract allows it. Its
+release removes the flags `LoopConditionChecker:ParenthesizedConditions`,
+`ImpossibleNullComparison:CheckObjectsMethods` and
+`TruthIncompatibleType:CheckTableSubject`: drop them from
+`error-prone.extra.args`, whose severity flags now apply in the order they are
+written. Run `make clean` once after the bump so stale classes are recompiled.
+
 ### Upgrading from v0.13.x
 
 The Vaadin parent now installs the frontend with pnpm rather than npm: its new
