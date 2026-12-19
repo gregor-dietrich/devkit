@@ -200,9 +200,10 @@ advisory, so a bump that fixes it forces its removal. Otherwise the fix is a
 bump of the closure.
 
 When a plugin's version, `eclipse-formatter.version`,
-`quarkus.platform.version`, `vaadin.version`, or parent configuration that
-changes what a plugin resolves, changes in `java/parent/pom.xml`,
-`java/quarkus/pom.xml` or `java/vaadin/pom.xml`, run `make maven-checksums` and
+`quarkus.platform.version`, `vaadin.version`, a library version pinned ahead
+of those two, or parent configuration that changes what a plugin resolves,
+changes in `java/parent/pom.xml`, `java/quarkus/pom.xml` or
+`java/vaadin/pom.xml`, run `make maven-checksums` and
 commit `java/checksums/checksums.sha256` with the change; so does a bump of the
 Maven `scripts/lib/pinned_maven.sh` pins or of a plugin
 `scripts/java/check_frontend_deps.py` pins, and a change to a `java-*` fixture's
@@ -236,17 +237,18 @@ without a re-record cannot land.
 A dependency pin bump in devkit takes only a release published at least 24
 hours before the bump's commit (the cutoff), so a compromised release is
 likelier to be caught and withdrawn before it ships: a plugin or tool version in
-`java/parent/pom.xml`, `quarkus.platform.version` in `java/quarkus/pom.xml`,
-`vaadin.version` and `vaadin.node.version` in `java/vaadin/pom.xml`,
-maven-help-plugin and maven-dependency-plugin in
-`scripts/java/check_frontend_deps.py`, the Maven `scripts/lib/pinned_maven.sh`
-pins, gitleaks in `scripts/secrets.sh`, a closure in `markdown/` or `jscpd/`, an
-action's commit in `.gitea/workflows/`, and a fixture's `junit.version`,
-`assertj.version` or `uv.lock` in `tests/fixtures/`. A release staged and voted
-on before it reaches Maven Central, as Apache's are, is published when it
-reaches Central, not when its files were uploaded for the vote or when the vote
-passed: Central's `maven-metadata.xml` `lastUpdated` gives that time while it is
-the last version deployed, and an upper bound once a later deploy has moved it.
+`java/parent/pom.xml`, `quarkus.platform.version` and the library versions in
+`java/quarkus/pom.xml`, `vaadin.version`, `vaadin.node.version` and
+`jackson3.version` in `java/vaadin/pom.xml`, maven-help-plugin and
+maven-dependency-plugin in `scripts/java/check_frontend_deps.py`, the Maven
+`scripts/lib/pinned_maven.sh` pins, gitleaks in `scripts/secrets.sh`, a closure
+in `markdown/` or `jscpd/`, an action's commit in `.gitea/workflows/`, and a
+fixture's `junit.version`, `assertj.version` or `uv.lock` in `tests/fixtures/`.
+A release staged and voted on before it reaches Maven Central, as Apache's are,
+is published when it reaches Central, not when its files were uploaded for the
+vote or when the vote passed: Central's `maven-metadata.xml` `lastUpdated` gives
+that time while it is the last version deployed, and an upper bound once a later
+deploy has moved it.
 `quarkus.platform.version` stays on a Quarkus LTS line, so a consumer's Quarkus
 moves only between LTS releases: a bump takes that line's newest release, and
 moving to the next LTS line is a change of its own. A closure's lockfile is
@@ -287,6 +289,12 @@ not what the jboss-logging and quarkus-core jars
 `vaadin.version` also moves `vaadin.node.version` to the new release's
 `FrontendTools.DEFAULT_NODE_VERSION`; the java part of `tests/run.sh` fails
 when the two disagree.
+
+The Quarkus and Vaadin parents pin a few libraries ahead of their platform,
+because the version it brings has published advisories. A bump of
+`quarkus.platform.version` or `vaadin.version` deletes each of these pins whose
+version the new platform has reached, since it would hold the platform back;
+the java part of `tests/run.sh` fails while one is left.
 
 A bump of the `jscpd/` closure can change the tokens jscpd counts for a
 clone, and so push a consumer's accepted pair past its `max-tokens` without
@@ -497,6 +505,21 @@ be switched off: one with a backslash, encoded or not, or with an encoded slash
 paths](https://quarkus.io/version/3.40/guides/security-authorize-web-endpoints-reference#ambiguous-paths)
 has the full list. A client that sends such a value in the path moves it to a
 query parameter or the body.
+
+The Quarkus parent also pins security releases of four libraries ahead of that
+platform: Netty 4.1.142.Final, Vert.x 4.5.38, the PostgreSQL driver 42.7.15 and
+Jackson 2.21.10. The Vaadin parent does the same for Jackson 3, at 3.1.10. The
+Netty one matters most: with the platform's own version, a client that is not
+signed in can run the server out of memory with one short HTTP/2 header
+(CVE-2026-147423). With the bump:
+
+- Delete the project's own pins of these libraries, unless one is newer. A
+  project property named `netty.version`, `vertx.version`, `postgresql.version`,
+  `jackson.version` or, on the Vaadin parent, `jackson3.version` fails every
+  Maven target until it is deleted or renamed: the parent owns the name.
+- A Vert.x module that the contract's [Quarkus
+  parent](docs/contract.md#quarkus-parent) section does not list stays at the
+  platform's 4.5.36, next to the pinned ones.
 
 ### Upgrading from v0.13.x
 

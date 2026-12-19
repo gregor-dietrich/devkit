@@ -477,7 +477,12 @@
 #          the jar first, its SHA-256 verified), and that check to refuse a
 #          jar whose hash differs, one the checksums do not list, a missing
 #          one, a descriptor that binds ciBuild to another property and a
-#          Vaadin parent that does not define vaadin.ci.build.
+#          Vaadin parent that does not define vaadin.ci.build. Expect
+#          help:effective-pom on java-quarkus' ui to manage every library the
+#          Quarkus and Vaadin parents pin ahead of their platform at the pin,
+#          and each pin to be above the version the platform brings, and that
+#          check to refuse a pin that is not, and one the effective pom does
+#          not follow.
 #          Expect quarkus:dev on java-quarkus' api and ui, run through
 #          mvn_checked.sh into a local repository of its own (dev mode's own
 #          artifacts outside java/checksums resolve unverified there), to start
@@ -5160,6 +5165,12 @@ java_part() {
     native_own_skipits
   check "java-quarkus: the native profile check fails without -Dnative" \
     native_inactive
+  check "vaadin parent: java-quarkus' ui manages Netty, Vert.x, the PostgreSQL driver and both Jacksons at the versions the Quarkus and Vaadin parents pin, each above the one the platform brings" \
+    platform_pins
+  check "vaadin parent: the platform pin check rejects a pin the platform has caught up with, naming it" \
+    platform_pins_reject 4.1.0.Final "netty.version pins io.netty:netty-codec-http2 at 4.1.0.Final, but the platform brings"
+  check "vaadin parent: the platform pin check rejects a pin the effective pom does not follow, naming it" \
+    platform_pins_reject 4.1.9999.Final "not at netty.version, 4.1.9999.Final"
   check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI and pnpm properties resolved, the pnpm one handed to the tests' JVMs" \
     production_active
   check "vaadin parent: the production profile check fails without -Pproduction" \
@@ -5420,6 +5431,57 @@ native_inactive() {
   help_goal "$work/java-quarkus/api" "$work/plain.properties" evaluate -Dexpression=project.properties &&
     grep -qF '<skipITs>true</skipITs>' "$work/plain.properties" &&
     ! grep -qF '<quarkus.native.enabled>true</quarkus.native.enabled>' "$work/plain.properties"
+}
+
+# platform_pins [QUARKUS_POM]: java-quarkus' ui, on the Vaadin parent, manages every library that QUARKUS_POM (default
+# java/quarkus/pom.xml) and java/vaadin/pom.xml pin ahead of their platform at the pin, and each pin is above the
+# version the platform brings: quarkus-bom's, and for Jackson 3 the one Flow's pom sets (both poms in ~/.m2, their
+# SHA-256 verified against the committed checksums). A pin the platform has caught up with would hold it back. A BOM's
+# pin is checked on one artifact it manages.
+platform_pins() {
+  help_goal "$work/java-quarkus/ui" "$work/ui-pins.xml" effective-pom || return
+  # shellcheck disable=SC2016 # the program's ${...} is a Maven property, not a shell expansion
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import re, sys, xml.etree.ElementTree as ET
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from vaadin_node_version import NS, fail, listed, prop, verified
+effective, quarkus, vaadin, checksums, repo = map(Path, sys.argv[2:])
+BOMS = {"io.netty:netty-bom": "io.netty:netty-codec-http2",
+        "com.fasterxml.jackson:jackson-bom": "com.fasterxml.jackson.core:jackson-databind",
+        "tools.jackson:jackson-bom": "tools.jackson.core:jackson-databind"}
+def managed(root):
+    return {":".join(d.findtext(NS + tag) for tag in ("groupId", "artifactId")): d.findtext(NS + "version")
+            for d in root.iterfind(f"{NS}dependencyManagement/{NS}dependencies/{NS}dependency")
+            if d.findtext(NS + "type", "jar") in ("jar", "pom") and d.find(NS + "classifier") is None}
+def numbers(version):
+    return [int(n) for n in re.findall(r"\d+", version)]
+paths = listed(checksums)
+platform_version = prop(quarkus, "quarkus.platform.version")
+flow = [p for p in paths if re.fullmatch(r"com/vaadin/flow-project/([^/]+)/flow-project-\1\.pom", p)]
+len(flow) == 1 or fail(f"{checksums} must list exactly one flow-project pom, found: {flow}")
+bom, flow = (ET.fromstring(verified(paths, rel, repo, checksums)) for rel in
+             (f"io/quarkus/platform/quarkus-bom/{platform_version}/quarkus-bom-{platform_version}.pom", flow[0]))
+platform = managed(bom) | {"tools.jackson.core:jackson-databind": flow.findtext(f"{NS}properties/{NS}jackson.version")}
+pins = {BOMS.get(artifact, artifact): (name, prop(pom, name)) for pom in (quarkus, vaadin)
+        for artifact, version in managed(ET.parse(pom).getroot()).items()
+        if (name := version.strip("${}")) not in ("quarkus.platform.version", "vaadin.version")}
+pins or fail("the parents pin nothing ahead of their platform: delete this check")
+got = managed(ET.parse(effective).getroot())
+for artifact, (name, pin) in pins.items():
+    brought = platform.get(artifact) or fail(f"the platform manages no {artifact}, which {name} pins")
+    numbers(pin) > numbers(brought) or fail(f"{name} pins {artifact} at {pin}, but the platform brings {brought}: delete the pin")
+    got.get(artifact) == pin or fail(f"the effective pom manages {artifact} at {got.get(artifact)}, not at {name}, {pin}")' \
+    "$root/tests" "$work/ui-pins.xml" "${1:-$root/java/quarkus/pom.xml}" "$root/java/vaadin/pom.xml" \
+    "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository"
+}
+
+# platform_pins_reject VERSION TEXT: platform_pins fails on a copy of java/quarkus/pom.xml with netty.version VERSION, saying TEXT.
+platform_pins_reject() {
+  local copy=$work/platform-pins-pom.xml out
+  sed "s|<netty.version>[^<]*<|<netty.version>$1<|" "$root/java/quarkus/pom.xml" >"$copy" &&
+    ! cmp -s "$copy" "$root/java/quarkus/pom.xml" || return
+  ! out=$(platform_pins "$copy" 2>&1) || { echo "platform_pins passed with netty.version $1"; return 1; }
+  [[ $out == *"$2"* ]] || { printf 'expected %s in:\n%s\n' "$2" "$out"; return 1; }
 }
 
 # production_pom EFFECTIVE POM: the effective pom file EFFECTIVE (help:effective-pom of a module run in its own

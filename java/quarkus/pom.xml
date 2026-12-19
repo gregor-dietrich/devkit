@@ -29,6 +29,13 @@
 
   <properties>
     <quarkus.platform.version>3.40.2.1</quarkus.platform.version>
+    <!-- Security releases ahead of the platform, which manages older ones (dependencyManagement below).
+         Each goes with the first quarkus.platform.version that manages its version or a later one: a
+         pin left behind would hold the platform back. Vert.x stays on 4.5.x, Jackson 2 on 2.21.x. -->
+    <netty.version>4.1.142.Final</netty.version>
+    <vertx.version>4.5.38</vertx.version>
+    <postgresql.version>42.7.15</postgresql.version>
+    <jackson.version>2.21.10</jackson.version>
     <!-- Quarkus' own property for a project's dev-mode JVM flags, which the plugin's jvmArgs
          default to: the configuration below replaces that default, so it appends the property
          after the shared flags, and a project's <jvm.args> or -Djvm.args still applies. -->
@@ -37,6 +44,62 @@
 
   <dependencyManagement>
     <dependencies>
+      <!-- The pins stand before quarkus-bom: of two imports that manage an artifact, Maven takes the first. -->
+      <dependency>
+        <groupId>io.netty</groupId>
+        <artifactId>netty-bom</artifactId>
+        <version>${netty.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- One by one: vertx-dependencies would also move slf4j, log4j, Guava and SnakeYAML. -->
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-auth-common</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-bridge-common</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-core</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-uri-template</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-web</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-web-client</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.vertx</groupId>
+        <artifactId>vertx-web-common</artifactId>
+        <version>${vertx.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+        <version>${postgresql.version}</version>
+      </dependency>
       <dependency>
         <groupId>io.quarkus.platform</groupId>
         <artifactId>quarkus-bom</artifactId>
