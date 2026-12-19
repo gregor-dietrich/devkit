@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Sourced by devkit's own scripts and tests, and by scripts/java/lint.sh for one plugin version.
+# Sourced by devkit's own Makefile, scripts and tests, and by scripts/java/lint.sh for one plugin version.
 
 # listed SRC DEST: copy to DEST what git lists in SRC, tracked or untracked but not ignored
 listed() {

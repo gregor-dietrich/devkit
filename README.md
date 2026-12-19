@@ -158,8 +158,15 @@ another pin: run `make check`.
 ## Gating devkit itself
 
 devkit is its own consumer: `make lint-repo`, `make hooks` and `make gate`
-work here as in a project, and `make test` runs all of `tests/run.sh`, so
-the push gate needs what its java, python and floor parts need. By default
+work here as in a project. `make test`, the push gate's second stage, runs
+the shell, python and floor parts of `tests/run.sh` and needs what they need.
+It leaves the java part, which takes longer than the others together, to CI,
+which runs it on every pull request and every push to `main`, and whose
+checks `main` requires. A release's tree is the exception:
+while the version in `java/parent/pom.xml` is not the one `devkit.toml` pins,
+from the release commit until the pin follows, `make test` runs the java part
+too. `make test-all` always runs all four, and `tests/run.sh --only REGEX
+java` the java checks whose label matches `REGEX`. By default
 (`GATES=tree`, which `make check` and `make check-devkit` are the exceptions
 to) the targets run the working tree's own scripts, so each change is gated
 by itself. With `GATES=release` they run the release `devkit.toml` pins,
@@ -322,6 +329,9 @@ its closures to every consumer that bumps to it, so a failing advisory is
 fixed or justified in the closure's `audit-ignore`, in a pull request of its
 own, first.
 
+Where the git hooks are not installed, run `make gate` on the merged `main`
+too, since the tag's push then runs no gate.
+
 Then tag with this snippet rather than `make tag`. It needs git 2.36 or later
 (older git reads `core.fsmonitor=false` as the path of a hook named `false`),
 python3, ssh-keygen (OpenSSH 8.1 or later), and the release key's private key
@@ -359,12 +369,14 @@ nothing; when the push fails, it deletes the local tag too and says to check
 origin before retrying; when it cannot delete the tag, it says to delete it
 before any other push. It pushes that tag alone (`--no-follow-tags`). Where the
 git hooks are installed, that push runs the `pre-push` gate unless `make gate`
-passed on this `main`. Interrupted with Ctrl-C, the snippet may leave the local
-tag, which the next run names (delete it before any other push:
-`push.followTags` would send it along), and, during the `devkitw` check, its
-temporary directory under `$TMPDIR` (`/tmp` when unset; `chmod -R u+w` it before
-removing it, since the cache in it may be read-only). A tag only the remote
-holds is not seen before the push, which the remote then rejects.
+passed on this `main`. Either way the gate includes the java part, since
+`devkit.toml` does not pin the release yet ("Gating devkit itself").
+Interrupted with Ctrl-C, the snippet may leave the local tag, which the next
+run names (delete it before any other push: `push.followTags` would send it
+along), and, during the `devkitw` check, its temporary directory under `$TMPDIR`
+(`/tmp` when unset; `chmod -R u+w` it before removing it, since the cache in it
+may be read-only). A tag only the remote holds is not seen before the push,
+which the remote then rejects.
 `tests/release_snippet_test.sh` runs the snippet as printed here, the first `sh`
 block of this section, non-interactively:
 

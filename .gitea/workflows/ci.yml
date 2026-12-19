@@ -13,7 +13,10 @@
 # the shell and python jobs' unprivileged legs run their parts as a user
 # created for the leg, which takes the sealed caches' non-root paths that root
 # never takes (#95, #203): the floor and python parts are the ones that run the
-# real sealed uv. The long steps carry a timeout-minutes of their own, at least
+# real sealed uv. The java job has no such leg, an accepted gap: it is by far
+# the longest, and a release's gate runs the java part as the releaser's own
+# user before any consumer can pin the release (README, "Releasing").
+# The long steps carry a timeout-minutes of their own, at least
 # twice the step's slowest recent run (shell about 23 minutes), java's aside: its
 # slowest recent run took 114 minutes, on the slower runner, and twice that
 # would pass the runner's own 3-hour job timeout (its job containers run

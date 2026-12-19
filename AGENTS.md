@@ -126,7 +126,10 @@ break a gate silently.
   decisions, gitleaks and markdownlint. `GATES=tree` (the default) runs the
   working tree's scripts, `GATES=release` those of the release
   `devkit.toml` pins; CI runs both (README, "Gating devkit itself").
-- `make test` runs all of `tests/run.sh`. `tests/run.sh shell`, `floor`, `java`
+- `make test` runs the shell, python and floor parts of `tests/run.sh`, and
+  `make test-all` the java part too. The java part is left to CI, whose
+  checks `main` requires, except on a release's tree, where `make test` adds
+  it (README, "Gating devkit itself"). `tests/run.sh shell`, `floor`, `java`
   or `python` runs one part; its header lists what each part needs. The
   shell part needs the npm registry on first use; the floor part runs the
   shell part's tests and inline Python checks under a CPython 3.11 and the
@@ -145,6 +148,14 @@ break a gate silently.
 - `make hooks` once per clone; `make gate` runs `make lint-repo test` and
   records a passing clean HEAD, so `pre-push` skips it. Commit first, then
   run `make gate`, then push.
+- Before pushing a change to what the java part runs (`java/`, `make/`,
+  `scripts/`, `markdown/`, `devkitw`, what the part uses of `tests/`), run the
+  java checks it touches: `tests/run.sh --only REGEX java`, where `REGEX`
+  matches their labels and those of the checks they build on: a check without
+  one of those may fail, or pass on less than its label says. The report names
+  the checks that ran and says that CI runs the rest.
+- After a push, suggest a monitor of the pull request's CI run in the report;
+  start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when
   run on its own (or with `check-devkit`), and runs the working tree's
   `scripts/hooks.sh status` (the copy `make hooks` installs from) and

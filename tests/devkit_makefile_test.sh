@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for devkit's own top-level Makefile, offline: how it selects GATES.
+# Tests for devkit's own top-level Makefile, offline: how it selects GATES and
+# the parts make test runs.
 # The real Makefile is copied into a temp project whose devkitw is a stub that
 # records its call and prints a stub tree, so "release" means the stub ran and
 # "tree" means it did not; nothing is fetched. Covered: check and check-devkit,
@@ -14,8 +15,10 @@
 # and fails when that visit fails or the script does not pin both.
 # check-hooks runs the working tree's scripts/hooks.sh, which `make hooks`
 # installs from, with DEVKIT set to the tree in its environment, in release
-# mode too, while check-devkit still compares against the stub. Prints
-# PASS/FAIL per check.
+# mode too, while check-devkit still compares against the stub. make test runs
+# every part of tests/run.sh but java, and java too, saying so, when devkit.toml
+# does not pin the parent's version or that version cannot be read; make
+# test-all runs tests/run.sh bare. Prints PASS/FAIL per check.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -139,5 +142,28 @@ run -- check
 verdict "make check runs the tree's hooks.sh status, and check-devkit still the pin" "$( ((rc == 0)) && has "$tree/scripts/hooks.sh\" status" && ! has "$work/stub/scripts/hooks.sh" && has "cd \"$work/stub\"" && echo ok || echo no)"
 run_real -- GATES=release check-hooks
 verdict "release-mode check-hooks runs the tree's hooks.sh with DEVKIT set to the tree" "$( ((rc == 0)) && [[ $'\n'$out$'\n' == *$'\n'"tree hooks.sh DEVKIT=$tree"$'\n'* ]] && ! has 'pin hooks.sh' && echo ok || echo no)"
+
+# make test, over a stub tests/run.sh that prints its arguments and the real python3.
+mkdir -p "$proj/tests" "$proj/java/parent"
+printf '#!/usr/bin/env bash\necho "run.sh($*)"\n' >"$proj/tests/run.sh"
+chmod +x "$proj/tests/run.sh"
+rm "$work/bin/python3"
+pinned() { # pinned POM_VERSION PIN: the parent at POM_VERSION, devkit.toml pinning PIN
+  printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><version>%s</version></project>\n' "$1" >"$proj/java/parent/pom.xml"
+  printf '[devkit]\nversion = "%s"\n' "$2" >"$proj/devkit.toml"
+}
+tests_run() { # tests_run DESCRIPTION TARGET ARGS [TEXT]: make TARGET passes, running tests/run.sh with ARGS alone and saying TEXT
+  run_real -- "$2"
+  verdict "$1" "$( ((rc == 0)) && [[ $'\n'$out$'\n' == *$'\n'"run.sh($3)"$'\n'* ]] && has "${4-}" && echo ok || echo no)"
+}
+pinned 1.2.3 v1.2.3
+tests_run "make test leaves out the java part when devkit.toml pins the tree's version" test "shell python floor"
+tests_run "make test-all runs every part" test-all ""
+pinned 1.3.0 v1.2.3
+tests_run "make test adds the java part on a release's tree, saying so" test "shell java python floor" "does not pin this tree's version ('1.3.0')"
+pinned 1.2.3 v1.2.30
+tests_run "make test adds the java part when the pin only starts with the tree's version" test "shell java python floor" "('1.2.3')"
+rm "$proj/java/parent/pom.xml"
+tests_run "make test adds the java part when the tree's version cannot be read" test "shell java python floor" "('')"
 
 ((fails == 0))

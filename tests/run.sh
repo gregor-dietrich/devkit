@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # devkit's test entrypoint, for CI and by hand: tests/run.sh [shell] [java]
-# [python] [floor], each part at most once (no argument runs all four). Prints
+# [python] [floor], each part at most once (no argument runs all four), or
+# tests/run.sh --only REGEX java, the java part's checks whose label matches
+# REGEX (a bash ERE), and the exempt ones, which others build on. A check that
+# builds on any other one left out may fail, or pass on less than its label
+# says. The run ends by saying how many matched, and fails when none did. Prints
 # PASS/FAIL per check with its time and status. The parts always run in that
 # order, whatever the command line's: floor follows python, whose first make
 # install must bootstrap uv. floor, java and python share one temp dir (TMPDIR
@@ -11,7 +15,9 @@
 #   shell  that PARENTS (scripts/java/parent_check.py) lists two or more
 #          existing files, that a check outliving check_limit ends the run as
 #          timed out, prints what make printed and leaves no process behind
-#          (check_times_out), that run.sh runs make only through make_out
+#          (check_times_out), that --only runs the matching and the exempt
+#          checks alone, fails when none matches and is refused with another
+#          part or a bad REGEX, that run.sh runs make only through make_out
 #          and logged (and that the check rejects a run elsewhere), run
 #          every script through shellcheck, that every
 #          tests/*_test.sh setting GIT_CONFIG_GLOBAL points it at its own
@@ -588,8 +594,9 @@ shopt -s globstar
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 fails=0
-# Set by prepare and publish, which skip when they are set, so none may come from the caller's environment.
-work='' label_prefix='' tag='' bare='' commit='' check_dir=''
+# Reset, so none comes from the caller's environment (prepare and publish skip what is set).
+work='' label_prefix='' tag='' bare='' commit='' check_dir='' only='' exempt=''
+ran=0 # the checks whose label matches --only's REGEX
 newest_python=3.15 # the newest stable CPython; floor_newest_stable fails when the pinned uv offers a newer one
 # Seconds a check may run, then its process tree gets TERM and, check_grace seconds later, KILL. The slowest check
 # takes about 3 minutes on a CI runner (174 s in a green run), so this leaves more than three times that: a check
@@ -659,6 +666,8 @@ check_watchdog() {
 check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds and report how it went
   local label=$1 start=$SECONDS rc=0 dir pid watch parent=$BASHPID files i
   shift
+  # With --only, the checks whose label matches run, and the exempt ones, which later checks build on.
+  if [[ -z $only || ${label_prefix-}$label =~ $only ]]; then ran=$((ran + 1)); elif [[ -z $exempt ]]; then return 0; fi
   dir=$(mktemp -d "$checks/check.XXXXXX")
   # In run.sh's own process group, so a Ctrl-C, Ctrl-Z, Ctrl-\ or hangup reaches the check as it always did. Without
   # job control bash makes an asynchronous job ignore INT and QUIT, which a function COMMAND would keep (it would run
@@ -695,6 +704,16 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
     fails=$((fails + 1))
   fi
   rm -rf "$dir"
+}
+
+# only_ran: with --only, say how many checks matched; fails when none did. Without it, nothing.
+only_ran() {
+  [[ -n $only ]] || return 0
+  ((ran > 0)) || {
+    echo "ERROR: --only '$only' matches no check's label, so nothing was tested."
+    return 1
+  }
+  echo "--only '$only': $ran matching check(s) ran, not the whole java part. One that builds on a check this run left out may fail, or pass on less than its label says."
 }
 
 # git_isolated [FILE...]: each test file (default: every tests/*_test.sh) that sets GIT_CONFIG_GLOBAL
@@ -838,6 +857,34 @@ check_times_out() {
   )
 }
 
+# only_selects: with --only, check runs the matching and the exempt checks alone, and only_ran counts the matching ones
+# and fails when there are none.
+only_selects() {
+  (
+    # shellcheck disable=SC2030 # the subshell counts its own
+    local out rc=0 fails=0 ran=0 only='^b.d$|^z'
+    out=$(check bad true; check "not bad" false; exempt=1 check kept true; check zeta false; echo "ran $ran, failed $fails"; only_ran) || rc=$?
+    [[ $rc == 0 && $out == "PASS bad ("*$'\nPASS kept ('*$'\nFAIL zeta ('*$'\nran 2, failed 1\n--only '*": 2 matching check(s) ran, "* && $out != *"not bad"* ]] || {
+      printf '%s\n(status %s)\n' "$out" "$rc"
+      exit 1
+    }
+    if out=$(exempt=1 check kept true; only_ran) || [[ $out != *"matches no check's label"* ]]; then
+      printf 'only_ran passed, or said the wrong thing, with no match:\n%s\n' "$out"
+      exit 1
+    fi
+  )
+}
+
+# only_refused ARG...: run.sh ARG... exits 2 before it runs a check.
+only_refused() {
+  local out rc=0
+  out=$("$root/tests/run.sh" "$@" 2>&1) || rc=$?
+  [[ $rc == 2 && $out != *PASS* && $out != *FAIL* ]] || {
+    printf '%s\n(status %s)\n' "$out" "$rc"
+    return 1
+  }
+}
+
 # empty_list_empty: java/config/empty-list.txt exists and holds nothing, which the parent's pins of the includes,
 # excludes, systemPropertiesFile, license merge file and artifactFiltersUrl (as a file:// URI) read as no entry.
 empty_list_empty() {
@@ -848,6 +895,13 @@ shell_part() {
   check "parent: PARENTS in parent_check.py parses to two or more existing parent POMs" parent_poms_parse
   check "parent: java/config/empty-list.txt exists and is empty, so the parent's pinned selector files name no entry" empty_list_empty
   check "run.sh: a check that outlives its limit ends the run as timed out, prints what make printed, and leaves no process behind" check_times_out
+  check "run.sh: --only runs the matching and the exempt checks alone, counts the matching ones, and fails when there are none" only_selects
+  check "run.sh: --only is refused with a part other than java" only_refused --only x shell
+  check "run.sh: --only is refused beside a second part" only_refused --only x java python
+  check "run.sh: --only is refused without a part" only_refused --only x
+  check "run.sh: --only is refused after the part" only_refused java --only x
+  check "run.sh: --only is refused with an empty REGEX" only_refused --only '' java
+  check "run.sh: --only is refused with an invalid REGEX" only_refused --only '(' java
   check "run.sh: make runs only in make_out and logged, where a timed-out check's output is kept or already printed" make_direct "$root/tests/run.sh"
   check "run.sh: the make_out check rejects a make run elsewhere, naming its function" make_direct_rejects
   check "shellcheck" shellcheck_all
@@ -1487,20 +1541,25 @@ logged() { # logged DIR TARGET: make TARGET in DIR, its output also kept in DIR.
 run_fixture() {
   local name=${1##*/} proj=$work/${1##*/} target
   setup "$1" "$proj"
-  check "$name: make help" help_lists "$proj"
+  # exempt: it makes the copy's .devkit link, which later checks use.
+  exempt=1 check "$name: make help" help_lists "$proj"
   for target in $2; do
     check "$name: make $target" logged "$proj" "$target"
   done
 }
 
 # unchanged DIR EXCLUDE...: run_fixture's copy of DIR differs from DIR only in .git, the .devkit
-# link, devkitw, the pin (devkit.toml) and each EXCLUDE.
+# link, devkitw, the pin (devkit.toml) and each EXCLUDE. Fails when its make format did not run.
 unchanged() {
   local excludes=() exclude
   for exclude in .git .devkit devkitw devkit.toml "${@:2}"; do
     excludes+=(-x "$exclude")
   done
-  check "${1##*/}: no source changed (format included)" diff -r "${excludes[@]}" "$1" "$work/${1##*/}"
+  check "${1##*/}: no source changed (format included)" formatted_same "$work/${1##*/}" "$1" "${excludes[@]}"
+}
+formatted_same() { # formatted_same COPY DIR DIFF_OPTION...: COPY's make format left its log, and COPY equals DIR
+  [[ -e $1.format.log ]] || { echo "$1.format.log is missing: make format did not run"; return 1; }
+  diff -r "${@:3}" "$2" "$1"
 }
 
 # make_out DIR TARGET: make TARGET in DIR, its output and errors printed once it ends, and its status. Every make
@@ -3636,7 +3695,8 @@ negatives() {
   sed_into "$work/checkstyle-opt-out/pom.xml" 's|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-checkstyle-plugin</artifactId><configuration><skip>true</skip></configuration></plugin></plugins></build>\n&|'
   check "java-monolith: a module that redeclares maven-checkstyle-plugin with <skip>true</skip> still opts out of Checkstyle under make lint" \
     make_says pass "$work/checkstyle-opt-out" lint
-  negative spotbugs lint "DM_CONVERT_CASE" "$main" '/@SuppressFBWarnings/d; /^import edu/,+1d'
+  # exempt: weaken_files copies its SpotBugs report.
+  exempt=1 negative spotbugs lint "DM_CONVERT_CASE" "$main" '/@SuppressFBWarnings/d; /^import edu/,+1d'
   MAVEN_ARGS=-Dspotbugs.skip=true check "java-monolith: -Dspotbugs.skip does not silence SpotBugs, which fails make lint" \
     make_says fail "$work/negative-spotbugs" lint "DM_CONVERT_CASE"
   # make lint passes -Dmaven.test.skip=false and the parent pins the compiler's skipMain, so neither a test nor
@@ -3703,10 +3763,11 @@ negatives() {
     make_says fail "$work/negative-red-test-pom-skip" test "GreeterTest"
   # The parent pins the gates' thresholds and selectors, and the targets force the unset selectors and the project
   # directory (scripts/lib/forced_args.sh): no route sets one to weaken a gate. Each case sets every weakening of its gate at
-  # once, so it passes its break if any single value regressed. Files the values name sit in $work/weaken.
-  check "java-monolith: the files the weakening values name are written" \
+  # once, so it passes its break if any single value regressed. Files the values name sit in $work/weaken. The next
+  # two checks are exempt: a case naming a file they write would still pass without it.
+  exempt=1 check "java-monolith: the files the weakening values name are written" \
     weaken_files
-  check "java-monolith: the PostDiscoveryFilter, the exiting SpotBugs agent and the exiting SpotBugs detector the weakening values name compile and jar" \
+  exempt=1 check "java-monolith: the PostDiscoveryFilter, the exiting SpotBugs agent and the exiting SpotBugs detector the weakening values name compile and jar" \
     weaken_jars
   local w=$work/weaken
   spotbugs_extra=("-Dspotbugs.excludeBugsFile=$w/exclude-bugs.xml" "-Dspotbugs.excludeBugsFiles=$w/exclude-bugs.xml"
@@ -4528,7 +4589,7 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   git -C "$proj" checkout -q main # setup inits it
   printf 'key = main\n' >"$proj/merge.cfg"
   git -C "$proj" commit -q -am main
-  check "java-monolith: the merge conflicts, as meant" conflicted "$proj" side
+  exempt=1 check "java-monolith: the merge conflicts, as meant" conflicted "$proj" side # exempt: the commit below resolves it
   printf 'key = %s\n' "$leak" >"$proj/merge.cfg"
   git -C "$proj" add merge.cfg
   git -C "$proj" commit -q --no-edit
@@ -6668,18 +6729,28 @@ floor_part() {
   isolated floor_checks
 }
 
+usage() {
+  echo "usage: tests/run.sh [shell] [java] [python] [floor], each part at most once, or tests/run.sh --only REGEX java" >&2
+  exit 2
+}
+matches() { [[ $1 =~ $2 ]]; } # 2 when $2 is no valid ERE
+if [[ ${1-} == --only ]]; then
+  [[ $# == 3 && -n $2 && $3 == java ]] || usage
+  only=$2 rc=0
+  matches '' "$only" 2>/dev/null || rc=$?
+  ((rc < 2)) || { echo "ERROR: --only '$only' is not a valid regular expression." >&2; usage; }
+  shift 2
+fi
 [[ $# -gt 0 ]] || set -- shell java python floor
 seen=' '
 for part in "$@"; do
-  [[ $part =~ ^(shell|floor|java|python)$ && $seen != *" $part "* ]] || {
-    echo "usage: tests/run.sh [shell] [java] [python] [floor], each part at most once" >&2
-    exit 2
-  }
+  [[ $part =~ ^(shell|floor|java|python)$ && $seen != *" $part "* ]] || usage
   seen+="$part "
 done
 # A fixed order, whatever the command line's: floor must follow python, whose first make install
 # must find no uv in the shared cache to show that it bootstraps one.
 for part in shell java python floor; do [[ $seen != *" $part "* ]] || "${part}_part"; done
+only_ran || exit 1
 [[ $fails == 0 ]] || {
   echo "$fails check(s) failed"
   exit 1
