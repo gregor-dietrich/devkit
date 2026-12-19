@@ -488,6 +488,16 @@ release removes the flags `LoopConditionChecker:ParenthesizedConditions`,
 `error-prone.extra.args`, whose severity flags now apply in the order they are
 written. Run `make clean` once after the bump so stale classes are recompiled.
 
+The Quarkus parent now pins Quarkus 3.40.2.1 (LTS) rather than 3.40.2, which
+fixes two critical authorization bypasses in path-based HTTP security,
+CVE-2026-121844 and CVE-2026-121840. An application with a Quarkus security
+extension now answers 400 to a request whose path is ambiguous, and this cannot
+be switched off: one with a backslash, encoded or not, or with an encoded slash
+(`%2F`) next to a matrix parameter. Quarkus' [Ambiguous request
+paths](https://quarkus.io/version/3.40/guides/security-authorize-web-endpoints-reference#ambiguous-paths)
+has the full list. A client that sends such a value in the path moves it to a
+query parameter or the body.
+
 ### Upgrading from v0.13.x
 
 The Vaadin parent now installs the frontend with pnpm rather than npm: its new
