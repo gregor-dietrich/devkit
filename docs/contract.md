@@ -2684,6 +2684,9 @@ project may not keep, such as `.npmrc`, `vite.generated.ts` and
 `tsconfig.json`. Commit `pnpm-lock.yaml`, `pnpm-workspace.yaml` and the changed
 `package.json` in the frontend directory, remove a `package-lock.json` that is
 still there, and drop what else is new and was not committed before.
+On npm (`vaadin.pnpm.enable` at `false`) the same command updates
+`package-lock.json`: commit that file and the changed `package.json` instead,
+and keep `package-lock.json`.
 
 The effective `vaadin.version` is the parent's, and `check_frontend_deps.py`
 reads it from the frontend module (Scripts). It compares the `@vaadin/*`
