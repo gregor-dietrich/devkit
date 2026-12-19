@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- devkit's Vaadin parent POM: devkit's Quarkus parent plus what every Vaadin UI module shares:
-     the Vaadin version and BOM, the Quarkus extension, the frontend build of the production
-     profile, the Node and package manager settings of the Quarkus build and dev mode, the package
-     manager of the tests' JVMs, and the lint and static-analysis relaxations Vaadin components
-     need (-Xlint:-serial, -Xlint:-this-escape, and through the hooks
-     of devkit's parent POM a SpotBugs filter and a PMD ruleset). A Vaadin UI module declares it as
-     its <parent> with <relativePath>.devkit/java/vaadin/pom.xml</relativePath> (the path from that
-     pom's directory), so Maven reads it through the link devkitw creates. It is published to no
-     repository and has no <version> of its own: it takes devkit-quarkus-parent's, which is the
-     devkit release tag without the "v" and stays literal here. The interface is docs/contract.md
-     ("Vaadin parent").
+<!-- devkit's Vaadin parent POM: devkit's Quarkus parent plus what every Vaadin UI module shares: the
+     Vaadin version and BOM, a security release of Jackson 3 ahead of Vaadin's, the Quarkus
+     extension, the frontend build of the production profile, the Node and package manager settings
+     of the Quarkus build and dev mode, the package manager of the tests' JVMs, and the lint and
+     static-analysis relaxations Vaadin components need (-Xlint:-serial, -Xlint:-this-escape, and
+     through the hooks of devkit's parent POM a SpotBugs filter and a PMD ruleset). A Vaadin UI
+     module declares it as its <parent> with <relativePath>.devkit/java/vaadin/pom.xml</relativePath>
+     (the path from that pom's directory), so Maven reads it through the link devkitw creates. It is
+     published to no repository and has no <version> of its own: it takes devkit-quarkus-parent's,
+     which is the devkit release tag without the "v" and stays literal here. The interface is
+     docs/contract.md ("Vaadin parent").
 
      vaadin.version moves with a devkit release, so the BOM, vaadin-quarkus-extension with its
      deployment modules, and vaadin-maven-plugin are checked against the plugin checksums at the
@@ -35,6 +35,10 @@
     <vaadin.version>25.4.0</vaadin.version>
     <!-- Bump together with vaadin.version, to the new release's FrontendTools.DEFAULT_NODE_VERSION. -->
     <vaadin.node.version>v26.15.0</vaadin.node.version>
+    <!-- A security release of Jackson 3, which only Vaadin brings, ahead of Vaadin's own version. It goes
+         with the first vaadin.version that brings it or a later one. It stays on 3.1.x: 3.2 needs
+         jackson-annotations 2.22, and the Quarkus platform manages 2.21. -->
+    <jackson3.version>3.1.10</jackson3.version>
     <!-- Defaults a module overrides in its own <properties>. -->
     <vaadin.require.home.node>true</vaadin.require.home.node>
     <vaadin.ci.build>true</vaadin.ci.build>
@@ -53,6 +57,13 @@
         <groupId>com.vaadin</groupId>
         <artifactId>vaadin-bom</artifactId>
         <version>${vaadin.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>tools.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson3.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>

@@ -1724,11 +1724,12 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `pmd-plugin.version`, `pmd.version`, `resources-plugin.version`,
   `spotbugs-plugin.version`, `spotbugs.version`, `spotless-plugin.version`,
   `surefire-plugin.version`; and the derived parents': the Quarkus parent's
-  `quarkus.platform.version`, the Vaadin parent's `vaadin.version` and
-  `vaadin.node.version`), and manages the
-  `org.jacoco` artifacts at the JaCoCo plugin's version, so Quarkus' own
-  JaCoCo matches the plugin's. `pmd.version` is the PMD and CPD that
-  `pmd-plugin.version` runs, in place of the ones the plugin brings.
+  `quarkus.platform.version`, `netty.version`, `vertx.version`,
+  `postgresql.version` and `jackson.version`, the Vaadin parent's
+  `vaadin.version`, `vaadin.node.version` and `jackson3.version`), and
+  manages the `org.jacoco` artifacts at the JaCoCo plugin's version, so
+  Quarkus' own JaCoCo matches the plugin's. `pmd.version` is the PMD and CPD
+  that `pmd-plugin.version` runs, in place of the ones the plugin brings.
   `spotbugs.version` is the analyzer
   `spotbugs-plugin.version` runs, which SpotBugs is told to use as a plugin
   dependency; the parent manages `com.github.spotbugs:spotbugs-annotations`
@@ -2556,6 +2557,20 @@ that inherits it. It adds:
   at it, so a Quarkus artifact is declared without a `<version>`. The
   `org.jacoco` management of `devkit-parent` wins over the BOM's. It adds no
   runtime extension: what a module runs on is its own choice.
+- security releases of four libraries whose version in that BOM has published
+  advisories: Netty (`netty.version`, through `io.netty:netty-bom`), Jackson 2
+  (`jackson.version`, through `com.fasterxml.jackson:jackson-bom`), the
+  PostgreSQL driver (`postgresql.version`) and Vert.x (`vertx.version`, for
+  `vertx-auth-common`, `vertx-bridge-common`, `vertx-core`,
+  `vertx-uri-template`, `vertx-web`, `vertx-web-client` and
+  `vertx-web-common`; any other Vert.x module stays at the BOM's version).
+  They win over the BOM's and add no dependency. Each goes with the devkit
+  release whose platform manages its version or a later one. A project that
+  needs another version of one manages the artifact in its own
+  `<dependencyManagement>`, which wins over the parent's, with a literal
+  version or one behind a property of another name. A BOM the project imports
+  there wins over the parent's Netty and Jackson, older or newer, but not over
+  the driver and the Vert.x modules: each of those needs an entry of its own.
 - `io.quarkus:quarkus-junit` in test scope, for `@QuarkusTest`.
 - `io.quarkus.platform:quarkus-maven-plugin` at `quarkus.platform.version`,
   with `<extensions>true</extensions>` and no explicit `<executions>`:
@@ -2636,6 +2651,9 @@ applies to a project that inherits it. It adds:
   build installs), the import of `com.vaadin:vaadin-bom` at `vaadin.version`,
   so a Vaadin artifact is declared without a `<version>`, and
   `com.vaadin:vaadin-quarkus-extension` as a dependency.
+- `jackson3.version` and the import of `tools.jackson:jackson-bom` at it, a
+  security release of the Jackson 3 that Vaadin brings, on the terms of the
+  Quarkus parent's four.
 - The overridable defaults `vaadin.require.home.node`, `vaadin.ci.build` and
   `vaadin.pnpm.enable` (Parent POM), and the quarkus-maven-plugin
   `<systemProperties>` that hand the Node and package manager settings to the
