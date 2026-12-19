@@ -473,15 +473,15 @@
 #          compile, with no configuration of its own that sets the Node
 #          version, CI build, home Node, pnpm or React flag, with the parent's
 #          Node, CI, pnpm and React properties, and with the pnpm and React
-#          ones handed to the JVMs of surefire and failsafe; neither builds
-#          natively or runs the frontend build, and each of those two checks
-#          fails without its flag. Expect the plugin's descriptor to read those
-#          properties under those names (from ~/.m2, where dependency:get
-#          through mvn_checked.sh resolves the jar first, its SHA-256 verified),
-#          and that check to refuse a jar whose hash differs, one the checksums
-#          do not list, a missing one, a descriptor that binds ciBuild to
-#          another property and a Vaadin parent that does not define
-#          vaadin.ci.build.
+#          ones handed to the Quarkus build step, dev mode and the JVMs of
+#          surefire and failsafe; neither builds natively or runs the frontend
+#          build, and each of those two checks fails without its flag. Expect
+#          the plugin's descriptor to read those properties under those names
+#          (from ~/.m2, where dependency:get through mvn_checked.sh resolves
+#          the jar first, its SHA-256 verified), and that check to refuse a
+#          jar whose hash differs, one the checksums do not list, a missing
+#          one, a descriptor that binds ciBuild to another property and a
+#          Vaadin parent that does not define vaadin.ci.build.
 #          Expect quarkus:dev on java-quarkus' api and ui, run through
 #          mvn_checked.sh into a local repository of its own (dev mode's own
 #          artifacts outside java/checksums resolve unverified there), to start
@@ -5548,7 +5548,7 @@ java_part() {
     native_own_skipits
   check "java-quarkus: the native profile check fails without -Dnative" \
     native_inactive
-  check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI, pnpm and React properties resolved, the pnpm and React ones handed to the tests' JVMs" \
+  check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI, pnpm and React properties resolved, the pnpm and React ones handed to the Quarkus build step, dev mode and the tests' JVMs" \
     production_active
   check "vaadin parent: the production profile check fails without -Pproduction" \
     production_inactive
@@ -5816,7 +5816,7 @@ native_inactive() {
 # holds POM's Node, CI, pnpm and React properties. Neither the plugin nor that execution sets nodeVersion, ciBuild,
 # requireHomeNodeExec, pnpmEnable or reactEnable in a <configuration>, which would override the properties the plugin's
 # parameters are bound to. surefire and failsafe hand vaadin.pnpm.enable and vaadin.react.enable, resolved, to the
-# tests' JVMs.
+# tests' JVMs, and quarkus-maven-plugin hands them to the Quarkus build step (vaadin.build.*) and dev mode.
 # Fails naming what differs.
 production_pom() {
   python3 -I -X pycache_prefix="$work/pycache" -c 'import sys, xml.etree.ElementTree as ET
@@ -5840,11 +5840,15 @@ for holder in [plugins[0], *executions]:
 for name in ("vaadin.node.version", "vaadin.ci.build", "vaadin.require.home.node", "vaadin.pnpm.enable", "vaadin.react.enable"):
     got = effective.findtext(f"m:properties/m:{name}", "", ns)
     got == prop(pom, name) or fail(f"the effective pom sets {name} to {got!r}, not {prop(pom, name)!r}")
-for runner in ("maven-surefire-plugin", "maven-failsafe-plugin"):
-    for name in ("vaadin.pnpm.enable", "vaadin.react.enable"):
-        got = [p.findtext(f"m:configuration/m:systemPropertyVariables/m:{name}", None, ns)
-               for p in effective.iterfind("m:build/m:plugins/m:plugin", ns) if p.findtext("m:artifactId", "", ns) == runner]
-        got == [prop(pom, name)] or fail(f"{runner} hands the tests {name} {got}")' \
+runtime = [(name, name) for name in ("vaadin.pnpm.enable", "vaadin.react.enable")]
+build = [("vaadin.build.pnpm-enable", "vaadin.pnpm.enable"), ("vaadin.build.react-enabled", "vaadin.react.enable")]
+for artifact, holder, keys in (("maven-surefire-plugin", "systemPropertyVariables", runtime),
+                               ("maven-failsafe-plugin", "systemPropertyVariables", runtime),
+                               ("quarkus-maven-plugin", "systemProperties", build + runtime)):
+    for key, name in keys:
+        got = [p.findtext(f"m:configuration/m:{holder}/m:{key}", None, ns)
+               for p in effective.iterfind("m:build/m:plugins/m:plugin", ns) if p.findtext("m:artifactId", "", ns) == artifact]
+        got == [prop(pom, name)] or fail(f"{artifact} hands on {key} as {got}, not {prop(pom, name)!r}")' \
     "$1" "$2" "$root/tests"
 }
 
