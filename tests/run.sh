@@ -935,6 +935,7 @@ config_checks() {
     lists_reject 's|\(<dependency-plugin.version>\)[^<]*|\10.0.1|' "" dependency_versions_match
   check "parent: the PMD module check rejects a pmd.version the listed modules do not have" \
     lists_reject 's|\(<pmd.version>\)[^<]*|\17.0.0|' "the parent pins '7.0.0'" pmd_modules_match
+  check "parent: the PMD module check rejects a module java/checksums lists at another version" pmd_modules_stray
   check "parent: the log4j-core exclusion check rejects an exclusion of another groupId" \
     lists_reject '/<exclusion>/,/<\/exclusion>/s|<groupId>org.apache.logging.log4j<|<groupId>org.example<|' "does not exclude log4j-core" spotbugs_log4j_excluded
   check "parent: the encoding check rejects a parent without the report encoding" \
@@ -1310,8 +1311,7 @@ meant = {("UnitTestShouldIncludeAssert", "extraAssertMethodNames", "${pmd.extraA
          ("LinguisticNaming", "checkGetters", "false"), ("LinguisticNaming", "checkPrefixedTransformMethods", "false")}
 rules = ET.parse(sys.argv[1]).getroot().findall("p:rule", ns)
 set_ = {(r.get("ref", "").rsplit("/", 1)[-1], p.get("name"), p.get("value")) for r in rules for p in r.iterfind("p:properties/p:property", ns)}
-sys.exit(f"{sys.argv[1]} sets properties devkit does not: {sorted(set_ - meant)}") if set_ - meant else None
-sys.exit(f"{sys.argv[1]} lacks properties devkit sets: {sorted(meant - set_)}") if meant - set_ else None' "$1"
+sys.exit(f"{sys.argv[1]} sets other properties than devkit means to: {sorted(set_ ^ meant)}") if set_ != meant else None' "$1"
 }
 
 # ruleset_thresholds_reject SED: the check fails on a copy of the shipped ruleset run through SED
@@ -1319,7 +1319,7 @@ sys.exit(f"{sys.argv[1]} lacks properties devkit sets: {sorted(meant - set_)}") 
 ruleset_thresholds_reject() {
   local file=$root/java/config/pmd-ruleset.xml copy err
   copy=$(mktemp) && sed "$1" "$file" >"$copy" && ! cmp -s "$copy" "$file" &&
-    ! err=$(ruleset_thresholds_default "$copy" 2>&1) && [[ $err == *"sets properties devkit does not"* ]]
+    ! err=$(ruleset_thresholds_default "$copy" 2>&1) && [[ $err == *"sets other properties than devkit means to"* ]]
   local status=$?
   rm -f "$copy"
   return $status
@@ -4638,13 +4638,25 @@ spotbugs_versions_match() {
 # which make lint runs under the parent's configuration.
 dependency_versions_match() { [[ $(dependency_plugin "$root") == *":$(parent_property dependency-plugin.version "$@")" ]]; }
 
-# pmd_modules_match [POM]: every PMD module java/checksums lists is at the parent's pmd.version. One that a later
-# maven-pmd-plugin declares and the parent does not override is recorded at the plugin's own version, and fails here.
+# pmd_modules_match [POM [CHECKSUMS]]: every PMD module CHECKSUMS (java/checksums by default) lists is at the parent's
+# pmd.version. One that a later maven-pmd-plugin declares and the parent does not override is recorded at the plugin's
+# own version, and fails here.
 pmd_modules_match() {
   local listed pinned
-  listed=$(sed -nE 's|.*  net/sourceforge/pmd/[^/]+/([^/]+)/.*|\1|p' "$root/java/checksums/checksums.sha256" | sort -u | paste -sd' ')
-  pinned=$(parent_property pmd.version "$@")
+  listed=$(sed -nE 's|.*  net/sourceforge/pmd/[^/]+/([^/]+)/.*|\1|p' "${2:-$root/java/checksums/checksums.sha256}" | sort -u)
+  pinned=$(parent_property pmd.version "${1:-$root/java/parent/pom.xml}")
   [[ -n $pinned && $listed == "$pinned" ]] || { echo "java/checksums lists PMD modules at '$listed', the parent pins '$pinned'" >&2; return 1; }
+}
+
+# pmd_modules_stray: pmd_modules_match rejects a copy of java/checksums that also lists a PMD module at another version.
+pmd_modules_stray() {
+  local copy err status
+  copy=$(mktemp) && sed 's|\(.*  net/sourceforge/pmd/\)pmd-jsp/.*\.jar$|&\n\1pmd-stray/99.0.0/pmd-stray-99.0.0.jar|' \
+    "$root/java/checksums/checksums.sha256" >"$copy" &&
+    ! err=$(pmd_modules_match "$root/java/parent/pom.xml" "$copy" 2>&1) && [[ $err == *"99.0.0', the parent pins"* ]]
+  status=$?
+  rm -f "$copy"
+  return $status
 }
 
 # spotbugs_log4j_excluded POM: POM's declaration of the SpotBugs analyzer as a plugin dependency, which

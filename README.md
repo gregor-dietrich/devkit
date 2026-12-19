@@ -216,8 +216,8 @@ platform devkit supports (Linux or macOS, x86-64 or arm64), but no Maven on
 build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
 pinned Maven distribution's line, that the file lacks, and when it lists a
 per-platform native (brotli4j's `native-<os>-<arch>`) for fewer platforms than
-devkit supports (the recording resolves the others by name) or lists none, but
-not on a
+devkit supports (the recording resolves the others by name) or lists none, or a
+PMD module at another version than `pmd.version`, but not on a
 changed transitive closure, which only the re-record catches. The hashes are
 trust on first use: whatever Central served over https when the target ran.
 They detect a later substitution by a mirror, a proxy or the local
@@ -527,7 +527,8 @@ finding is fixed with the bump, or silenced at its place with
 
 - A project property named `pmd.version` must go: the parent owns that name, and
   `parent_check` fails on it. So must PMD dependencies a project gives
-  maven-pmd-plugin, which would replace the parent's engine.
+  maven-pmd-plugin, which would replace the parent's engine and which no check
+  reports.
 
 `make lint` now fails on non-private methods no production code calls. The
 contract's [Unused methods](docs/contract.md#unused-methods) section has the
