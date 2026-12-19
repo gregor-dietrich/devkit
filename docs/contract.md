@@ -42,6 +42,11 @@ commit = "<40-hex commit the tag resolves to>"
 "some-package" = "1.2.3"
 # quote names containing @, / or .: "@scope/name" = "1.2.3"
 
+# Optional, one per unused method a Maven project keeps (Unused methods).
+[[java.unused-methods.accepted]]
+method = "com.example.Clock#fixedForTests(java.time.Instant)"   # as the error line prints it
+reason = "tests set the clock through it"
+
 # Optional: the image namespaces the project publishes, and further YAML
 # files lint-pins reads as workflows (Repository gates).
 [pins]
@@ -385,9 +390,10 @@ include .devkit/make/python-uv.mk
   stdlib-only and run under `python3` 3.11 or later; a script checks that
   floor with `python3_floor` from `scripts/lib/python.sh` before it runs one.
   `make lint` runs the anchored-match gate's scan under `.venv`'s Python
-  instead (see uv projects). Every helper runs with `python3 -I`; one that
-  imports a sibling module puts its own directory first on `sys.path`, so
-  `-I` or `PYTHONSAFEPATH` does not break it.
+  instead (see uv projects). Every Python helper runs with `python3 -I`; one
+  that imports a sibling module puts its own directory first on `sys.path`, so
+  `-I` or `PYTHONSAFEPATH` does not break it. One helper is a Java program,
+  `scripts/java/UnusedMethods.java`, which the project's JDK runs from source.
 - They act on the project, never on devkit: `cd "$PROJECT_ROOT"` first, and
   resolve project files from `$PROJECT_ROOT`, devkit files from `$DEVKIT`.
 - Shared helpers live in `scripts/lib/` and are sourced as
@@ -1262,6 +1268,81 @@ file exists. A project with no rules
 of its own commits an empty `<module name="Checker"/>`; `make check` fails
 when the file is missing.
 
+### Unused methods
+
+`make lint` fails on every non-private method of the production classes that no
+production code calls. A call from a test does not count, and a method that only
+unused methods call is listed with them. The check reads the compiled classes of
+every module Maven builds below the project root together, whether or not
+`MODULES` lists it, and names the modules it read when it passes; a module in a
+Git checkout of its own, such as a submodule, is read only when `MODULES` lists
+it. `ONLY` skips the check, saying so. It needs a `JAVA_VERSION` of 24 or later;
+that and the entries below are checked before Maven starts.
+
+Not reported:
+
+- overrides and implementations of a supertype's method, `main`, enum and record
+  built-ins, and the elements of an annotation type;
+- classes generated under `target/generated-sources`, unless the module holds a
+  source file of that package and name under `src/main/java`;
+- a method with a library annotation, whatever its visibility, and a CDI
+  observer or disposer method. `java.lang` annotations, `Nullable`, `Nonnull`,
+  `NonNull`, `SuppressFBWarnings`, `JsonIgnore` and `Transactional` do not
+  count, nor does an annotation the project declares itself or one with `SOURCE`
+  retention, which is not in the class file;
+- the accessors of a field with such an annotation, where `Inject` and
+  `ConfigProperty` do not count either: a non-static `get` or `is` method
+  without parameters, or a `set` method with one, named for the field in any
+  case, with or without the field's own leading `is`.
+
+A method kept on purpose gets a `[[java.unused-methods.accepted]]` entry in
+`devkit.toml` with `method`, as the error prints it, and a non-blank `reason`.
+An entry that names no unused method fails, and so does another key, a repeated
+method or one not in the printed form. A method only reached by reflection, a
+template or a serializer needs an entry too, and so does one that only an
+accepted method calls.
+
+The check also fails on these, none of which an entry accepts:
+
+- A supertype of a project class that is on no module's compile classpath:
+  declare the dependency.
+- Two modules that hold a class of the same name: rename or move one.
+- A module that compiles classes for several Java releases into
+  `META-INF/versions`: only a `module-info` is supported there.
+- A dependency on a module the check does not read, one outside the project root
+  or in a Git checkout of its own: list it in `MODULES`.
+- A compile dependency on another module's `test-jar`: move what it shares to a
+  module of its own.
+
+A module with sources but no compiled class, as `<skipMain>` leaves it
+([Parent POM](#parent-pom)), is not checked, and `make lint` says so. Run
+`make clean` after adding `<skipMain>`, or the classes of the last build are
+still read.
+
+Accepted limits:
+
+- A library annotation such as `@Retry` or `@VisibleForTesting` hides an unused
+  method, and an annotated field hides its unused accessors.
+- What an unused class calls in its constructors, its static initialiser and its
+  overrides counts as called, and so does whatever a generated class calls.
+- An override counts as called, and so does every bridge method the compiler
+  adds. That hides an unused method of a project type which an override calls
+  through `super`, or which is overridden with concrete types for its type
+  parameters or with a narrower return type, and the public methods a public
+  class inherits from a package-private one, static and final ones aside (#459).
+- A call also counts for the methods the called one overrides and for those of
+  the same signature its class inherits, so an interface method is not reported
+  when only an implementation is called.
+- A method only called from a module that is not read is reported. Look for
+  callers there before deleting it: a build that skips a module's main classes
+  does not notice the missing method.
+- A call behind a constant that is false is not in the class file, so the method
+  it names is reported.
+- A module whose main classes only the tests of other modules call has all its
+  methods reported.
+- Every class under `target/classes` counts as the project's own, one that a
+  plugin unpacked there included.
+
 ## Parent POM
 
 `java/parent/pom.xml` is `de.vptr.devkit:devkit-parent`, the shared gate
@@ -1633,9 +1714,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   so a `<level>WARN</level>` there does not downgrade them; a project changes
   one by redeclaring it by id.
 - It pins every gate tool's version, and flatten-maven-plugin's,
-  maven-enforcer-plugin's and maven-resources-plugin's, as a property
-  (`checkstyle.version`, `checkstyle-plugin.version`,
-  `compiler-plugin.version`, `dependency-check-plugin.version`,
+  maven-dependency-plugin's, maven-enforcer-plugin's and
+  maven-resources-plugin's, as a property (`checkstyle.version`,
+  `checkstyle-plugin.version`, `compiler-plugin.version`,
+  `dependency-check-plugin.version`, `dependency-plugin.version`,
   `eclipse-formatter.version`, `enforcer-plugin.version`,
   `error-prone.version`, `findsecbugs.version`, `flatten-plugin.version`,
   `jacoco-plugin.version`, `license-plugin.version`, `nullaway.version`,
@@ -2294,6 +2376,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   so `pre-push` runs its own gate, and `pre-push` warns. A committed
   `.mvn/maven.config` or project property that sets one of the two JaCoCo
   properties is left to review.
+- The execution `unused-methods` of maven-dependency-plugin (goal
+  `build-classpath`, which `make lint` runs for the unused-method check) is
+  pinned as a whole, so no `-D`, `.mvn/maven.config` entry, project property or
+  plugin-level `<configuration>` changes the classpath file it writes; a module
+  changes it only by redeclaring that execution, which review sees. A project's
+  own use of the plugin keeps its configuration, and gets the parent's version
+  where it names none.
 - Accepted: overrides the pins leave open.
   - These stay properties, set from any route: `error-prone.extra.args`,
     which can switch Error Prone and NullAway off through any route;
@@ -2359,8 +2448,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `tests/gate_properties_classified.txt`.
   `tests/gate_properties.txt` records every user property of the gate goals
   (compiler, surefire, failsafe, JaCoCo, Checkstyle, SpotBugs, PMD, Spotless,
-  license and enforcer) with each parameter's name, and the java part of
-  `tests/run.sh` fails when a plugin bump adds, removes, renames or
+  license, enforcer and dependency) with each parameter's name, and the java
+  part of `tests/run.sh` fails when a plugin bump adds, removes, renames or
   re-defaults one, until the snapshot is regenerated; the failure names the
   rows and asks that each be classified, with a line of its class in
   `tests/gate_properties_classified.txt` (the shell part fails without it).
@@ -2418,7 +2507,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `devkit-spotbugs-filters` and `devkit-pmd-assert-names` (enforcer),
   `spotless-check` (Spotless), `spotbugs-check` (SpotBugs),
   `add-third-party` (license), `default` (failsafe), `pmd-ruleset`
-  (resources) and `vaadin-frontend` (Vaadin).
+  (resources), `unused-methods` (dependency) and `vaadin-frontend` (Vaadin).
 - Two properties are hooks of devkit's derived parents, not override points
   of a consumer: `devkit.spotbugs.filters` (empty; entries, each with its
   leading comma, appended to the baseline in SpotBugs' `excludeFilterFile`
@@ -2630,12 +2719,13 @@ plus the closure of
 dependency-check's goals (recorded without an NVD key through the plugin's
 `help` goal; the closure its analysis downloads at run time, not through Maven,
 is not) and of the help and dependency plugins that `check_frontend_deps.py`
-runs, and the other supported platforms' per-platform natives (below). Each
-line is `<sha256>  <repository path>`. Maven's resolver checks every
-artifact it resolves against the file, from a download or from the local
-repository, and fails the build on a mismatch, so a repository or mirror that
-serves other bytes for a listed coordinate, or a jar altered in the local
-repository, fails the build with
+runs (`make lint` runs the dependency plugin too, for
+[Unused methods](#unused-methods)), and the other supported platforms'
+per-platform natives (below). Each line is `<sha256>  <repository path>`.
+Maven's resolver checks every artifact it resolves against the file, from a
+download or from the local repository, and fails the build on a mismatch, so a
+repository or mirror that serves other bytes for a listed coordinate, or a jar
+altered in the local repository, fails the build with
 `Checksum validation failed … (Trusted Checksums Source: summaryFile)`.
 
 - The scripts behind `check`, `install`, `lint`, `format`, `test`, `coverage`,
@@ -2747,7 +2837,9 @@ repository, fails the build with
   names its plugin), a mismatch on an artifact of a lifecycle plugin, a plugin
   dependency or an annotation processor shows as that error. devkit invokes its
   gate plugins by `groupId:artifactId:goal`, without a version, so that the
-  parent's pin applies and a mismatch shows as that error: invoked by prefix
+  parent's pin applies and a mismatch shows as that error (only `make lint`'s
+  maven-dependency-plugin is called with one, so that a project's own version of
+  it is not used): invoked by prefix
   (`spotless:check`), a mismatch would show only as `No plugin found for
   prefix`. A consumer's own script that does the latter sees that message.
 - The file also lists the pinned Maven's distribution

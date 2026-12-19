@@ -16,7 +16,8 @@
 # the last `make install` left it; one never installed resolves from the
 # remote repositories, so `make install` first. Unset, the whole reactor
 # runs. lint's repository gates (lint-repo) and format's format-md, from
-# common.mk, always cover the whole repository.
+# common.mk, always cover the whole repository. lint's unused-method check
+# needs every module, so ONLY skips it.
 # Example: make test ONLY=<module-dir>
 #
 # Environment: REVISION (default 1.0.0-SNAPSHOT) is passed as -Drevision;
@@ -47,7 +48,7 @@ check-java: ## Verify checkstyle-project.xml, FRONTEND_DIR, Python >= 3.11, the 
 install: check ## make check, then mvn clean install -DskipTests
 	@"$(DEVKIT)/scripts/java/install.sh"
 
-lint: ## Run lint-repo, then the quality-gate plugins and the frontend pin check
+lint: ## Run lint-repo, then the quality-gate plugins, the frontend pin check and the unused-method check
 	@"$(DEVKIT)/scripts/java/lint.sh"
 
 format: ## Run format-md, then format Java sources with spotless

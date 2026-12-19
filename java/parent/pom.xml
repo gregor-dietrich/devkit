@@ -34,6 +34,7 @@
     <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
     <compiler-plugin.version>3.16.0</compiler-plugin.version>
     <dependency-check-plugin.version>13.1.0</dependency-check-plugin.version>
+    <dependency-plugin.version>3.11.0</dependency-plugin.version>
     <eclipse-formatter.version>4.41</eclipse-formatter.version>
     <enforcer-plugin.version>3.7.0</enforcer-plugin.version>
     <error-prone.version>2.54.0</error-prone.version>
@@ -144,6 +145,48 @@
   <build>
     <pluginManagement>
       <plugins>
+        <!-- scripts/java/lint.sh runs build-classpath@unused-methods, whose classpath file the
+             unused-method check reads. The configuration is on this execution, so that a project's
+             own use of the plugin keeps its own, and combine.self="override" keeps a plugin-level
+             one out. The literals beat every -D, .mvn/maven.config and pom property; the empty
+             elements discard them for the parameters whose own default is empty (a forced -D would
+             not do: an empty mdep.prefix breaks the entries). A project changes the execution only by
+             redeclaring it by id. The version is here because Maven looks up the newest one, online,
+             of a managed plugin that has none, in every build; lint.sh names the one it runs. -->
+        <plugin>
+          <artifactId>maven-dependency-plugin</artifactId>
+          <version>${dependency-plugin.version}</version>
+          <executions>
+            <execution>
+              <id>unused-methods</id>
+              <configuration combine.self="override">
+                <outputFile>${project.build.directory}/devkit/classpath</outputFile>
+                <includeScope>compile</includeScope>
+                <excludeTransitive>false</excludeTransitive>
+                <outputFilterFile>false</outputFilterFile>
+                <outputEncoding>UTF-8</outputEncoding>
+                <regenerateFile>true</regenerateFile>
+                <skip>false</skip>
+                <classifier combine.self="override" />
+                <excludeArtifactIds combine.self="override" />
+                <excludeClassifiers combine.self="override" />
+                <excludeGroupIds combine.self="override" />
+                <excludeScope combine.self="override" />
+                <excludeTypes combine.self="override" />
+                <fileSeparator combine.self="override" />
+                <includeArtifactIds combine.self="override" />
+                <includeClassifiers combine.self="override" />
+                <includeGroupIds combine.self="override" />
+                <includeTypes combine.self="override" />
+                <localRepoProperty combine.self="override" />
+                <outputProperty combine.self="override" />
+                <pathSeparator combine.self="override" />
+                <prefix combine.self="override" />
+                <type combine.self="override" />
+              </configuration>
+            </execution>
+          </executions>
+        </plugin>
         <plugin>
           <artifactId>maven-enforcer-plugin</artifactId>
           <version>${enforcer-plugin.version}</version>

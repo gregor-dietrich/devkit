@@ -38,6 +38,7 @@
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
 #          tests/python_audit_judge_test.sh,
 #          tests/java_clean_test.sh, tests/java_audit_test.sh,
+#          tests/unused_methods_test.sh,
 #          tests/duplication_test.sh, tests/anchored_match_test.sh,
 #          tests/markdown_isolation_test.sh, tests/closure_audit_test.sh,
 #          tests/tag_test.sh, tests/release_snippet_test.sh,
@@ -61,7 +62,9 @@
 #          base parent only) and that the check rejects each, in the build,
 #          its pluginManagement and a profile, that
 #          spotbugs-plugin.version is spotbugs.version plus a fourth
-#          component, and that the parent's SpotBugs analyzer dependency
+#          component and dependency-plugin.version the one
+#          check_frontend_deps.py pins, and that the parent's SpotBugs
+#          analyzer dependency
 #          excludes log4j-core, as the plugin's own declaration does, and
 #          that the parent itself declares UTF-8
 #          as its source and report encoding, and that each of those three
@@ -491,6 +494,26 @@
 #          flow-server jar in ~/.m2 after the fixtures ran, the committed
 #          checksums listing it (its SHA-256 verified;
 #          tests/vaadin_dev_keys.py), and that check to fail on a mistyped one.
+#          Without Maven, scripts/java/UnusedMethods.java must pass
+#          javac --release 24 -Xlint:all -Werror, print exactly expected.txt
+#          on the two modules and the stub jar of
+#          tests/fixtures/unused-methods, fail, naming the culprit, on each
+#          input it rejects (among them a class under META-INF/versions, three
+#          broken class files and a NUL in the classpath file), and succeed
+#          on an empty classpath file and a .pom entry, on a module without
+#          classes that another module's classpath names and on a project
+#          without a class; it must report the method of a project that
+#          declares its own Observes, tell a handwritten class from a
+#          generated one of the same file name, and read each module's
+#          classpath for its library versions; make lint on a monolith
+#          copy must fail on an unaccepted method, on a stale entry and, from
+#          an old classpath file, on a project's execution unused-methods
+#          with <skip>true</skip>, and must write the same classpath file
+#          under every -D of the pinned build-classpath parameters and a
+#          plugin-level <prefix>; it must also read a module MODULES does not
+#          list, pass on a module with <skipMain>true</skipMain> saying it is
+#          not checked, and fail on a malformed devkit.toml entry before
+#          Maven starts.
 #          audit runs only without an NVD key, where it must refuse to
 #          start, and help:effective-pom with a key set must name the key's
 #          variable and the threshold 0, and hold no key, key element or
@@ -770,6 +793,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "python audit judge tests" "$root/tests/python_audit_judge_test.sh"
   check "java clean tests" "$root/tests/java_clean_test.sh"
   check "java audit tests" "$root/tests/java_audit_test.sh"
+  check "unused_methods tests" "$root/tests/unused_methods_test.sh"
   check "duplication tests" "$root/tests/duplication_test.sh"
   check "anchored_match tests" "$root/tests/anchored_match_test.sh"
   check "markdown isolation tests" "$root/tests/markdown_isolation_test.sh"
@@ -888,12 +912,15 @@ config_checks() {
   check "spotbugs-vaadin.xml: the shape check rejects an extra pattern" \
     vaadin_file_reject spotbugs-vaadin.xml vaadin_spotbugs_shape 's|MC_OVERRIDABLE_METHOD_CALL_IN_CONSTRUCTOR|&,EI_EXPOSE_REP|' "spotbugs-vaadin.xml deviates"
   check "parent: spotbugs-plugin.version is spotbugs.version plus a fourth component" spotbugs_versions_match
+  check "parent: dependency-plugin.version is the version check_frontend_deps.py pins" dependency_versions_match
   check "parent: the SpotBugs analyzer dependency excludes log4j-core, as the plugin's own declaration does" \
     spotbugs_log4j_excluded "$root/java/parent/pom.xml"
   check "parent: java/parent/pom.xml declares UTF-8 as the source and report encoding" \
     parent_encodings "$root/java/parent/pom.xml"
   check "parent: the spotbugs-plugin.version check rejects a plugin bumped without the analyzer" \
     lists_reject 's|<spotbugs-plugin.version>4.10.5.0<|<spotbugs-plugin.version>4.10.6.0<|' "" spotbugs_versions_match
+  check "parent: the dependency-plugin.version check rejects a version bumped in the parent alone" \
+    lists_reject 's|\(<dependency-plugin.version>\)[^<]*|\10.0.1|' "" dependency_versions_match
   check "parent: the log4j-core exclusion check rejects an exclusion of another groupId" \
     lists_reject '/<exclusion>/,/<\/exclusion>/s|<groupId>org.apache.logging.log4j<|<groupId>org.example<|' "does not exclude log4j-core" spotbugs_log4j_excluded
   check "parent: the encoding check rejects a parent without the report encoding" \
@@ -1583,11 +1610,18 @@ assert_helper_checks() { # a test whose only check is a helper PMD does not know
     make_says pass "$dir" lint
 }
 
+# unused_accepted DIR METHOD: DIR's devkit.toml gains a [[java.unused-methods.accepted]] entry for METHOD, which make
+# lint's unused-method check requires of a method only tests call
+unused_accepted() {
+  printf '\n[[java.unused-methods.accepted]]\nmethod = "%s"\nreason = "only the tests of this case call it"\n' "$2" >>"$1/devkit.toml"
+}
+
 # cpd_duplicate: a class holding one block twice fails lint, CPD naming the file and line of each copy, also under
 # -Dcpd.skip; it passes lint at 100 tokens, so the parent's 65 reaches CPD.
 cpd_duplicate() {
   local dir=$work/negative-cpd
   setup "$root/tests/fixtures/java-monolith" "$dir"
+  unused_accepted "$dir" 'devkit.fixture.Dup#first(int,int)' && unused_accepted "$dir" 'devkit.fixture.Dup#second(int,int)'
   cat >"$dir/src/main/java/devkit/fixture/Dup.java" <<'JAVA'
 package devkit.fixture;
 
@@ -1643,6 +1677,7 @@ cpd_annotations_copy() {
   local dir=$work/$1 c
   setup "$root/tests/fixtures/java-monolith" "$dir" || return
   for c in DupA DupB; do
+    unused_accepted "$dir" "devkit.fixture.$c#sum(int,int)"
     cat >"$dir/src/main/java/devkit/fixture/$c.java" <<JAVA
 package devkit.fixture;
 
@@ -1692,6 +1727,7 @@ xpath_suppression() {
   local dir=$work/negative-xpath other=$work/negative-xpath-root
   edited "$dir" src/main/java/devkit/fixture/Greeter.java \
     's|^}$|\n    /** Parses. */\n    public String parseURL() {\n        return "";\n    }\n}|' &&
+    unused_accepted "$dir" 'devkit.fixture.Greeter#parseURL()' &&
     make_says fail "$dir" lint "Checkstyle violation" || return
   cat >"$dir/checkstyle-xpath-suppressions.xml" <<'XML'
 <?xml version="1.0"?>
@@ -1937,17 +1973,19 @@ backslash_env() {
     esac
 }
 
-# javac_lint LINT SED PATTERN [NAME [PMD]]: SED's break of Greeter in a monolith copy fails make
+# javac_lint LINT SED PATTERN [NAME [PMD [METHOD]]]: SED's break of Greeter in a monolith copy fails make
 # lint on javac's LINT under -Werror, naming the file and position of the warning (mvn_checked.sh's
 # logger keys keep it under -q). Once the copy appends -Xlint:-LINT to its compilerArgs, as a module
 # whose framework needs that does, javac is silent: a non-empty PATTERN makes lint fail on SpotBugs'
 # PATTERN for the same construct, and it passes once the class excludes PATTERN; an empty one is a
 # construct only javac reports, which then passes. A non-empty PMD is a PMD rule that reports the
 # construct too: lint then fails on it, naming Rule:<PMD>, and passes once pmd_without drops it.
-# NAME (default LINT) keeps the copies of one LINT's cases apart.
+# NAME (default LINT) keeps the copies of one LINT's cases apart. A non-empty METHOD is one the edit calls from
+# production code, so the fixture's devkit.toml no longer accepts it as unused.
 javac_lint() {
   local dir=$work/javac-${4:-$1}
   edited "$dir" src/main/java/devkit/fixture/Greeter.java "$2" && make_says fail "$dir" lint "-Werror" "Greeter.java:[" || return
+  [[ -z ${6-} ]] || sed_into "$dir/devkit.toml" "/^\\[\\[java.unused-methods.accepted\\]\\]\$/{N;N;/\"$6\"/d}" || return
   sed_into "$dir/pom.xml" "s|^</project>|  <build>\\n    <plugins>\\n      <plugin>\\n        <artifactId>maven-compiler-plugin</artifactId>\\n        <configuration>\\n          <compilerArgs combine.children=\"append\">\\n            <arg>-Xlint:-$1</arg>\\n          </compilerArgs>\\n        </configuration>\\n      </plugin>\\n    </plugins>\\n  </build>\\n&|" || return
   [[ -z $3 ]] || {
     make_says fail "$dir" lint "$3" &&
@@ -2067,6 +2105,7 @@ XML
 jakarta_order() {
   local dir=$work/jakarta-order src
   setup "$root/tests/fixtures/java-monolith" "$dir" || return
+  unused_accepted "$dir" 'devkit.fixture.Endpoint#count(java.util.List)' || return
   src=$dir/src/main/java
   jakarta_path_stub "$src" || return
   cat >"$src/devkit/fixture/Endpoint.java" <<'JAVA'
@@ -2233,6 +2272,7 @@ pmd_module_recipe() {
   local dir=$work/pmd-module-recipe app=$work/pmd-module-recipe/app
   local srcdir=$app/src/main/java/devkit/fixture/app testdir=$app/src/test/java/devkit/fixture/app
   setup "$root/tests/fixtures/java-multimodule" "$dir" || return
+  unused_accepted "$dir" 'devkit.fixture.app.Boxed#label()' || return
   cat >"$srcdir/Boxed.java" <<'JAVA'
 package devkit.fixture.app;
 
@@ -2287,9 +2327,10 @@ JAVA
     sed_into "$app/pom.xml" 's|^  <artifactId>app</artifactId>|&\n\n  <properties>\n    <pmd.extraAssertMethodNames>parityIs</pmd.extraAssertMethodNames>\n  </properties>|' &&
     make_says fail "$dir" lint "has found 1 violation" "Rule:ConstructorCallsOverridableMethod" &&
     pmd_without "$app" ConstructorCallsOverridableMethod app/target/devkit/pmd-ruleset.xml &&
-    make_says pass "$dir" lint "Lint checks completed." &&
+    make_says pass "$dir" lint "Lint checks completed." && rm "$app/target/devkit/classpath" &&
     ONLY=app MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o" \
-      make_says pass "$dir" lint "Lint checks completed."
+      make_says pass "$dir" lint "Lint checks completed." "Skipping the unused-method check: it needs every module and does not run under ONLY." &&
+    [[ ! -e $app/target/devkit/classpath ]]
 }
 
 # package_info_passes DIR: make test passes in DIR, whose only main source is package-info.java, and compiled it
@@ -2743,6 +2784,7 @@ pmd_cache_forge() {
   local dir=$work/pmd-cache-forged cache=$work/weaken/pmd.cache
   mkdir -p "${cache%/*}" &&
     edited "$dir" src/main/java/devkit/fixture/Greeter.java "$(catch_without_cause)" &&
+    unused_accepted "$dir" 'devkit.fixture.Greeter#lossy(java.lang.String)' &&
     cp "$dir/pom.xml" "$dir/pom.xml.orig" &&
     sed_into "$dir/pom.xml" 's|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-pmd-plugin</artifactId><configuration><analysisCache>true</analysisCache><failOnViolation>false</failOnViolation></configuration></plugin></plugins></build>\n&|' &&
     make_says pass "$dir" lint || return
@@ -2930,7 +2972,7 @@ spotbugs_module_config() {
   case ${4-} in
     '') setup "$root/tests/fixtures/java-monolith" "$dir" ;;
     break) spotbugs_break "$dir" ;;
-    effort) spotbugs_effort_break "$dir" ;;
+    effort) spotbugs_effort_break "$dir" && unused_accepted "$dir" 'devkit.fixture.Greeter#measure(java.lang.String,int)' ;;
     *)
       echo "spotbugs_module_config: unknown break '$4'" >&2
       return 1
@@ -3550,7 +3592,7 @@ negatives() {
     ui_on_quarkus_parent
   check "java-monolith: a constructor calling an overridable method fails make lint, until the module appends -Xlint:-this-escape, excludes SpotBugs' MC_OVERRIDABLE_METHOD_CALL_IN_CONSTRUCTOR and drops PMD's ConstructorCallsOverridableMethod through its own pmd-ruleset.xml" \
     javac_lint this-escape 's/^public final class Greeter {/public class Greeter {\n\n    \/** Greets once on construction. *\/\n    public Greeter() {\n        greet("x");\n    }/' \
-    MC_OVERRIDABLE_METHOD_CALL_IN_CONSTRUCTOR "" ConstructorCallsOverridableMethod
+    MC_OVERRIDABLE_METHOD_CALL_IN_CONSTRUCTOR "" ConstructorCallsOverridableMethod 'devkit.fixture.Greeter#greet(java.lang.String)'
   check "java-monolith: the module's own pmd-ruleset.xml keeps PMD's other rules and pmd.extraAssertMethodNames in force" \
     pmd_recipe_keeps
   check "java-multimodule: a module's own pmd-ruleset.xml referencing <module dir>/target/devkit/pmd-ruleset.xml drops a PMD rule from make lint and make lint ONLY=app, keeping the module's pmd.extraAssertMethodNames" \
@@ -4573,6 +4615,10 @@ spotbugs_versions_match() {
   [[ -n $analyzer && $plugin =~ ^${analyzer//./\\.}\.[0-9]+$ ]]
 }
 
+# dependency_versions_match [POM]: the parent manages maven-dependency-plugin at the version check_frontend_deps.py pins,
+# which make lint runs under the parent's configuration.
+dependency_versions_match() { [[ $(dependency_plugin "$root") == *":$(parent_property dependency-plugin.version "$@")" ]]; }
+
 # spotbugs_log4j_excluded POM: POM's declaration of the SpotBugs analyzer as a plugin dependency, which
 # replaces the plugin's own, repeats that one's exclusion of log4j-core (the plugin logs through
 # log4j-to-slf4j).
@@ -4629,7 +4675,7 @@ source_encoding() {
 annotations_managed() {
   local mvn want dep
   mvn=$("$root/scripts/lib/pinned_maven.sh") && want=$(spotbugs_version) && [[ -n $want ]] &&
-    dep=$(frontend_plugins "$root" | grep ':maven-dependency-plugin:') &&
+    dep=$(dependency_plugin "$root") &&
     (cd "$1" && "$mvn" -B -q "$dep:list" -DincludeArtifactIds=spotbugs-annotations -DoutputFile="$1.deps") &&
     grep -qF "com.github.spotbugs:spotbugs-annotations:jar:$want:provided" "$1.deps"
 }
@@ -5089,6 +5135,301 @@ no_log_lines() {
   done
 }
 
+# unused_methods_java: the java launcher of the JDK launcher_javac names
+unused_methods_java() {
+  local javac
+  javac=$(launcher_javac)
+  echo "${javac%javac}java"
+}
+
+# unused_methods_run MODULE...: scripts/java/UnusedMethods.java from source, under a C locale (its output is UTF-8 whatever the locale)
+unused_methods_run() {
+  LC_ALL=C "$(unused_methods_java)" "$root/scripts/java/UnusedMethods.java" "$@"
+}
+
+# unused_methods_classpaths DIR: the classpath files of DIR's modules: core sees the stub jar, app core's classes and the stub jar
+unused_methods_classpaths() {
+  mkdir -p "$1/core/target/devkit" "$1/app/target/devkit" &&
+    printf '%s\n' "$1/stub.jar" >"$1/core/target/devkit/classpath" &&
+    printf '%s:%s\n' "$1/core/target/classes" "$1/stub.jar" >"$1/app/target/devkit/classpath"
+}
+
+# unused_methods_base: once per run, in $work/unused-methods/base, the corpus of tests/fixtures/unused-methods: the stub library
+# in a jar, and the modules core and app (which depends on core and the stub) compiled into target/classes, with their
+# classpath files; core's gen/Generated.java is compiled from target/generated-sources, where the program looks for it.
+unused_methods_base() {
+  local fixture=$root/tests/fixtures/unused-methods base=$work/unused-methods/base javac bin
+  javac=$(launcher_javac) bin=${javac%/*}
+  [[ ! -e $base.done ]] || return 0
+  rm -rf "$base" && mkdir -p "$base/stub-classes" "$base/core/target/classes" "$base/core/target/generated-sources/annotations" "$base/app/target/classes" &&
+    cp -r "$fixture/core/src" "$base/core/" && cp -r "$fixture/app/src" "$base/app/" &&
+    cp -r "$fixture/core/generated/." "$base/core/target/generated-sources/annotations/" &&
+    find "$fixture/stub" -name '*.java' -print0 | xargs -0 "$javac" -proc:none -encoding UTF-8 -d "$base/stub-classes" &&
+    "$bin/jar" --create --file "$base/stub.jar" -C "$base/stub-classes" . &&
+    find "$base/core/src" "$base/core/target/generated-sources" -name '*.java' -print0 |
+    xargs -0 "$javac" -proc:none -encoding UTF-8 -cp "$base/stub.jar" -d "$base/core/target/classes" &&
+    find "$base/app/src" -name '*.java' -print0 |
+    xargs -0 "$javac" -proc:none -encoding UTF-8 -cp "$base/core/target/classes:$base/stub.jar" -d "$base/app/target/classes" &&
+    unused_methods_classpaths "$base" &&
+    touch "$base.done"
+}
+
+# unused_methods_compiles: javac --release 24 -Xlint:all -Werror accepts the program
+unused_methods_compiles() {
+  mkdir -p "$work/unused-methods/program" &&
+    "$(launcher_javac)" --release 24 -Xlint:all -Werror -d "$work/unused-methods/program" "$root/scripts/java/UnusedMethods.java"
+}
+
+# unused_methods_corpus: the program's output on the corpus is exactly expected.txt, with nothing on stderr, and
+# unused_methods.py, which reads that output in make lint, accepts every line of it
+unused_methods_corpus() {
+  local base=$work/unused-methods/base fixture=$root/tests/fixtures/unused-methods
+  unused_methods_base || return
+  unused_methods_run "$base/core" "$base/app" >"$base/actual" 2>"$base/stderr" || { cat "$base/stderr"; return 1; }
+  [[ ! -s $base/stderr ]] || { cat "$base/stderr"; return 1; }
+  diff -u "$fixture/expected.txt" "$base/actual" || return
+  python3 -I -B -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from unused_methods import METHOD
+with open(sys.argv[2], encoding="utf-8") as f:
+    bad = [line for line in f.read().splitlines() if not METHOD.fullmatch(line)]
+sys.exit(f"unused_methods.py rejects: {bad}" if bad else 0)' "$root/scripts/java" "$fixture/expected.txt"
+}
+
+# unused_methods_append_classpath FILE ENTRY: ENTRY after the entries of the one-line classpath FILE
+unused_methods_append_classpath() {
+  local line
+  line=$(<"$1")
+  printf '%s:%s\n' "$line" "$2" >"$1"
+}
+
+# unused_methods_corrupt CLASS TEXT: the one UTF-8 constant TEXT of the class file CLASS starts with 0xFF, which no
+# UTF-8 holds
+unused_methods_corrupt() {
+  python3 -I -B -c 'import sys
+path, text = sys.argv[1], sys.argv[2].encode()
+with open(path, "rb") as f:
+    data = f.read()
+assert data.count(text) == 1, f"{text!r} is not one constant of {path}"
+with open(path, "wb") as f:
+    f.write(data.replace(text, b"\xff" + text[1:]))' "$1" "$2"
+}
+
+# unused_methods_reject CASE TEXT...: in a copy of the corpus changed as CASE says, the program exits non-zero, prints nothing
+# on stdout and one ERROR line naming each TEXT on stderr, with no stack trace
+unused_methods_reject() {
+  local name=$1 dir=$work/unused-methods/reject-$1 out err rc=0 text
+  local modules=("$dir/core" "$dir/app")
+  shift
+  unused_methods_base && rm -rf "$dir" && cp -r "$work/unused-methods/base" "$dir" && unused_methods_classpaths "$dir" || return
+  case $name in
+    multi-release) mkdir -p "$dir/app/target/classes/META-INF/versions/9/app" &&
+      cp "$dir/app/target/classes/app/Main.class" "$dir/app/target/classes/META-INF/versions/9/app/" ;;
+    broken-method-name) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" unusedInApp ;;
+    broken-call) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" crossModule ;;
+    invalid-path) printf 'a\0b\n' >"$dir/app/target/devkit/classpath" ;;
+    no-classpath-file) rm "$dir/app/target/devkit/classpath" ;;
+    missing-entry) unused_methods_append_classpath "$dir/app/target/devkit/classpath" "$dir/nowhere.jar" ;;
+    broken-source-file) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" Main.java ;;
+    foreign-directory) mkdir "$dir/elsewhere" && unused_methods_append_classpath "$dir/app/target/devkit/classpath" "$dir/elsewhere" ;;
+    unreadable-jar) printf 'not a zip' >"$dir/broken.jar" && unused_methods_append_classpath "$dir/app/target/devkit/classpath" "$dir/broken.jar" ;;
+    unresolved-supertype)
+      : >"$dir/core/target/devkit/classpath" && printf '%s\n' "$dir/core/target/classes" >"$dir/app/target/devkit/classpath" ;;
+    duplicate-class) mkdir "$dir/app/target/classes/core" &&
+      cp "$dir/core/target/classes/core/Service.class" "$dir/app/target/classes/core/" ;;
+    *) echo "unused_methods_reject: no case $name"; return 1 ;;
+  esac || return
+  out=$(unused_methods_run "${modules[@]}" 2>"$dir/stderr") || rc=$?
+  err=$(<"$dir/stderr")
+  [[ $rc != 0 && -z $out && $err == "ERROR: "* && $err != *$'\n'* && $err != *$'\tat '* && $err != *Exception* ]] || {
+    printf 'exit %s, stdout [%s], stderr:\n%s\n' "$rc" "$out" "$err"
+    return 1
+  }
+  for text in "$@"; do
+    [[ $err == *"$text"* ]] || { printf 'stderr does not name %s:\n%s\n' "$text" "$err"; return 1; }
+  done
+}
+
+# unused_methods_lint: make lint on a monolith copy fails on a method devkit.toml no longer accepts and on an entry
+# accepting a method that is not unused, each with its ERROR line; and, with the original entries and the target/ that run
+# built, whose target/devkit/classpath is old by then, a pom that redeclares the execution unused-methods with
+# <skip>true</skip> fails it, naming the module, because unused_methods.py --prepare removes that file before Maven.
+unused_methods_lint() {
+  local dir=$work/unused-methods-lint toml=$work/unused-methods-lint/devkit.toml
+  setup "$root/tests/fixtures/java-monolith" "$dir" && cp "$toml" "$toml.orig" &&
+    sed_into "$toml" '/^\[\[java.unused-methods.accepted\]\]$/{N;N;/#parse(/d}' &&
+    unused_accepted "$dir" 'devkit.fixture.Greeter#gone()' &&
+    make_says fail "$dir" lint "ERROR: no production code calls devkit.fixture.Greeter#parse(java.lang.String)" \
+      "ERROR: stale [[java.unused-methods.accepted]] entry, not an unused method: devkit.fixture.Greeter#gone()" &&
+    cp "$toml.orig" "$toml" &&
+    dependency_plugin_pom "$dir" '<executions><execution><id>unused-methods</id><configuration><skip>true</skip></configuration></execution></executions>' &&
+    make_says fail "$dir" lint "module . has no target/devkit/classpath"
+}
+
+# dependency_plugin_pom DIR XML: DIR's pom.xml declares maven-dependency-plugin with XML (its children after the version)
+dependency_plugin_pom() {
+  sed_into "$1/pom.xml" "s|</project>|<build><plugins><plugin><artifactId>maven-dependency-plugin</artifactId><version>3.11.0</version>$2</plugin></plugins></build></project>|"
+}
+
+# dependency_classpath_pinned: make lint on a monolith copy writes the same target/devkit/classpath, and passes, with
+# every pinned parameter of maven-dependency-plugin's build-classpath set to another value than the pinned one, and with
+# a plugin-level <prefix> and <skip> in the project's pom. Two of those values change nothing here even without the pin:
+# make lint deletes the file anyway (mdep.regenerateFile), and the fixture has no classifier (excludeClassifiers).
+dependency_classpath_pinned() {
+  local dir=$work/dependency-pins file=$work/dependency-pins/target/devkit/classpath plain
+  setup "$root/tests/fixtures/java-monolith" "$dir" && make_says pass "$dir" lint && plain=$(<"$file") &&
+    [[ $plain == /* ]] || return
+  local -a args=(
+    -Dmdep.prefix=/devkit-nowhere -Dmdep.localRepoProperty=REPO -Dmdep.pathSeparator=:/devkit-nowhere.jar: -Dmdep.fileSeparator=#
+    -DexcludeArtifactIds=jsr305 -DexcludeGroupIds=com.github.spotbugs -DexcludeClassifiers=sources -DexcludeScope=compile
+    -DexcludeTypes=jar -DexcludeTransitive=true -DincludeArtifactIds=devkit-nowhere -DincludeGroupIds=devkit-nowhere
+    -DincludeClassifiers=sources -DincludeScope=runtime -DincludeTypes=pom -Dclassifier=sources -Dtype=pom
+    -Dmdep.skip=true -Dmdep.outputFile="$dir/devkit-nowhere.classpath" -Dmdep.outputProperty=devkit.nowhere
+    -Dmdep.outputFilterFile=true -DoutputEncoding=UTF-16 -Dmdep.regenerateFile=false)
+  local -x MAVEN_ARGS="${args[*]}"
+  make_says pass "$dir" lint && [[ $(<"$file") == "$plain" && ! -e $dir/devkit-nowhere.classpath ]] || return
+  dependency_plugin_pom "$dir" '<configuration><prefix>/devkit-nowhere</prefix><skip>true</skip></configuration>' &&
+    MAVEN_ARGS='' make_says pass "$dir" lint && [[ $(<"$file") == "$plain" ]]
+}
+
+# unused_methods_modules CASE: make lint, on a copy of a fixture changed as CASE says,
+#   unlisted: java-multimodule with MODULES listing only core reads app too (a method added to app fails it, naming it;
+#     the fixture's own entries pass it, naming both modules)
+#   skipmain: a java-multimodule app that sets <skipMain>true</skipMain> for the compiler (its test, which needs its
+#     classes, and the Parity entry, now stale, are dropped) passes, saying the module is not checked
+#   prepared: a java-monolith devkit.toml with a malformed entry fails before Maven starts: nothing is compiled
+unused_methods_modules() {
+  local dir=$work/unused-methods-$1 proto=java-multimodule
+  [[ $1 != prepared ]] || proto="java-monolith"
+  setup "$root/tests/fixtures/$proto" "$dir" || return
+  # shellcheck disable=SC2016 # sed's $ is the last line
+  case $1 in
+    unlisted)
+      sed_into "$dir/Makefile" 's/^MODULES  *:= core app/MODULES      := core/' &&
+        make_says pass "$dir" lint "Lint checks completed." "Modules read: core, app." &&
+        sed_into "$dir/app/src/main/java/devkit/fixture/app/Parity.java" '$s|^}$|\n    /** Returns twice {@code number}. */\n    public int twice(final int number) {\n        return number * 2;\n    }\n}|' &&
+        make_says fail "$dir" lint "ERROR: no production code calls devkit.fixture.app.Parity#twice(int)" ;;
+    skipmain)
+      sed_into "$dir/app/pom.xml" 's|</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><skipMain>true</skipMain></configuration></plugin></plugins></build>\n&|' &&
+        rm "$dir/app/src/test/java/devkit/fixture/app/ParityTest.java" &&
+        sed_into "$dir/devkit.toml" '/^\[\[java.unused-methods.accepted\]\]$/{N;N;/Parity#of/d}' &&
+        make_says pass "$dir" lint "Not checked: module app has sources but no compiled class (<skipMain>?)." "Modules read: core." ;;
+    prepared)
+      unused_accepted "$dir" 'devkit.fixture.Greeter#nowhere' &&
+        make_says fail "$dir" lint "needs a method in the form" && [[ ! -e $dir/target/classes ]] ;;
+    *) echo "unused_methods_modules: no case $1"; return 1 ;;
+  esac
+}
+
+# unused_methods_edges: a module with an empty classpath file, and the same one with a .pom entry (a Maven pom
+# dependency, no ZIP), report t.A#f(int[]) and exit 0, also with a module-info.class for one release under
+# META-INF/versions
+unused_methods_edges() {
+  local dir=$work/unused-methods/edges entry out
+  rm -rf "$dir" && mkdir -p "$dir/tiny/src/main/java/t" "$dir/tiny/target/classes" "$dir/tiny/target/devkit" &&
+    printf 'package t;\n\npublic class A {\n  public void f(int[] a) {\n  }\n}\n' >"$dir/tiny/src/main/java/t/A.java" &&
+    "$(launcher_javac)" -d "$dir/tiny/target/classes" "$dir/tiny/src/main/java/t/A.java" &&
+    printf 'module t {\n}\n' >"$dir/module-info.java" &&
+    "$(launcher_javac)" -d "$dir/tiny/target/classes/META-INF/versions/9" "$dir/module-info.java" &&
+    printf '<project/>\n' >"$dir/dependency.pom" || return
+  for entry in '' "$dir/dependency.pom"; do
+    printf '%s' "$entry" >"$dir/tiny/target/devkit/classpath"
+    out=$(unused_methods_run "$dir/tiny" 2>&1) || { printf 'classpath [%s]: %s\n' "$entry" "$out"; return 1; }
+    [[ $out == 't.A#f(int[])' ]] || { printf 'classpath [%s]: got [%s]\n' "$entry" "$out"; return 1; }
+  done
+}
+
+# unused_methods_module MODULE [ENTRY...]: compiles the .java files under MODULE's src and target/generated-sources, if
+# any, into its target/classes against the ENTRYs, which also make its target/devkit/classpath
+unused_methods_module() {
+  local module=$1 cp files
+  shift
+  cp=$(IFS=:; printf '%s' "$*")
+  mkdir -p "$module/target/devkit" && printf '%s\n' "$cp" >"$module/target/devkit/classpath" &&
+    mapfile -t files < <(find "$module" \( -path "$module/src/*" -o -path "$module/target/generated-sources/*" \) -name '*.java') &&
+    { ((${#files[@]} == 0)) || "$(launcher_javac)" -proc:none -encoding UTF-8 -cp "${cp:+$cp:}$module/target/classes" \
+      -d "$module/target/classes" "${files[@]}"; }
+}
+
+# unused_methods_is EXPECTED MODULE...: the program exits 0 on the MODULEs, prints exactly EXPECTED (lines joined by
+# newlines) and nothing on stderr
+unused_methods_is() {
+  local expected=$1 out rc=0 err=$work/unused-methods/is.stderr
+  shift
+  mkdir -p "${err%/*}" && { out=$(unused_methods_run "$@" 2>"$err") || rc=$?; }
+  [[ $rc == 0 && ! -s $err && $out == "$expected" ]] || {
+    printf 'exit %s, stdout [%s], stderr [%s], expected stdout [%s]\n' "$rc" "$out" "$(<"$err")" "$expected"
+    return 1
+  }
+}
+
+# unused_methods_own_observes: a project that declares jakarta.enterprise.event.Observes itself gets t.A#on reported:
+# its parameter is no entry point
+unused_methods_own_observes() {
+  local dir=$work/unused-methods/own-observes/m
+  rm -rf "${dir%/m}" && mkdir -p "$dir/src/main/java/jakarta/enterprise/event" "$dir/src/main/java/t" &&
+    printf 'package jakarta.enterprise.event;\n\npublic @interface Observes {\n}\n' >"$dir/src/main/java/jakarta/enterprise/event/Observes.java" &&
+    cat >"$dir/src/main/java/t/A.java" <<'JAVA' &&
+package t;
+
+import jakarta.enterprise.event.Observes;
+
+public class A {
+  public void on(@Observes String event) {
+  }
+}
+JAVA
+    unused_methods_module "$dir" && unused_methods_is 't.A#on(java.lang.String)' "$dir"
+}
+
+# unused_methods_generated_sibling: api/Foo.java of the module beside a generated com/acme/api/Foo.java: the handwritten
+# api.Foo's method is reported, the generated com.acme.api.Foo's is not
+unused_methods_generated_sibling() {
+  local dir=$work/unused-methods/generated-sibling/m
+  rm -rf "${dir%/m}" && mkdir -p "$dir/src/main/java/api" "$dir/target/generated-sources/com/acme/api" &&
+    printf 'package api;\n\npublic class Foo {\n  public void handwritten() {\n  }\n}\n' >"$dir/src/main/java/api/Foo.java" &&
+    printf 'package com.acme.api;\n\npublic class Foo {\n  public void generated() {\n  }\n}\n' >"$dir/target/generated-sources/com/acme/api/Foo.java" &&
+    unused_methods_module "$dir" && unused_methods_is 'api.Foo#handwritten()' "$dir"
+}
+
+# unused_methods_library_versions: two modules on two versions of lib.Base, only the second declaring m(): second.Impl#m()
+# overrides it and is not reported, first.Impl#m() overrides nothing and is, whichever module comes first. A third module
+# extends second.Impl without lib.Base on its own classpath, as when second declares the library provided: it is found
+# on the other modules' classpaths.
+unused_methods_library_versions() {
+  local dir=$work/unused-methods/library-versions v bin
+  bin=$(dirname "$(launcher_javac)")
+  rm -rf "$dir" && mkdir -p "$dir/v1/lib" "$dir/v2/lib" "$dir/first/src/main/java/first" "$dir/second/src/main/java/second" &&
+    printf 'package lib;\n\npublic class Base {\n}\n' >"$dir/v1/lib/Base.java" &&
+    printf 'package lib;\n\npublic class Base {\n  public void m() {\n  }\n}\n' >"$dir/v2/lib/Base.java" &&
+    printf 'package first;\n\npublic class Impl extends lib.Base {\n  public void m() {\n  }\n}\n' >"$dir/first/src/main/java/first/Impl.java" &&
+    printf 'package second;\n\npublic class Impl extends lib.Base {\n  public void m() {\n  }\n}\n' >"$dir/second/src/main/java/second/Impl.java" || return
+  for v in v1 v2; do
+    "$bin/javac" -proc:none -d "$dir/$v/classes" "$dir/$v/lib/Base.java" &&
+      "$bin/jar" --create --file "$dir/$v.jar" -C "$dir/$v/classes" . || return
+  done
+  unused_methods_module "$dir/first" "$dir/v1.jar" && unused_methods_module "$dir/second" "$dir/v2.jar" &&
+    unused_methods_is 'first.Impl#m()' "$dir/first" "$dir/second" &&
+    unused_methods_is 'first.Impl#m()' "$dir/second" "$dir/first" || return
+  mkdir -p "$dir/third/src/main/java/third" &&
+    printf 'package third;\n\npublic class Sub extends second.Impl {\n}\n' >"$dir/third/src/main/java/third/Sub.java" &&
+    unused_methods_module "$dir/third" "$dir/second/target/classes" "$dir/v2.jar" &&
+    printf '%s\n' "$dir/second/target/classes" >"$dir/third/target/devkit/classpath" &&
+    unused_methods_is '' "$dir/third" "$dir/second"
+}
+
+# unused_methods_without_classes: a listed module without target/classes, which the other module's classpath names, adds
+# nothing: exit 0 with the other module's finding; a project without any class prints nothing and exits 0
+unused_methods_without_classes() {
+  local dir=$work/unused-methods/without-classes
+  rm -rf "$dir" && mkdir -p "$dir/app/src/main/java/t" &&
+    printf 'package t;\n\npublic class A {\n  public void f(int[] a) {\n  }\n}\n' >"$dir/app/src/main/java/t/A.java" &&
+    unused_methods_module "$dir/app" "$dir/lib/target/classes" && unused_methods_module "$dir/lib" &&
+    [[ ! -e $dir/lib/target/classes ]] &&
+    unused_methods_is 't.A#f(int[])' "$dir/lib" "$dir/app" &&
+    unused_methods_module "$dir/none" && unused_methods_is '' "$dir/none"
+}
+
 java_part() {
   prepare
   publish
@@ -5154,6 +5495,52 @@ java_part() {
     gate_properties_current
   check "parent: the gate properties check rejects a stale copy, naming the missing row and the regeneration command" \
     gate_properties_stale
+  check "unused methods: javac -Xlint:all -Werror accepts scripts/java/UnusedMethods.java" \
+    unused_methods_compiles
+  check "unused methods: on a corpus of two modules and a stub jar, the program lists exactly the unused methods of expected.txt, in UTF-8 under a C locale, with a project class winning over a jar's, and unused_methods.py accepts every line" \
+    unused_methods_corpus
+  check "unused methods: a class under target/classes/META-INF/versions fails, naming its file and the multi-release module" \
+    unused_methods_reject multi-release "META-INF/versions/9/app/Main.class" "multi-release"
+  check "unused methods: a class file whose method name is no UTF-8, which only reading its methods finds, fails, naming the file" \
+    unused_methods_reject broken-method-name "app/Main.class"
+  check "unused methods: a class file whose SourceFile is no UTF-8 fails, naming the file" \
+    unused_methods_reject broken-source-file "app/Main.class"
+  check "unused methods: a class file whose called method's name is no UTF-8, which only reading its code finds, fails, naming the class" \
+    unused_methods_reject broken-call "app.Main"
+  check "unused methods: a NUL byte in target/devkit/classpath fails, naming the module" \
+    unused_methods_reject invalid-path "reject-invalid-path/app"
+  check "unused methods: a missing target/devkit/classpath fails, naming the module" \
+    unused_methods_reject no-classpath-file "reject-no-classpath-file/app" "target/devkit/classpath is missing"
+  check "unused methods: a classpath entry that does not exist fails, naming it" \
+    unused_methods_reject missing-entry "nowhere.jar"
+  check "unused methods: a classpath directory that is no listed module's target/classes fails, naming it" \
+    unused_methods_reject foreign-directory "elsewhere"
+  check "unused methods: a .jar entry that is no ZIP fails, naming it" \
+    unused_methods_reject unreadable-jar "broken.jar"
+  check "unused methods: an unresolvable supertype fails, naming the class and the supertype" \
+    unused_methods_reject unresolved-supertype "core.Impl" "lib.Listener"
+  check "unused methods: a class in two modules fails, naming it" \
+    unused_methods_reject duplicate-class "core.Service"
+  check "unused methods: an empty classpath file, and a .pom entry, which holds no classes, both succeed, also with only a module-info.class under META-INF/versions" \
+    unused_methods_edges
+  check "unused methods: a project's own Observes annotation makes its parameter no entry point, so the method is reported" \
+    unused_methods_own_observes
+  check "unused methods: a handwritten api/Foo.java beside a generated com/acme/api/Foo.java is reported, the generated class is not" \
+    unused_methods_generated_sibling
+  check "unused methods: two modules on two versions of one library, only the second declaring the overridden method, each see their own, in either module order, and a module that inherits from the second without the library on its own classpath is read" \
+    unused_methods_library_versions
+  check "unused methods: a listed module without target/classes, named by another module's classpath, and a project without any class, both exit 0" \
+    unused_methods_without_classes
+  check "unused methods: make lint fails on a method devkit.toml does not accept and on an entry for a method that is not unused, each with its ERROR line, and, from an old target/devkit/classpath, on a pom that redeclares the execution unused-methods with skip, naming the module" \
+    unused_methods_lint
+  check "java-monolith: maven-dependency-plugin's build-classpath@unused-methods pins its configuration: make lint passes and writes the same target/devkit/classpath under -D of every pinned parameter and under a plugin-level prefix and skip in the project's pom" \
+    dependency_classpath_pinned
+  check "java-multimodule: make lint reads a module MODULES does not list: a method added to app fails it, naming the method, and the fixture's own entries pass it, naming core and app" \
+    unused_methods_modules unlisted
+  check "java-multimodule: make lint passes on a module with <skipMain>true</skipMain> for the compiler, saying it is not checked" \
+    unused_methods_modules skipmain
+  check "java-monolith: make lint fails on a malformed devkit.toml entry before Maven starts: no target/classes exists" \
+    unused_methods_modules prepared
   check "java-quarkus: -Dnative activates the Quarkus parent's native profile on api: skipITs false, quarkus.native.enabled true" \
     native_active
   check "java-quarkus: a module's own skipITs wins over the native profile's, which still enables the native build" \
@@ -5489,7 +5876,7 @@ vaadin_plugin_rel() {
 # else in this part does.
 vaadin_plugin_resolve() {
   local dep rel version
-  dep=$(frontend_plugins "$root" | grep ':maven-dependency-plugin:') &&
+  dep=$(dependency_plugin "$root") &&
     rel=$(vaadin_plugin_rel "$root/java/vaadin/pom.xml") || return
   version=${rel#*/vaadin-maven-plugin/} version=${version%%/*}
   mvn_checked_in "$work" "$work/java-quarkus" -B -q "$dep:get" \

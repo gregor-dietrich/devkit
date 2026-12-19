@@ -1,0 +1,7 @@
+[[java.unused-methods.accepted]]
+method = "devkit.fixture.core.Greeter#greet(java.lang.String)"
+reason = "only tests call it"
+
+[[java.unused-methods.accepted]]
+method = "devkit.fixture.app.Parity#of(int)"
+reason = "only tests call it"

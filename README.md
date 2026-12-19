@@ -87,10 +87,11 @@ written against it. In short, a project:
 2. adds `devkit.toml` with the pin (`url`, optional `mirror`, `version`,
    `commit`); when it has a frontend, its npm minimums in
    `[frontend.min-pins]`, which a project with a frontend requires (an
-   empty table when it has no minimums); a uv project, what its copy-paste
-   gate scans in `[python.duplication] paths`, the duplicated file pairs it
-   accepts, each with its `max-tokens` ceiling, the anchored regex matches it
-   accepts in
+   empty table when it has no minimums); a Maven project, the unused methods it
+   keeps, in `[[java.unused-methods.accepted]]` entries; a uv project, what its
+   copy-paste gate scans in `[python.duplication] paths`, the duplicated file
+   pairs it accepts, each with its `max-tokens` ceiling, the anchored regex
+   matches it accepts in
    `[[python.anchored-match.accepted]]` entries and the files that gate skips
    in `[[python.anchored-match.excluded]]` entries; and, optionally, the image
    namespaces it publishes itself in `[pins] first-party` and further YAML
@@ -107,8 +108,8 @@ written against it. In short, a project:
    root pom, as
    [the contract](docs/contract.md#parent-pom) shows, with a `<groupId>` of
    its own, and keeps only its own values there: overrides of the parent's
-   properties, exclusions and its own plugins. The parent runs every gate,
-   with the project's `checkstyle-project.xml` as checkstyle execution
+   properties, exclusions and its own plugins. The parent configures every
+   gate, with the project's `checkstyle-project.xml` as checkstyle execution
    `project`.
 
 Then run `make hooks` once per clone: it installs the
@@ -129,7 +130,8 @@ whole repository, then the language gates. Requirements: git (2.36 or later),
 GNU make, ssh-keygen (OpenSSH 8.1 or later), bash as `/bin/bash`, and python3
 (3.11 or later); fetching a devkit release on a cache miss also needs the
 running UID to have a passwd entry, which ssh-keygen requires (a container run
-with an arbitrary `-u` UID needs one added); a uv project pins CPython 3.11 or
+with an arbitrary `-u` UID needs one added); `make lint` in a Maven project
+needs a `JAVA_VERSION` of 24 or later; a uv project pins CPython 3.11 or
 later in `.python-version` and uv 0.13.10 or later in `uv.lock` (and, for `make
 audit`, certifi 2026.10.18 or later), needs
 `sha256sum` or `shasum`, and, for the first
@@ -487,6 +489,21 @@ release removes the flags `LoopConditionChecker:ParenthesizedConditions`,
 `TruthIncompatibleType:CheckTableSubject`: drop them from
 `error-prone.extra.args`, whose severity flags now apply in the order they are
 written. Run `make clean` once after the bump so stale classes are recompiled.
+
+`make lint` now fails on non-private methods no production code calls. The
+contract's [Unused methods](docs/contract.md#unused-methods) section has the
+rules. With the bump:
+
+- A project on a JDK below 24 raises `JAVA_VERSION` in its `Makefile` and points
+  `JAVA_HOME` at that JDK, in CI and build images too. Its tests then run on
+  that JDK; `maven.compiler.release` can stay where it is.
+- Run `make lint` and delete each method it lists, together with the tests that
+  only call it. Accept what stays on purpose with a
+  `[[java.unused-methods.accepted]]` entry in `devkit.toml` that gives `method`,
+  as the error prints it, and a `reason`. Deleting one method can uncover the
+  next, so repeat until it passes.
+- A few failures take another remedy than an entry, such as two modules that
+  hold a class of the same name; that section lists them.
 
 ### Upgrading from v0.13.x
 

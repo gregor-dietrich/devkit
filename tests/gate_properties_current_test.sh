@@ -67,7 +67,7 @@ expect() {
 
 reset
 expect "an equal snapshot passes" 0 "is what the descriptors"
-if [[ $(grep -c . "$work/snap") == 10 && $(grep -c 'maven-pmd-plugin	maven-pmd-plugin.a	checkA	1$' "$work/snap") == 1 ]]; then
+if [[ $(grep -c . "$work/snap") == 11 && $(grep -c 'maven-pmd-plugin	maven-pmd-plugin.a	checkA	1$' "$work/snap") == 1 ]]; then
   echo "PASS the snapshot holds one deduplicated row per binding, not the skipped, literal, own and mixed ones, with the parameter name"
 else
   echo "FAIL the snapshot rows: $(cat "$work/snap")"
