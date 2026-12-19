@@ -10,6 +10,8 @@
 
     <!-- Error Prone: category enabled, minus the excludes below -->
     <rule ref="category/java/errorprone.xml">
+        <!-- configured below -->
+        <exclude name="AvoidCatchingGenericException" />
         <exclude name="AvoidDuplicateLiterals" />
         <exclude name="AvoidFieldNameMatchingMethodName" />
         <exclude name="AvoidLiteralsInIfCondition" />
@@ -19,10 +21,21 @@
         <exclude name="CloseResource" />
         <exclude name="AssignmentInOperand" />
         <exclude name="DoNotTerminateVM" />
+        <!-- Checkstyle's UpperEll (checkstyle.xml) fails the build on it -->
+        <exclude name="LongLiteralEndingWithLowercaseL" />
         <exclude name="TestClassWithoutTestCases" />
         <!-- javac -Xlint:serial under -Werror (the parent pom) fails the build on it -->
         <exclude name="MissingSerialVersionUID" />
         <exclude name="NullAssignment" />
+    </rule>
+
+    <!-- AvoidCatchingGenericException, narrowed to the two types nothing here should catch: at
+         PMD's default it also fires on a catch of Exception, RuntimeException or Error. -->
+    <rule ref="category/java/errorprone.xml/AvoidCatchingGenericException">
+        <properties>
+            <property name="typesThatShouldNotBeCaught"
+                value="java.lang.NullPointerException,java.lang.Throwable" />
+        </properties>
     </rule>
 
     <!-- Best Practices: category enabled, minus the excludes below -->
@@ -35,10 +48,13 @@
         <!-- Checkstyle's ParameterAssignment (checkstyle.xml) fails the build on it (and covers lambdas) -->
         <exclude name="AvoidReassigningParameters" />
         <exclude name="ConstantsInInterface" />
+        <!-- Fires on a try/finally that cleans up, on the switch of a parameterized test and on
+             a conditional in a stub's answer -->
+        <exclude name="ControlFlowInTest" />
         <exclude name="ForLoopCanBeForeach" />
         <exclude name="GuardLogStatement" />
         <exclude name="ExhaustiveSwitchHasDefault" />
-        <exclude name="JUnit5TestShouldBePackagePrivate" />
+        <exclude name="JUnitJupiterTestShouldBePackagePrivate" />
         <!-- Checkstyle's RegexpSinglelineJava.ConsoleOutput (checkstyle.xml) fails the build on it -->
         <exclude name="SystemPrintln" />
         <exclude name="UnitTestShouldUseTestAnnotation" />
@@ -49,11 +65,15 @@
         <exclude name="MethodReturnsInternalArray" />
         <!-- Error Prone's MissingOverride under -Werror fails the build on it -->
         <exclude name="MissingOverride" />
+        <!-- Checkstyle's AvoidStarImport (checkstyle.xml) fails the build on it -->
+        <exclude name="OnDemandImport" />
         <!-- Checkstyle's MultipleVariableDeclarations (checkstyle.xml) fails the build on it -->
         <exclude name="OneDeclarationPerLine" />
         <exclude name="ReplaceEnumerationWithIterator" />
         <exclude name="ReplaceHashtableWithMap" />
-        <exclude name="ReplaceVectorWithList" />
+        <exclude name="ReplaceJavaUtilVector" />
+        <!-- Checkstyle's OuterTypeFilename and OneTopLevelClass (checkstyle.xml) fail the build on it -->
+        <exclude name="TypeNameMismatch" />
         <exclude name="UnitTestAssertionsShouldIncludeMessage" />
         <exclude name="UseCollectionIsEmpty" />
         <exclude name="UseVarargs" />
@@ -76,7 +96,6 @@
 
     <!-- Design: category enabled, minus the excludes below -->
     <rule ref="category/java/design.xml">
-        <exclude name="AvoidCatchingGenericException" />
         <exclude name="AvoidDeeplyNestedIfStmts" />
         <exclude name="ExceptionAsFlowControl" />
         <exclude name="LoosePackageCoupling" />
@@ -91,7 +110,6 @@
         <exclude name="SimplifiedTernary" />
         <exclude name="SingularField" />
         <exclude name="SwitchDensity" />
-        <exclude name="UseObjectForClearerAPI" />
     </rule>
 
     <!-- TooManyMethods and TooManyFields stay raised: at PMD's defaults they fire on test
@@ -114,11 +132,16 @@
         <exclude name="ClassNamingConventions" />
         <exclude name="CommentDefaultAccessModifier" />
         <exclude name="ConfusingTernary" />
+        <!-- Checkstyle's ArrayTypeStyle (checkstyle.xml) fails the build on it -->
+        <exclude name="CStyleArrayDeclaration" />
         <exclude name="LambdaCanBeMethodReference" />
         <!-- configured below -->
         <exclude name="LinguisticNaming" />
         <exclude name="FieldDeclarationsShouldBeAtStartOfClass" />
         <exclude name="ForLoopShouldBeWhileLoop" />
+        <!-- Fires on a local declared with a value, or below the block's first statement, where
+             Checkstyle's VariableDeclarationUsageDistance (checkstyle.xml) wants it -->
+        <exclude name="LocalVariableDeclarationShouldBeAtStartOfBlock" />
         <!-- Checkstyle's FinalLocalVariable (checkstyle.xml) fails the build on it -->
         <exclude name="LocalVariableCouldBeFinal" />
         <exclude name="LongVariable" />
@@ -143,6 +166,8 @@
         <exclude name="UseExplicitTypes" />
         <exclude name="UselessParentheses" />
         <exclude name="UselessQualifiedThis" />
+        <!-- Checkstyle's check of the same name (checkstyle.xml) fails the build on it -->
+        <exclude name="VariableDeclarationUsageDistance" />
     </rule>
 
     <!--
@@ -164,7 +189,6 @@
 
     <!-- Performance: category enabled, minus the excludes below -->
     <rule ref="category/java/performance.xml">
-        <exclude name="AddEmptyString" />
         <exclude name="AppendCharacterWithChar" />
         <exclude name="AvoidFileStream" />
         <exclude name="AvoidInstantiatingObjectsInLoops" />
@@ -177,7 +201,6 @@
         <exclude name="StringInstantiation" />
         <exclude name="StringToString" />
         <exclude name="TooFewBranchesForSwitch" />
-        <exclude name="UseArrayListInsteadOfVector" />
         <exclude name="UseArraysAsList" />
         <exclude name="UseIndexOfChar" />
         <exclude name="UseStringBufferForStringAppends" />

@@ -223,8 +223,8 @@ platform devkit supports (Linux or macOS, x86-64 or arm64), but no Maven on
 build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
 pinned Maven distribution's line, that the file lacks, and when it lists a
 per-platform native (brotli4j's `native-<os>-<arch>`) for fewer platforms than
-devkit supports (the recording resolves the others by name) or lists none, but
-not on a
+devkit supports (the recording resolves the others by name) or lists none, or a
+PMD module at another version than `pmd.version`, but not on a
 changed transitive closure, which only the re-record catches. The hashes are
 trust on first use: whatever Central served over https when the target ran.
 They detect a later substitution by a mirror, a proxy or the local
@@ -286,6 +286,12 @@ a forced `-D` in `scripts/lib/forced_args.sh` or another class
 [Parent POM](docs/contract.md#parent-pom) gives, and its row gets a line with
 that class in `tests/gate_properties_classified.txt` (the shell part fails
 without it).
+
+A bump of `pmd.version` compares the rules `java/config/pmd-ruleset.xml` leaves
+on under the old and the new PMD, which nothing else does: a reference to a
+whole category silently skips a rule PMD deprecates and switches each new one
+on. A rule that dropped out gets its replacement, a new one Checkstyle already
+enforces is excluded, and the upgrade note lists the new and the renamed ones.
 
 A bump of `quarkus.platform.version` also regenerates
 `java/config/findsecbugs-crlf-jboss-logging.txt`, as the comment in
@@ -483,6 +489,40 @@ If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
 ### Upgrading from v0.14.x
+
+The parent now runs PMD and CPD 7.30.0, pinned as `pmd.version`, rather than the
+7.17.0 that maven-pmd-plugin 3.28.0 brings. `make lint`, `make test`,
+`make coverage` and `make install` can fail on code that passed before: a PMD
+finding is fixed with the bump, or silenced at its place with
+`@SuppressWarnings("PMD.<RuleName>")`.
+
+- These rules are new: AssertEqualsArgumentOrder, AssertStatementInTest,
+  EnumComparison, IdenticalConditionalBranches, InternalApiUsage,
+  JUnitJupiterTestNoPrivateModifier, LabeledStatement, OverridingThreadRun,
+  PublicMemberInNonPublicType, UnnecessaryBlock,
+  UnnecessaryInterfaceDeclaration, UnusedLabel and WrongTestAnnotation. Rules
+  that were on before can find more too, such as NonSerializableClass and
+  SimplifiableTestAssertion.
+- PMD renamed or merged the rules below. Replace the old name in each
+  `@SuppressWarnings("PMD.<RuleName>")` and in a module's own
+  `pmd-ruleset.xml`. Delete an annotation that no longer silences anything: PMD
+  reports it as UnnecessaryWarningSuppression, which cannot be silenced.
+
+  | Old name | New name |
+  | -------- | -------- |
+  | `AvoidCatchingNPE`, `AvoidCatchingThrowable` | `AvoidCatchingGenericException`, which devkit limits to those two types |
+  | `AvoidProtectedFieldInFinalClass`, `AvoidProtectedMethodInFinalClassNotExtending` | `ProtectedMemberInFinalClass` |
+  | `CheckSkipResult`, `UselessPureMethodCall` | `UnusedReturnValue` |
+  | `DontImportSun` | `UnsupportedJdkApiUsage` |
+  | `UseUtilityClass` | `InstantiableUtilityClass` |
+
+  A new name can cover more than the old one, so a module's ruleset that
+  excludes it can drop more than before.
+
+- A project property named `pmd.version` must go: the parent owns that name, and
+  `parent_check` fails on it. So must PMD dependencies a project gives
+  maven-pmd-plugin, which would replace the parent's engine and which no check
+  reports.
 
 `make lint` now fails on non-private methods no production code calls. The
 contract's [Unused methods](docs/contract.md#unused-methods) section has the

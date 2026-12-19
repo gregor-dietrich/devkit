@@ -69,21 +69,24 @@
 #          its pluginManagement and a profile, that
 #          spotbugs-plugin.version is spotbugs.version plus a fourth
 #          component and dependency-plugin.version the one
-#          check_frontend_deps.py pins, and that the parent's SpotBugs
+#          check_frontend_deps.py pins, that java/checksums lists PMD
+#          modules at pmd.version only, and that the parent's SpotBugs
 #          analyzer dependency
 #          excludes log4j-core, as the plugin's own declaration does, and
 #          that the parent itself declares UTF-8
-#          as its source and report encoding, and that each of those three
+#          as its source and report encoding, and that each of those four
 #          checks rejects a copy of the parent that breaks it (a plugin
-#          bumped alone, a log4j exclusion of another groupId, no report
-#          encoding),
+#          bumped alone, another pmd.version, a log4j exclusion of another
+#          groupId, no report encoding),
 #          and that java/config/empty-list.txt exists and is empty, and that
 #          java/config/findsecbugs-crlf-jboss-logging.txt passes
 #          scripts/java/jboss_logging_sinks.py --check and that the check
 #          rejects a copy whose long-argument line lists the argument's
 #          slots instead of the format's, that java/config/pmd-ruleset.xml
-#          sets no property but the ones devkit means to and that the check
-#          rejects a raised complexity threshold and an extra property,
+#          sets exactly the properties devkit means to, each to its value,
+#          and that the check rejects a raised complexity threshold, an
+#          extra property and a missing type of
+#          AvoidCatchingGenericException,
 #          that java/config/pmd-ruleset-vaadin.xml is one rule referencing
 #          the filtered pmd-ruleset.xml that excludes only
 #          ConstructorCallsOverridableMethod and sets no property, and
@@ -387,6 +390,7 @@
 #          whatever plugin-level resources configuration the pom carries.
 #          Expect the monolith to resolve spotbugs-annotations, provided, at
 #          the parent's spotbugs.version, SpotBugs to report that analyzer,
+#          PMD the parent's pmd.version,
 #          the parent's UTF-8 encoding to reach it, jars under the common
 #          license spellings to pass, checkstyle-xpath-suppressions.xml to
 #          suppress a violation from another working directory and another
@@ -425,7 +429,8 @@
 #          ONLY=<module dir>. Expect a catch that throws a new exception
 #          without the caught one as its cause and a method over
 #          PMD's default cyclomatic complexity to fail lint, naming
-#          PreserveStackTrace and CyclomaticComplexity. Expect imports
+#          PreserveStackTrace and CyclomaticComplexity, and a catch of
+#          Throwable, naming AvoidCatchingGenericException. Expect imports
 #          of java, org and jakarta in the order from before jakarta joined
 #          the import order to fail lint, and make format to put jakarta
 #          after java and before org. Expect java-quarkus' ui, which inherits
@@ -452,7 +457,11 @@
 #          fails. Expect the parent's SpotBugs analyzer dependency to exclude
 #          what spotbugs-maven-plugin's own pom (from ~/.m2, its SHA-256
 #          verified) excludes, and that check to refuse a pom whose hash
-#          differs or that the checksums do not list. Expect
+#          differs or that the checksums do not list. Expect every rule
+#          java/config/pmd-ruleset.xml excludes or configures to be one its
+#          category holds in the parent's PMD (from ~/.m2, its SHA-256
+#          verified) and does not deprecate, and that check to reject a
+#          deprecated exclude and a deprecated reference. Expect
 #          vaadin.node.version in java/vaadin/pom.xml to be the
 #          FrontendTools.DEFAULT_NODE_VERSION that javap reads from the
 #          flow-build-tools shaded jar the committed checksums list (in ~/.m2
@@ -947,12 +956,14 @@ config_checks() {
     lists_reject 's|<includedLicense>Plexus</includedLicense>|&&|' "includedLicense entries listed twice"
   check "parent: the license lists check rejects an allowlist without a required name" \
     lists_reject '/<includedLicense>Unknown license</d' "required names missing from the allowlist"
-  check "pmd-ruleset.xml: sets no property but the assertion helpers, the thresholds of TooManyMethods and TooManyFields and LinguisticNaming's two checks, so the complexity rules run at PMD's defaults" \
+  check "pmd-ruleset.xml: sets exactly the assertion helpers, the types AvoidCatchingGenericException reports, the thresholds of TooManyMethods and TooManyFields and LinguisticNaming's two checks, each to devkit's value, so the complexity rules run at PMD's defaults" \
     ruleset_thresholds_default "$root/java/config/pmd-ruleset.xml"
   check "pmd-ruleset.xml: the property check rejects a raised complexity threshold" \
     ruleset_thresholds_reject 's|<rule ref="category/java/design.xml/TooManyFields">|<rule ref="category/java/design.xml/CyclomaticComplexity">\n        <properties><property name="methodReportLevel" value="30" /></properties>\n    </rule>\n    &|'
   check "pmd-ruleset.xml: the property check rejects reportLevel on a rule that may set another property" \
     ruleset_thresholds_reject 's|<property name="maxmethods" value="40" />|&<property name="reportLevel" value="60" />|'
+  check "pmd-ruleset.xml: the property check rejects AvoidCatchingGenericException without NullPointerException" \
+    ruleset_thresholds_reject 's|value="java.lang.NullPointerException,|value="|'
   check "pmd-ruleset-vaadin.xml: one rule referencing the filtered pmd-ruleset.xml that excludes only ConstructorCallsOverridableMethod and sets no property" \
     vaadin_pmd_shape "$root/java/config/pmd-ruleset-vaadin.xml"
   check "pmd-ruleset-vaadin.xml: the shape check rejects a ruleset-level exclude-pattern" \
@@ -967,6 +978,7 @@ config_checks() {
     vaadin_file_reject spotbugs-vaadin.xml vaadin_spotbugs_shape 's|MC_OVERRIDABLE_METHOD_CALL_IN_CONSTRUCTOR|&,EI_EXPOSE_REP|' "spotbugs-vaadin.xml deviates"
   check "parent: spotbugs-plugin.version is spotbugs.version plus a fourth component" spotbugs_versions_match
   check "parent: dependency-plugin.version is the version check_frontend_deps.py pins" dependency_versions_match
+  check "parent: java/checksums lists PMD modules at pmd.version only" pmd_modules_match
   check "parent: the SpotBugs analyzer dependency excludes log4j-core, as the plugin's own declaration does" \
     spotbugs_log4j_excluded "$root/java/parent/pom.xml"
   check "parent: java/parent/pom.xml declares UTF-8 as the source and report encoding" \
@@ -975,6 +987,9 @@ config_checks() {
     lists_reject 's|<spotbugs-plugin.version>4.10.5.0<|<spotbugs-plugin.version>4.10.6.0<|' "" spotbugs_versions_match
   check "parent: the dependency-plugin.version check rejects a version bumped in the parent alone" \
     lists_reject 's|\(<dependency-plugin.version>\)[^<]*|\10.0.1|' "" dependency_versions_match
+  check "parent: the PMD module check rejects a pmd.version the listed modules do not have" \
+    lists_reject 's|\(<pmd.version>\)[^<]*|\17.0.0|' "the parent pins '7.0.0'" pmd_modules_match
+  check "parent: the PMD module check rejects a module java/checksums lists at another version" pmd_modules_stray
   check "parent: the log4j-core exclusion check rejects an exclusion of another groupId" \
     lists_reject '/<exclusion>/,/<\/exclusion>/s|<groupId>org.apache.logging.log4j<|<groupId>org.example<|' "does not exclude log4j-core" spotbugs_log4j_excluded
   check "parent: the encoding check rejects a parent without the report encoding" \
@@ -1335,20 +1350,22 @@ lists_reject() { # lists_reject SED TEXT [CHECK]: CHECK (default license_lists_w
   return $status
 }
 
-# ruleset_thresholds_default FILE: the PMD ruleset FILE sets no property but the ones devkit means to
-# set: the assertion helpers of UnitTestShouldIncludeAssert, the 40 of TooManyMethods and
-# TooManyFields, and the two LinguisticNaming checks it narrows off. Any other, such as a raised
-# threshold of a complexity rule, fails, so the rules run at PMD's defaults.
+# ruleset_thresholds_default FILE: the PMD ruleset FILE sets exactly the properties devkit means to
+# set, each to its value: the assertion helpers of UnitTestShouldIncludeAssert, the two types of
+# AvoidCatchingGenericException, the 40 of TooManyMethods and TooManyFields, and the two
+# LinguisticNaming checks it narrows off. Any other, such as a raised threshold of a complexity rule,
+# fails, so the rules run at PMD's defaults.
 ruleset_thresholds_default() {
+  # shellcheck disable=SC2016 # the literal ${pmd.extraAssertMethodNames} Maven filters
   python3 -I -c 'import sys, xml.etree.ElementTree as ET
 ns = {"p": "http://pmd.sourceforge.net/ruleset/2.0.0"}
-allowed = {"UnitTestShouldIncludeAssert": {"extraAssertMethodNames"}, "TooManyMethods": {"maxmethods"},
-           "TooManyFields": {"maxfields"}, "LinguisticNaming": {"checkGetters", "checkPrefixedTransformMethods"}}
+meant = {("UnitTestShouldIncludeAssert", "extraAssertMethodNames", "${pmd.extraAssertMethodNames}"),
+         ("AvoidCatchingGenericException", "typesThatShouldNotBeCaught", "java.lang.NullPointerException,java.lang.Throwable"),
+         ("TooManyMethods", "maxmethods", "40"), ("TooManyFields", "maxfields", "40"),
+         ("LinguisticNaming", "checkGetters", "false"), ("LinguisticNaming", "checkPrefixedTransformMethods", "false")}
 rules = ET.parse(sys.argv[1]).getroot().findall("p:rule", ns)
-set_ = {(r.get("ref", "").rsplit("/", 1)[-1], p.get("name")) for r in rules for p in r.iterfind("p:properties/p:property", ns)}
-extra = {s for s in set_ if s[1] not in allowed.get(s[0], ())}
-sys.exit(f"{sys.argv[1]} sets no property at all (namespace or structure changed?)") if not set_ else None
-sys.exit(f"{sys.argv[1]} sets properties devkit does not: {sorted(extra)}") if extra else None' "$1"
+set_ = {(r.get("ref", "").rsplit("/", 1)[-1], p.get("name"), p.get("value")) for r in rules for p in r.iterfind("p:properties/p:property", ns)}
+sys.exit(f"{sys.argv[1]} sets other properties than devkit means to: {sorted(set_ ^ meant)}") if set_ != meant else None' "$1"
 }
 
 # ruleset_thresholds_reject SED: the check fails on a copy of the shipped ruleset run through SED
@@ -1356,7 +1373,7 @@ sys.exit(f"{sys.argv[1]} sets properties devkit does not: {sorted(extra)}") if e
 ruleset_thresholds_reject() {
   local file=$root/java/config/pmd-ruleset.xml copy err
   copy=$(mktemp) && sed "$1" "$file" >"$copy" && ! cmp -s "$copy" "$file" &&
-    ! err=$(ruleset_thresholds_default "$copy" 2>&1) && [[ $err == *"sets properties devkit does not"* ]]
+    ! err=$(ruleset_thresholds_default "$copy" 2>&1) && [[ $err == *"sets other properties than devkit means to"* ]]
   local status=$?
   rm -f "$copy"
   return $status
@@ -2828,7 +2845,7 @@ JAVA
 # violations (valid header + matching file checksum), prove the forged cache silences PMD under an opt-out
 # configuration, and verify -Dpmd.analysisCache=true -Dpmd.analysisCacheLocation=<forged> fails make lint across routes.
 # The rewrite follows the layout FileAnalysisCache.persist and CachedRuleViolation.storeToStream write in pmd-core
-# 7.17.0 (the PMD maven-pmd-plugin 3.28.0 runs; read from its classes), all through DataOutputStream, so big-endian,
+# 7.30.0 (read from its classes), all through DataOutputStream, so big-endian,
 # and a writeUTF is a 2-byte length and that many bytes:
 #   header          writeUTF(PMD version), then three writeLong, 24 bytes: the ruleset, the auxiliary classpath and the
 #                   execution classpath checksums, kept as the real run wrote them
@@ -3118,6 +3135,7 @@ import org.junit.jupiter.api.Test;
 class $2 {
 
     @Test
+    @SuppressWarnings("PMD.AssertStatementInTest")
     void assertFails() {
         assertEquals("Hello, Ada", new Greeter().greet("Ada"));
         assert Boolean.getBoolean("devkit.never");
@@ -3675,6 +3693,7 @@ negatives() {
   MAVEN_ARGS=-Dpmd.skip=true check "java-monolith: -Dpmd.skip does not silence PMD, which fails make lint" \
     make_says fail "$work/negative-preserve-stack-trace" lint "Rule:PreserveStackTrace"
   negative cyclomatic-complexity lint "Rule:CyclomaticComplexity" "$main" "$(many_branches)"
+  negative catch-throwable lint "Rule:AvoidCatchingGenericException" "$main" 's/final RuntimeException e/final Throwable e/'
   local fqcn='s/return name\./return java.util.Objects.requireNonNull(name)./'
   negative checkstyle lint "fully qualified class names (FQCN)" "$main" "$fqcn"
   MAVEN_ARGS=-Dcheckstyle.skip=true check "java-monolith: -Dcheckstyle.skip does not silence Checkstyle, which fails make lint" \
@@ -4680,6 +4699,27 @@ spotbugs_versions_match() {
 # which make lint runs under the parent's configuration.
 dependency_versions_match() { [[ $(dependency_plugin "$root") == *":$(parent_property dependency-plugin.version "$@")" ]]; }
 
+# pmd_modules_match [POM [CHECKSUMS]]: every PMD module CHECKSUMS (java/checksums by default) lists is at the parent's
+# pmd.version. One that a later maven-pmd-plugin declares and the parent does not override is recorded at the plugin's
+# own version, and fails here.
+pmd_modules_match() {
+  local listed pinned
+  listed=$(sed -nE 's|.*  net/sourceforge/pmd/[^/]+/([^/]+)/.*|\1|p' "${2:-$root/java/checksums/checksums.sha256}" | sort -u)
+  pinned=$(parent_property pmd.version "${1:-$root/java/parent/pom.xml}")
+  [[ -n $pinned && $listed == "$pinned" ]] || { echo "java/checksums lists PMD modules at '$listed', the parent pins '$pinned'" >&2; return 1; }
+}
+
+# pmd_modules_stray: pmd_modules_match rejects a copy of java/checksums that also lists a PMD module at another version.
+pmd_modules_stray() {
+  local copy err status
+  copy=$(mktemp) && sed 's|\(.*  net/sourceforge/pmd/\)pmd-jsp/.*\.jar$|&\n\1pmd-stray/99.0.0/pmd-stray-99.0.0.jar|' \
+    "$root/java/checksums/checksums.sha256" >"$copy" &&
+    ! err=$(pmd_modules_match "$root/java/parent/pom.xml" "$copy" 2>&1) && [[ $err == *"99.0.0', the parent pins"* ]]
+  status=$?
+  rm -f "$copy"
+  return $status
+}
+
 # spotbugs_log4j_excluded POM: POM's declaration of the SpotBugs analyzer as a plugin dependency, which
 # replaces the plugin's own, repeats that one's exclusion of log4j-core (the plugin logs through
 # log4j-to-slf4j).
@@ -4788,6 +4828,42 @@ quarkus_test_covered() {
     grep -qx '[^,]*,devkit\.fixture\.api,Greeting,0,[1-9][0-9]*,0,[1-9][0-9]*,0,[1-9][0-9]*,.*' "$api/target/site/jacoco/jacoco.csv"
 }
 
+# pmd_names_live FILE: every rule the PMD ruleset FILE excludes or configures is one that its category holds, not
+# deprecated, in the parent's PMD, read from the pmd-java jar in ~/.m2 once its SHA-256 matched the committed checksums.
+# PMD itself runs a renamed rule whose exclude kept the old name; its warning says so for some of them only, and make
+# lint does not show it.
+pmd_names_live() {
+  local version
+  version=$(parent_property pmd.version)
+  [[ -n $version ]] || { echo "pmd_names_live: the parent sets no pmd.version" >&2; return 1; }
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import io, sys, xml.etree.ElementTree as ET, zipfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[5])
+from vaadin_node_version import listed, verified
+ns = {"p": "http://pmd.sourceforge.net/ruleset/2.0.0"}
+checksums = Path(sys.argv[3])
+rel = "net/sourceforge/pmd/pmd-java/{0}/pmd-java-{0}.jar".format(sys.argv[4])
+jar = zipfile.ZipFile(io.BytesIO(verified(listed(checksums), rel, Path(sys.argv[2]), checksums)))
+live = lambda category: {r.get("name") for r in ET.fromstring(jar.read(category)).iterfind("p:rule", ns) if r.get("deprecated") != "true"}
+rules = ET.parse(sys.argv[1]).getroot().findall("p:rule", ns)
+named = {(r.get("ref"), e.get("name")) for r in rules for e in r.iterfind("p:exclude", ns)}
+named or sys.exit(f"{sys.argv[1]} excludes nothing (namespace or structure changed?)")
+named |= {tuple(r.get("ref").rsplit("/", 1)) for r in rules if not r.get("ref").endswith(".xml")}
+stale = sorted(f"{category}/{name}" for category, name in named if name not in live(category))
+sys.exit(f"{sys.argv[1]} names rules PMD {sys.argv[4]} lacks or deprecates: {stale}") if stale else None' \
+    "$1" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256" "$version" "$root/tests"
+}
+
+# pmd_names_stale: pmd_names_live rejects a copy of the shipped ruleset that excludes one rule under its deprecated name
+# and configures another under its old category, naming both.
+pmd_names_stale() {
+  local copy=$work/pmd-names-stale.xml out
+  sed 's|"JUnitJupiterTestShouldBePackagePrivate"|"JUnit5TestShouldBePackagePrivate"|
+    s|errorprone.xml/AvoidCatchingGenericException|design.xml/AvoidCatchingGenericException|' "$root/java/config/pmd-ruleset.xml" >"$copy" &&
+    ! out=$(pmd_names_live "$copy" 2>&1) &&
+    [[ $out == *"deprecates: ['category/java/bestpractices.xml/JUnit5TestShouldBePackagePrivate', 'category/java/design.xml/AvoidCatchingGenericException']"* ]]
+}
+
 # integration_tests DIR: make test in DIR with the integration tests on passes, and failsafe ran GreeterIT
 # (make coverage runs them too, and fails on a failing one).
 integration_tests() {
@@ -4866,11 +4942,11 @@ spotbugs_exclusions_reject() {
   [[ $out == *"$want"* ]] || { printf 'expected %s in:\n%s\n' "$want" "$out"; return 1; }
 }
 
-# analyzer_version XML: SpotBugs' report XML names the parent's spotbugs.version as its analyzer.
-analyzer_version() {
+# engine_version XML PROPERTY: the report XML of SpotBugs or PMD names the parent's PROPERTY as the version that wrote it.
+engine_version() {
   python3 -I -c 'import sys, xml.etree.ElementTree as ET
 got = ET.parse(sys.argv[1]).getroot().get("version")
-sys.exit(f"SpotBugs ran {got!r}, the parent says {sys.argv[2]!r}") if got != sys.argv[2] else None' "$1" "$(spotbugs_version)"
+sys.exit(f"{sys.argv[1]}: version {got!r}, the parent says {sys.argv[2]!r}") if got != sys.argv[2] else None' "$1" "$(parent_property "$2")"
 }
 
 # no_analysis_errors DIR MODULE...: each MODULE of DIR has a SpotBugs report with errors="0".
@@ -5509,7 +5585,9 @@ java_part() {
   check "java-monolith: spotbugs-annotations, declared without a version, resolves, provided, to the parent's spotbugs.version" \
     annotations_managed "$work/java-monolith"
   check "java-monolith: the SpotBugs run reports the parent's spotbugs.version" \
-    analyzer_version "$work/java-monolith/target/spotbugsXml.xml"
+    engine_version "$work/java-monolith/target/spotbugsXml.xml" spotbugs.version
+  check "java-monolith: the PMD run reports the parent's pmd.version" \
+    engine_version "$work/java-monolith/target/pmd.xml" pmd.version
   check "java-multimodule: every module's SpotBugs run reports no analysis error" \
     no_analysis_errors "$work/java-multimodule" core app
   check "parent: the pinned Maven and parent_check agree on whether devkit's parent resolves from six layouts, a real module directory, four behind a symlinked directory and a parent behind a symlinked relativePath" \
@@ -5542,6 +5620,10 @@ java_part() {
     spotbugs_exclusions_reject unlisted
   check "parent: the SpotBugs exclusions check refuses a listed pom missing from the local repository, naming it" \
     spotbugs_exclusions_reject missing
+  check "pmd-ruleset.xml: every rule it excludes or configures is one the parent's PMD holds and does not deprecate" \
+    pmd_names_live "$root/java/config/pmd-ruleset.xml"
+  check "pmd-ruleset.xml: the rule name check rejects a deprecated exclude and a deprecated reference, naming both" \
+    pmd_names_stale
   check "parent: the committed checksums list the artifacts of the formatter version Spotless runs, whose lockfile spotless-lib-extra embeds" \
     python3 -I "$root/scripts/java/formatter_lockfile.py" "$root/java/parent/pom.xml" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256"
   check "vaadin parent: vaadin.node.version is the pinned Vaadin's FrontendTools.DEFAULT_NODE_VERSION" \
