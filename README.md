@@ -280,6 +280,12 @@ a forced `-D` in `scripts/lib/forced_args.sh` or another class
 that class in `tests/gate_properties_classified.txt` (the shell part fails
 without it).
 
+A bump of `pmd.version` compares the rules `java/config/pmd-ruleset.xml` leaves
+on under the old and the new PMD, which nothing else does: a reference to a
+whole category silently skips a rule PMD deprecates and switches each new one
+on. A rule that dropped out gets its replacement, a new one Checkstyle already
+enforces is excluded, and the upgrade note lists the new and the renamed ones.
+
 A bump of `quarkus.platform.version` also regenerates
 `java/config/findsecbugs-crlf-jboss-logging.txt`, as the comment in
 `java/parent/pom.xml` beside the sinks property describes, whenever the log
@@ -490,21 +496,23 @@ release removes the flags `LoopConditionChecker:ParenthesizedConditions`,
 `error-prone.extra.args`, whose severity flags now apply in the order they are
 written. Run `make clean` once after the bump so stale classes are recompiled.
 
-The parent now runs PMD 7.30.0, pinned as `pmd.version`, rather than the 7.17.0
-that maven-pmd-plugin 3.28.0 brings. `make lint` can fail on code that passed
-before: a finding is fixed with the bump, or silenced at its place with
+The parent now runs PMD and CPD 7.30.0, pinned as `pmd.version`, rather than the
+7.17.0 that maven-pmd-plugin 3.28.0 brings. `make lint`, `make test`,
+`make coverage` and `make install` can fail on code that passed before: a PMD
+finding is fixed with the bump, or silenced at its place with
 `@SuppressWarnings("PMD.<RuleName>")`.
 
-- Fifteen rules are new: AssertEqualsArgumentOrder, AssertStatementInTest,
+- These rules are new: AssertEqualsArgumentOrder, AssertStatementInTest,
   EnumComparison, IdenticalConditionalBranches, InternalApiUsage,
   JUnitJupiterTestNoPrivateModifier, LabeledStatement, OverridingThreadRun,
   PublicMemberInNonPublicType, UnnecessaryBlock,
-  UnnecessaryInterfaceDeclaration, UnsupportedJdkApiUsage, UnusedLabel,
-  UnusedReturnValue and WrongTestAnnotation. Rules that were on before can find
-  more too, such as NonSerializableClass and SimplifiableTestAssertion.
+  UnnecessaryInterfaceDeclaration, UnusedLabel and WrongTestAnnotation. Rules
+  that were on before can find more too, such as NonSerializableClass and
+  SimplifiableTestAssertion.
 - PMD renamed or merged the rules below. Replace the old name in each
-  `@SuppressWarnings("PMD.<RuleName>")`, which no longer silences anything, and
-  in a module's own `pmd-ruleset.xml`.
+  `@SuppressWarnings("PMD.<RuleName>")` and in a module's own
+  `pmd-ruleset.xml`. Delete an annotation that no longer silences anything: PMD
+  reports it as UnnecessaryWarningSuppression, which cannot be silenced.
 
   | Old name | New name |
   | -------- | -------- |
@@ -514,8 +522,12 @@ before: a finding is fixed with the bump, or silenced at its place with
   | `DontImportSun` | `UnsupportedJdkApiUsage` |
   | `UseUtilityClass` | `InstantiableUtilityClass` |
 
+  A new name can cover more than the old one, so a module's ruleset that
+  excludes it can drop more than before.
+
 - A project property named `pmd.version` must go: the parent owns that name, and
-  `parent_check` fails on it.
+  `parent_check` fails on it. So must PMD dependencies a project gives
+  maven-pmd-plugin, which would replace the parent's engine.
 
 `make lint` now fails on non-private methods no production code calls. The
 contract's [Unused methods](docs/contract.md#unused-methods) section has the

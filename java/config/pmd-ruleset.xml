@@ -139,8 +139,8 @@
         <exclude name="LinguisticNaming" />
         <exclude name="FieldDeclarationsShouldBeAtStartOfClass" />
         <exclude name="ForLoopShouldBeWhileLoop" />
-        <!-- Contradicts Checkstyle's VariableDeclarationUsageDistance and FinalLocalVariable
-             (checkstyle.xml): it wants every local declared, without a value, at the block's start -->
+        <!-- Fires on a local declared with a value, or below the block's first statement, where
+             Checkstyle's VariableDeclarationUsageDistance (checkstyle.xml) wants it -->
         <exclude name="LocalVariableDeclarationShouldBeAtStartOfBlock" />
         <!-- Checkstyle's FinalLocalVariable (checkstyle.xml) fails the build on it -->
         <exclude name="LocalVariableCouldBeFinal" />
