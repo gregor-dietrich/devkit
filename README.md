@@ -321,6 +321,11 @@ below it; the tag is `v` + that version, and `tests/run.sh` tags the tree
 under test under the same name.
 A release whose `devkitw` changed since the previous release has raised its
 `# devkitw revision` line.
+Before tagging, check on the merged `main` that the release's upgrade steps are
+under the heading that names the release before it (`Upgrading from v0.13.x` for
+v0.14.0): a pull request merged while the release was being prepared can have
+filed its steps under the new release's own name, where a consumer bumping to it
+does not look, and a tagged README cannot be corrected.
 Before tagging, review the pins of every parent POM and of
 `check_frontend_deps.py` against the repositories `DEVKIT_MAVEN_MIRROR` lists,
 devkit's default list when it is unset, empty or blank, with
@@ -476,29 +481,6 @@ If the release changed `devkitw`, the consumer also copies the new wrapper;
 
 ### Upgrading from v0.14.x
 
-The Vaadin parent now pins Vaadin 25.4.0 rather than 25.3.10 and Node v26.15.0
-rather than v24.22.3: Vaadin 25.4 needs Node 26 or newer. With the parent's
-`vaadin.require.home.node` the frontend build downloads that Node into
-`~/.vaadin` on its first run, so a CI cache or image that carries the old one
-is refreshed. A project inheriting the Vaadin parent does this with the bump:
-
-- Regenerate the committed frontend files, or `check_frontend_deps` fails on
-  the `@vaadin/*` versions. The contract's
-  [Vaadin parent](docs/contract.md#vaadin-parent) section has the command.
-- Go through Vaadin's own upgrade guide for 25.4. Among its breaking changes,
-  custom CSS and tests that reach into Date Picker calendar or Grid body cells
-  meet a new DOM, and Hilla's TypeScript generator drops its plugin
-  configuration, the `nodeCommand` option and `hilla-openapi.json`.
-
-The parent now runs Error Prone 2.54.0 rather than 2.53.0. Under `-Werror`, a
-check it adds or tightens can fail compilation on code that passed before: a new
-finding is fixed with the bump, or suppressed where the contract allows it. Its
-release removes the flags `LoopConditionChecker:ParenthesizedConditions`,
-`ImpossibleNullComparison:CheckObjectsMethods` and
-`TruthIncompatibleType:CheckTableSubject`: drop them from
-`error-prone.extra.args`, whose severity flags now apply in the order they are
-written. Run `make clean` once after the bump so stale classes are recompiled.
-
 The Quarkus parent now pins Quarkus 3.40.2.1 (LTS) rather than 3.40.2, which
 fixes two critical authorization bypasses in path-based HTTP security,
 CVE-2026-121844 and CVE-2026-121840. An application with a Quarkus security
@@ -567,6 +549,29 @@ installed. `make audit` does: dependency-check runs `pnpm audit` on a
 already set `vaadin.build.pnpm-enable` or `vaadin.pnpm.enable` in the
 quarkus-maven-plugin's `<systemProperties>` deletes them there once its module
 inherits the Vaadin parent.
+
+The Vaadin parent now pins Vaadin 25.4.0 rather than 25.3.10 and Node v26.15.0
+rather than v24.22.3: Vaadin 25.4 needs Node 26 or newer. With the parent's
+`vaadin.require.home.node` the frontend build downloads that Node into
+`~/.vaadin` on its first run, so a CI cache or image that carries the old one
+is refreshed. A project inheriting the Vaadin parent does this with the bump:
+
+- Regenerate the committed frontend files (the move to pnpm above already does),
+  or `check_frontend_deps` fails on the `@vaadin/*` versions. The contract's
+  [Vaadin parent](docs/contract.md#vaadin-parent) section has the command.
+- Go through Vaadin's own upgrade guide for 25.4. Among its breaking changes,
+  custom CSS and tests that reach into Date Picker calendar or Grid body cells
+  meet a new DOM, and Hilla's TypeScript generator drops its plugin
+  configuration, the `nodeCommand` option and `hilla-openapi.json`.
+
+The parent now runs Error Prone 2.54.0 rather than 2.53.0. Under `-Werror`, a
+check it adds or tightens can fail compilation on code that passed before: a new
+finding is fixed with the bump, or suppressed where the contract allows it. Its
+release removes the flags `LoopConditionChecker:ParenthesizedConditions`,
+`ImpossibleNullComparison:CheckObjectsMethods` and
+`TruthIncompatibleType:CheckTableSubject`: drop them from
+`error-prone.extra.args`, whose severity flags now apply in the order they are
+written. Run `make clean` once after the bump so stale classes are recompiled.
 
 `make audit` (Maven) no longer shows what `.env.build` writes to stderr, since
 the shell's message for a malformed line could quote the NVD key. A file that
