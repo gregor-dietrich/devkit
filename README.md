@@ -326,7 +326,8 @@ key, whose allowed-signers line `devkitw` carries. `devkitw` refuses a tag
 that key did not sign, one named other than the pinned version, and one whose
 commit is not on `main`. The last check relies on every commit on `main` having
 been reviewed, on devkit's remote and on the mirror a consumer may pin: `main`
-protected, and pull requests squash-merged. The release commit sets the
+protected, and pull requests squash-merged, but for a [patch release from an
+older tag](#a-patch-release-from-an-older-tag). The release commit sets the
 version in `java/parent/pom.xml`, the `<parent><version>` of
 `java/quarkus/pom.xml` and of `java/vaadin/pom.xml`, the `<parent>` versions of
 the fixtures in `tests/fixtures/` (the `ui` module of `java-quarkus` included),
@@ -380,6 +381,13 @@ throwaway-index read, and the unset of git's local environment variables. The
 tag binds the commit checked against `FETCH_HEAD`, which a hidden edit is not
 in, and the status and the tag run in the same environment; the tests pin that a
 hidden edit is still tagged.
+When `DEVKIT_RELEASE_COMMIT` is set, the snippet checks out the commit it names,
+detached, once `main` is up to date and before it reads anything from `HEAD`,
+which is that commit from then on. It refuses an empty value, a commit that is
+not on `main`, and one that does not itself change the version in
+`java/parent/pom.xml`, as a release commit does. Set or not, it refuses to tag a
+merge commit: right after a patch release `main`'s tip is one, and holds all of
+`main` rather than what the release ships.
 Right after `git tag` it refuses a tag whose object has no SSH signature block
 (a signer that exited 0 without signing, or a git that keeps the tag when its
 signer fails, as Alpine 3.18's git 2.40.4 does; the block is checked for, not
@@ -406,6 +414,14 @@ block of this section, non-interactively:
 git switch -q main && git pull -q --ff-only origin refs/heads/main &&
   { [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] ||
     { echo "main differs from origin's main" >&2; false; }; } &&
+  { [ -z "${DEVKIT_RELEASE_COMMIT+x}" ] ||
+    { git --no-replace-objects merge-base --is-ancestor "$DEVKIT_RELEASE_COMMIT" HEAD && git switch -q --detach "$DEVKIT_RELEASE_COMMIT^0"; } ||
+    { echo "DEVKIT_RELEASE_COMMIT ($DEVKIT_RELEASE_COMMIT) is not on origin's main, or cannot be checked out" >&2; false; }; } &&
+  { ! git --no-replace-objects rev-parse --verify --quiet 'HEAD^2' >/dev/null ||
+    { echo "HEAD is a merge commit: set DEVKIT_RELEASE_COMMIT to the release commit" >&2; false; }; } &&
+  { [ -z "${DEVKIT_RELEASE_COMMIT+x}" ] ||
+    git --no-replace-objects diff-tree -r --name-only -G'^  <version>' 'HEAD^' HEAD | grep -qxF java/parent/pom.xml ||
+    { echo "DEVKIT_RELEASE_COMMIT ($DEVKIT_RELEASE_COMMIT) does not change the version in java/parent/pom.xml: it is not the release commit" >&2; false; }; } &&
   { st=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) ||
     { printf '%s\n' "$st" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed "$(printf 's/[\300-\377]*[\200-\277]*[\200-\237][\200-\277]*//g')" >&2; echo "cannot read the working tree's status (git status failed)" >&2; false; }; } &&
   { [ -z "$st" ] || { printf '%s\n' "$st" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed "$(printf 's/[\300-\377]*[\200-\277]*[\200-\237][\200-\277]*//g')" >&2; echo "working tree is not clean, or git status cannot read all of it (above)" >&2; false; }; } &&
@@ -498,6 +514,39 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
+
+### A patch release from an older tag
+
+When consumers need a fix without what else `main` holds by then, the release is
+built on the last tag rather than on `main`'s tip. Where the section above says
+the merged `main`, this route means the release commit:
+
+1. Land the fix on `main`, as any change.
+2. Branch from the tag (`git switch --no-track -c release-X.Y.Z vX.Y.W`),
+   cherry-pick the fix, re-record the checksums if it needs that ("Gating devkit
+   itself"), and check that its upgrade steps are under the heading naming the
+   tag. The release commit comes last.
+3. On the release commit, run `make gate`, which includes the java part there,
+   `make audit` and `make check-versions`, and review all of
+   `git diff vX.Y.W HEAD`. Do it here: with `main` merged in, CI no longer tests
+   the tree that ships, and the pull request no longer shows this diff. Amend
+   the release commit with what this finds, since a commit on top would not be
+   tagged, and repeat the step. Then note the commit's full hash.
+4. Merge `main` into the branch, never rebase it: a rebase replaces the release
+   commit. The result is `main` with the release's version. In that merge
+   commit, say under the upgrade heading which steps this release already
+   brought.
+5. Merge the pull request with a **merge commit**. A squash leaves the release
+   commit off `main`, where its tag is refused, and puts one there that looks
+   like it but holds all of `main`: never tag that one. Tag before anything else
+   lands: without the variable below the snippet tags `main`'s tip, and
+   refuses that only while it is this merge commit.
+6. Export `DEVKIT_RELEASE_COMMIT` with the release commit's hash, not the
+   branch's tip, and run the tagging snippet as `main`'s README has it: the
+   release commit's README can hold an older one that ignores the variable. The
+   tag's push gates that commit's tree, unless the last `make gate` in that
+   checkout passed on it. The clone stays on the commit: unset the variable and
+   run `git switch main`.
 
 ### Upgrading from v0.14.x
 

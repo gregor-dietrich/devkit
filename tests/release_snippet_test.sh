@@ -23,7 +23,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'chmod -R u+w "$work" 2>/dev/null || :; rm -rf "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
-unset $(git rev-parse --local-env-vars) GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR XDG_CONFIG_HOME SSH_AUTH_SOCK
+unset $(git rev-parse --local-env-vars) GIT_CEILING_DIRECTORIES GIT_TEMPLATE_DIR XDG_CONFIG_HOME SSH_AUTH_SOCK DEVKIT_RELEASE_COMMIT
 export HOME=$work/home GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1
 export XDG_CACHE_HOME=$work/cache # never the caller's: devkitw's cache root
 export GIT_CONFIG_GLOBAL=$work/gitconfig # never the caller's, nor XDG's
@@ -113,11 +113,11 @@ signed() { # the tag's signature verifies against the throwaway key, split and c
     sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' "$work/tagobj" |
     ssh-keygen -Y verify -f "$work/signers" -I devkit-release -n git -s "$work/sig" >/dev/null 2>&1
 }
-tagged() { # [ORIGIN_TAGS [CLONE_TAGS]]: a tag the throwaway key signed, locally and on origin, on origin's main (tag lists as `tags` prints them, default "$tag ")
+tagged() { # [ORIGIN_TAGS [CLONE_TAGS [COMMIT]]]: a tag the throwaway key signed, locally and on origin, on COMMIT, default origin's main (tag lists as `tags` prints them, default "$tag ")
   [[ $rc == 0 && "$(tags "$origin")" == "${1-$tag }" && "$(tags "$clone")" == "${2-$tag }" ]] &&
     [[ $(g cat-file -t "refs/tags/$tag") == tag ]] && signed &&
     [[ $(g tag -l --format='%(contents:subject)' "$tag") == "devkit $tag" ]] &&
-    [[ $(g rev-parse "refs/tags/$tag^{commit}") == "$(git -C "$origin" rev-parse refs/heads/main)" ]] && no_tmp
+    [[ $(g rev-parse "refs/tags/$tag^{commit}") == "${3-$(git -C "$origin" rev-parse refs/heads/main)}" ]] && no_tmp
 }
 case_tags() {
   fresh
@@ -490,10 +490,117 @@ case_ahead() { # an unpushed commit on main is not origin's main
   run
   refused "main differs from origin's main"
 }
-case_from_subdir() { # the check pins the clone by its top level, not by the directory the snippet runs in
+case_from_subdir() { # the checks read the clone's top level, not the directory the snippet runs in
+  local release
   fresh
   rundir=$clone/java run
-  tagged
+  tagged || return 1
+  patch_release || return 1
+  rundir=$clone/java DEVKIT_RELEASE_COMMIT=$release run
+  tagged "$tag " "$tag " "$release"
+}
+pom_version() { # VERSION: the clone's parent pom is the real one at VERSION, its first <version>
+  awk -v v="$1" '!d && sub(/<version>[^<]*<\/version>/, "<version>" v "</version>") { d = 1 } 1' \
+    "$root/java/parent/pom.xml" >"$clone/java/parent/pom.xml"
+}
+patch_release() { # a patch release as merged: sets release to its commit, on a branch from main at an older version; main, which moved on, is merged into the branch and the branch into main
+  fresh
+  pom_version 0.0.1
+  g commit -q -am old
+  g switch -q -c release
+  pom_version "${tag#v}"
+  g commit -q -am release
+  release=$(g rev-parse HEAD)
+  g switch -q main
+  cp "$root/devkitw" "$clone/devkitw" # main's own devkitw trusts another key
+  g commit -q -am later
+  g switch -q release
+  g merge -q --no-edit main >/dev/null
+  g switch -q main
+  g merge -q --no-ff --no-edit release >/dev/null
+  g push -q origin main
+  # the premise: main's tip names the release's version too, but is another tree
+  [[ $(g show HEAD:java/parent/pom.xml) == "$(<"$root/java/parent/pom.xml")" && $(g rev-parse HEAD:devkitw) != "$(g rev-parse "$release:devkitw")" ]]
+}
+case_older_commit() { # DEVKIT_RELEASE_COMMIT is tagged with its own key and devkitw, not main's
+  local release
+  patch_release || return 1
+  DEVKIT_RELEASE_COMMIT=$release run
+  tagged "$tag " "$tag " "$release" && [[ $(g rev-parse HEAD) == "$release" ]] && ! g symbolic-ref -q HEAD >/dev/null &&
+    [[ $(g rev-parse refs/heads/main) == "$(git -C "$origin" rev-parse refs/heads/main)" ]] # detached, and main not moved
+}
+case_ambiguous_name() { # a name a tag and a branch share is checked out as the ancestor check read it: the tag
+  local release
+  patch_release || return 1
+  g tag shared "$release"
+  g branch shared main
+  DEVKIT_RELEASE_COMMIT=shared run
+  tagged "$tag " "shared $tag " "$release"
+}
+case_merge_commit() { # a patch release's merge commit is refused, and so is the commit that brought main into its branch
+  local release
+  patch_release || return 1
+  run
+  refused "HEAD is a merge commit: set DEVKIT_RELEASE_COMMIT" || return 1
+  DEVKIT_RELEASE_COMMIT=$(g rev-parse release) run
+  refused "HEAD is a merge commit: set DEVKIT_RELEASE_COMMIT"
+}
+case_merge_replace_ref() { # a replace ref does not hide that main's tip is a merge commit, nor put a commit on main
+  local release twin
+  patch_release || return 1
+  twin=$(g commit-tree -p HEAD^1 -m twin 'HEAD^{tree}') && g replace HEAD "$twin"
+  ! g rev-parse --verify --quiet 'HEAD^2' >/dev/null || return 1 # the premise
+  run
+  refused "HEAD is a merge commit: set DEVKIT_RELEASE_COMMIT" || return 1
+  fresh
+  release=$(g commit-tree -p HEAD -m release 'HEAD^{tree}')
+  twin=$(g commit-tree -p "$release" -m twin 'HEAD^{tree}') && g replace HEAD "$twin"
+  g merge-base --is-ancestor "$release" HEAD || return 1 # the premise
+  DEVKIT_RELEASE_COMMIT=$release run
+  refused "DEVKIT_RELEASE_COMMIT ($release) is not on origin's main"
+}
+case_not_release_commit() { # a commit the release branch got after main was merged into it holds all of main: refused, though it edits the pom, and though a replace ref makes it look like the one that set the version
+  local release old
+  patch_release || return 1
+  old=$(g rev-parse "$release^")
+  g switch -q release
+  echo '<!-- a fix from the review -->' >>"$clone/java/parent/pom.xml"
+  g commit -q -am fix
+  release=$(g rev-parse HEAD)
+  g switch -q main
+  g merge -q --no-ff --no-edit release >/dev/null
+  g push -q origin main
+  DEVKIT_RELEASE_COMMIT=$release run
+  refused "DEVKIT_RELEASE_COMMIT ($release) does not change the version in java/parent/pom.xml: it is not the release commit" || return 1
+  g replace "$release^" "$(g commit-tree -m twin "$old^{tree}")"
+  [[ $(g diff "$release^" "$release" -- java/parent/pom.xml) == *'-  <version>0.0.1</version>'* ]] || return 1 # the premise
+  DEVKIT_RELEASE_COMMIT=$release run
+  refused "DEVKIT_RELEASE_COMMIT ($release) does not change the version in java/parent/pom.xml: it is not the release commit"
+}
+case_commit_empty() { # a variable that is set but empty is refused, not taken as unset
+  fresh
+  DEVKIT_RELEASE_COMMIT='' run
+  refused "DEVKIT_RELEASE_COMMIT () is not on origin's main"
+}
+case_commit_switch_fails() { # an edit that keeps git from checking the commit out stops the snippet on main
+  local release
+  patch_release || return 1
+  echo edit >>"$clone/devkitw"
+  DEVKIT_RELEASE_COMMIT=$release run
+  refused "DEVKIT_RELEASE_COMMIT ($release) is not on origin's main, or cannot be checked out" &&
+    [[ $(g symbolic-ref --short HEAD) == main ]]
+}
+case_commit_not_on_main() { # a release commit that is not on main, as after a squash merge, is refused, and so is a name of nothing
+  local release
+  fresh
+  g switch -q -c release
+  g commit -q --allow-empty -m release
+  release=$(g rev-parse HEAD)
+  DEVKIT_RELEASE_COMMIT=$release run
+  refused "DEVKIT_RELEASE_COMMIT ($release) is not on origin's main" &&
+    [[ $(g symbolic-ref --short HEAD) == main ]] || return 1
+  DEVKIT_RELEASE_COMMIT=nonsense run
+  refused "DEVKIT_RELEASE_COMMIT (nonsense) is not on origin's main, or cannot be checked out"
 }
 case_origin_tag_main() { # a tag named main on origin is not what main is pulled as
   fresh
@@ -672,6 +779,14 @@ for sh in "${shells[@]}"; do
   t "$sh: refuses a dirty submodule that submodule.<name>.ignore=all hides" case_submodule_ignore_all
   t "$sh: the check verifies with an empty cache, ignoring a cached checkout" case_cache_not_trusted
   t "$sh: refuses when main is ahead of origin's" case_ahead
+  t "$sh: tags the commit DEVKIT_RELEASE_COMMIT names, behind main's tip, with its own key and devkitw" case_older_commit
+  t "$sh: a DEVKIT_RELEASE_COMMIT that names a tag and a branch is checked out as it was checked" case_ambiguous_name
+  t "$sh: refuses a merge commit, as main's tip and as DEVKIT_RELEASE_COMMIT" case_merge_commit
+  t "$sh: replace refs hide neither a merge commit nor that a commit is not on main" case_merge_replace_ref
+  t "$sh: refuses a DEVKIT_RELEASE_COMMIT that does not change the version, as one after main was merged in" case_not_release_commit
+  t "$sh: refuses an empty DEVKIT_RELEASE_COMMIT" case_commit_empty
+  t "$sh: refuses a DEVKIT_RELEASE_COMMIT it cannot check out" case_commit_switch_fails
+  t "$sh: refuses a DEVKIT_RELEASE_COMMIT that is not on origin's main" case_commit_not_on_main
   t "$sh: a tag named main on origin is not pulled" case_origin_tag_main
   t "$sh: runs from a subdirectory of the clone" case_from_subdir
   t "$sh: the bump snippet takes the highest release-shaped name, compared whole, and its peeled commit" case_bump_tag
