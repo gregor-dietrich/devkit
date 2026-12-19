@@ -481,6 +481,26 @@ is refreshed. A project inheriting the Vaadin parent does this with the bump:
   meet a new DOM, and Hilla's TypeScript generator drops its plugin
   configuration, the `nodeCommand` option and `hilla-openapi.json`.
 
+The Vaadin parent has a new property, `vaadin.react.enable`, which reaches the
+production build, the Quarkus build step, dev mode and the tests' JVMs. It
+defaults to `true`, which is what Vaadin does on its own unless the module's
+`index.ts` uses `@vaadin/router`: such a module sets it to `false` with the
+bump.
+
+Any other module without React views, and without components built on
+`ReactAdapterComponent`, can set
+`<vaadin.react.enable>false</vaadin.react.enable>` in its `<properties>`. Its
+installs then leave out the commercially licensed packages and Highcharts that
+Vaadin 25.4 adds with React. In the same commit:
+
+- Regenerate the committed frontend files; the run for Vaadin 25.4 above covers
+  both. Until then the build fails, under pnpm with
+  `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`.
+- Drop `react-router` and `react-dom` from `[frontend.min-pins]`: the packages
+  are gone, and the check fails on a listed package that is missing.
+- Delete any `vaadin.build.react-enabled` or `vaadin.react.enable` the project
+  passes to the quarkus-maven-plugin, surefire or failsafe itself.
+
 The parent now runs Error Prone 2.54.0 rather than 2.53.0. Under `-Werror`, a
 check it adds or tightens can fail compilation on code that passed before: a new
 finding is fixed with the bump, or suppressed where the contract allows it. Its
