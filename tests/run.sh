@@ -480,9 +480,9 @@
 #          Vaadin parent that does not define vaadin.ci.build. Expect
 #          help:effective-pom on java-quarkus' ui to manage every library the
 #          Quarkus and Vaadin parents pin ahead of their platform at the pin,
-#          and each pin to be above the version the platform brings, and that
-#          check to refuse a pin that is not, and one the effective pom does
-#          not follow.
+#          and each pin to be above the version the platform brings and to
+#          keep the platform's exclusions, and that check to refuse a pin that
+#          is not or does not, and one the effective pom does not follow.
 #          Expect quarkus:dev on java-quarkus' api and ui, run through
 #          mvn_checked.sh into a local repository of its own (dev mode's own
 #          artifacts outside java/checksums resolve unverified there), to start
@@ -907,7 +907,7 @@ config_checks() {
     sink_file_valid "$root/java/config/findsecbugs-crlf-jboss-logging.txt"
   check "parent: the sink file check rejects a long overload whose indices are the long's slots, naming the line" \
     sink_file_reject 's|^\(org/jboss/logging/Logger.tracef(Ljava/lang/String;J)V:\).*|\10,1|' "Logger.tracef(Ljava/lang/String;J)V:0,1"
-  check "parent: docs/contract.md lists the parents' version properties and execution ids, no more and no fewer" \
+  check "parent: docs/contract.md lists the parents' version properties, execution ids and Vert.x modules, no more and no fewer" \
     contract_lists_match "$root/docs/contract.md" "${poms[@]}"
   check "parent: the contract lists check rejects a version property the contract does not list" \
     contract_lists_reject pom 's|<jacoco-plugin.version>|<extra-plugin.version>1</extra-plugin.version>&|' "lacks the parent's version propert(ies): extra-plugin.version"
@@ -937,6 +937,10 @@ config_checks() {
     contract_lists_reject contract 's|`pmd-ruleset`|`pmd-ruleset`, `flatten`|' "lists execution id(s) that are no override point: flatten"
   check "parent: the contract lists check rejects an execution id the contract places in another plugin" \
     contract_lists_reject contract 's|(JaCoCo)|(SpotBugs)|' "names another plugin than the parent's for the execution id(s): check, prepare-agent, report"
+  check "parent: the contract lists check rejects a managed Vert.x module the contract does not list" \
+    contract_lists_reject java/quarkus/pom.xml 's|<artifactId>vertx-core<|<artifactId>vertx-extra<|' "lacks the parent's Vert.x module(s): vertx-extra"
+  check "parent: the contract lists check rejects a listed Vert.x module the parent does not manage" \
+    contract_lists_reject java/quarkus/pom.xml 's|<artifactId>vertx-core<|<artifactId>vertx-extra<|' "manages no Vert.x module(s) the contract lists: vertx-core"
   check "parent: java/checksums lists the jar of every plugin and annotation processor the parents pin, the .pom of every imported BOM, the jar of every build extension and the two Vaadin jars check_frontend_deps.py reads" \
     checksums_cover "$root/java/checksums/checksums.sha256" "$(frontend_plugins "$root")" "$(maven_pin "$root")" "${poms[@]}"
   check "parent: the checksums check rejects a file without a pinned plugin's jar, naming it and make maven-checksums" \
@@ -1339,15 +1343,16 @@ sink_file_reject() {
   return $status
 }
 
-# contract_lists_match CONTRACT POM...: docs/contract.md lists, by hand, the parents' (parent_poms) version properties
-# (the bullet "It pins every gate tool's version") and its execution ids (after "The ids are"): a
-# consumer's override of either silently stops working when the name drifts. Both lists must equal
-# the POMs' union: every project property ending in .version, and every execution id (an execution
-# without one has Maven's implicit id, default). Two executions must not share an id even across
-# plugins, which Maven allows: the contract's list is flat, so a shared id would hide one plugin's
-# rename behind another's. Each id must sit in the plugin the contract names after it: the name,
-# lowercased, is part of that plugin's artifactId. The ids in
-# not_override are no override point (the contract's flatten bullet: its configuration is not
+# contract_lists_match CONTRACT POM...: docs/contract.md lists, by hand, the parents' (parent_poms)
+# version properties (the bullet "It pins every gate tool's version") and its execution ids (after
+# "The ids are"): a consumer's override of either silently stops working when the name drifts. Both
+# lists must equal the POMs' union: every project property ending in .version, and every execution id
+# (an execution without one has Maven's implicit id, default). So must the Vert.x modules, every name
+# in backticks that starts with vertx-: one the POMs lose stays at the platform's version. Two
+# executions must not share an id even across plugins, which Maven allows: the contract's list is
+# flat, so a shared id would hide one plugin's rename behind another's. Each id must sit in the
+# plugin the contract names after it: the name, lowercased, is part of that plugin's artifactId. The
+# ids in not_override are no override point (the contract's flatten bullet: its configuration is not
 # one), so the contract does not list them; each must still exist, so the set cannot go stale. An
 # anchor not found or a list of fewer than 10 entries means the contract was reworded, which fails
 # here rather than passing vacuously.
@@ -1360,6 +1365,8 @@ props = {e.tag.split("}")[1] for root in roots for e in root.iterfind("m:propert
 execs = [(p.findtext("m:artifactId", "", ns), e.findtext("m:id", "default", ns))
          for root in roots for p in root.iterfind(".//m:plugin", ns) for e in p.iterfind("m:executions/m:execution", ns)]
 all_ids = [i for _, i in execs]
+modules = {d.findtext("m:artifactId", "", ns) for root in roots
+           for d in root.iterfind("m:dependencyManagement/m:dependencies/m:dependency", ns) if d.findtext("m:groupId", "", ns) == "io.vertx"}
 ids = set(all_ids) - not_override
 lines = open(sys.argv[1]).read().split("\n")
 def bullet(start):
@@ -1375,6 +1382,7 @@ if "The ids are" not in listed:
     sys.exit("contract lists: no \"The ids are\" in the contract bullet: update this check")
 c_props = {t for t in ticks(pins) if t.endswith(".version")}
 c_ids = ticks(listed.split("The ids are", 1)[1])
+c_modules = set(re.findall(r"\x60(vertx-[a-z-]+)\x60", "\n".join(lines)))
 owner = {i: name.lower() for g, name in re.findall(r"((?:\x60[^\x60]+\x60[\s,]*(?:and\s+)?)+)\(([^)]+)\)", listed) for i in ticks(g)}
 if min(len(props), len(ids), len(c_props), len(c_ids)) < 10:
     sys.exit(f"contract lists: parsed {len(props)} properties, {len(ids)} ids from the pom, {len(c_props)} and {len(c_ids)} from the contract: update this check")
@@ -1387,6 +1395,8 @@ msgs = [f"{who} {what}: {sep.join(sorted(d))}" for who, what, d in (
     ("docs/contract.md", "lists execution id(s) that are no override point", c_ids & not_override),
     ("docs/contract.md", "names another plugin than the parent\x27s for the execution id(s)",
      {i for a, i in execs if i in c_ids and owner.get(i, "(none)") not in a}),
+    ("docs/contract.md", "lacks the parent\x27s Vert.x module(s)", modules - c_modules),
+    ("the parent POM set", "manages no Vert.x module(s) the contract lists", c_modules - modules),
     ("the parent POM set", "has more than one execution with the id(s)", {i for i in all_ids if all_ids.count(i) > 1}),
     ("the parent POM set", "has lost the non-override execution id(s)", not_override - set(all_ids))) if d]
 sys.exit("\n".join(msgs)) if msgs else None' "$@"
@@ -5165,12 +5175,14 @@ java_part() {
     native_own_skipits
   check "java-quarkus: the native profile check fails without -Dnative" \
     native_inactive
-  check "vaadin parent: java-quarkus' ui manages Netty, Vert.x, the PostgreSQL driver and both Jacksons at the versions the Quarkus and Vaadin parents pin, each above the one the platform brings" \
+  check "vaadin parent: java-quarkus' ui manages every library the Quarkus and Vaadin parents pin ahead of their platform at the pin, each above the version the platform brings and with the platform's exclusions" \
     platform_pins
-  check "vaadin parent: the platform pin check rejects a pin the platform has caught up with, naming it" \
-    platform_pins_reject 4.1.0.Final "netty.version pins io.netty:netty-codec-http2 at 4.1.0.Final, but the platform brings"
-  check "vaadin parent: the platform pin check rejects a pin the effective pom does not follow, naming it" \
-    platform_pins_reject 4.1.9999.Final "not at netty.version, 4.1.9999.Final"
+  check "vaadin parent: the platform pin check rejects a pin below the version the platform brings, and one at it" \
+    platform_pins_caught_up
+  check "vaadin parent: the platform pin check rejects a pin the effective pom does not follow" \
+    platform_pins_reject "${library_pins}9999|" ".version, 9999"
+  check "vaadin parent: the platform pin check rejects a pin without the exclusions the platform sets" \
+    platform_pins_reject '/<exclusions>/,/<\/exclusions>/d' "without the exclusions the platform sets: ['org.checkerframework:checker-qual']"
   check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI and pnpm properties resolved, the pnpm one handed to the tests' JVMs" \
     production_active
   check "vaadin parent: the production profile check fails without -Pproduction" \
@@ -5436,8 +5448,9 @@ native_inactive() {
 # platform_pins [QUARKUS_POM]: java-quarkus' ui, on the Vaadin parent, manages every library that QUARKUS_POM (default
 # java/quarkus/pom.xml) and java/vaadin/pom.xml pin ahead of their platform at the pin, and each pin is above the
 # version the platform brings: quarkus-bom's, and for Jackson 3 the one Flow's pom sets (both poms in ~/.m2, their
-# SHA-256 verified against the committed checksums). A pin the platform has caught up with would hold it back. A BOM's
-# pin is checked on one artifact it manages.
+# SHA-256 verified against the committed checksums). A pin the platform has caught up with would hold it back. A pin
+# replaces quarkus-bom's whole entry, so it must repeat the exclusions there. A BOM's pin is checked on one artifact it
+# manages.
 platform_pins() {
   help_goal "$work/java-quarkus/ui" "$work/ui-pins.xml" effective-pom || return
   # shellcheck disable=SC2016 # the program's ${...} is a Maven property, not a shell expansion
@@ -5449,8 +5462,10 @@ effective, quarkus, vaadin, checksums, repo = map(Path, sys.argv[2:])
 BOMS = {"io.netty:netty-bom": "io.netty:netty-codec-http2",
         "com.fasterxml.jackson:jackson-bom": "com.fasterxml.jackson.core:jackson-databind",
         "tools.jackson:jackson-bom": "tools.jackson.core:jackson-databind"}
+def name_of(e):
+    return ":".join(e.findtext(NS + tag) for tag in ("groupId", "artifactId"))
 def managed(root):
-    return {":".join(d.findtext(NS + tag) for tag in ("groupId", "artifactId")): d.findtext(NS + "version")
+    return {name_of(d): (d.findtext(NS + "version"), {name_of(e) for e in d.iterfind(f"{NS}exclusions/{NS}exclusion")})
             for d in root.iterfind(f"{NS}dependencyManagement/{NS}dependencies/{NS}dependency")
             if d.findtext(NS + "type", "jar") in ("jar", "pom") and d.find(NS + "classifier") is None}
 def numbers(version):
@@ -5461,27 +5476,43 @@ flow = [p for p in paths if re.fullmatch(r"com/vaadin/flow-project/([^/]+)/flow-
 len(flow) == 1 or fail(f"{checksums} must list exactly one flow-project pom, found: {flow}")
 bom, flow = (ET.fromstring(verified(paths, rel, repo, checksums)) for rel in
              (f"io/quarkus/platform/quarkus-bom/{platform_version}/quarkus-bom-{platform_version}.pom", flow[0]))
-platform = managed(bom) | {"tools.jackson.core:jackson-databind": flow.findtext(f"{NS}properties/{NS}jackson.version")}
-pins = {BOMS.get(artifact, artifact): (name, prop(pom, name)) for pom in (quarkus, vaadin)
-        for artifact, version in managed(ET.parse(pom).getroot()).items()
+platform = managed(bom) | {"tools.jackson.core:jackson-databind": (flow.findtext(f"{NS}properties/{NS}jackson.version"), set())}
+pins = {BOMS.get(artifact, artifact): (name, prop(pom, name), kept) for pom in (quarkus, vaadin)
+        for artifact, (version, kept) in managed(ET.parse(pom).getroot()).items()
         if (name := version.strip("${}")) not in ("quarkus.platform.version", "vaadin.version")}
 pins or fail("the parents pin nothing ahead of their platform: delete this check")
 got = managed(ET.parse(effective).getroot())
-for artifact, (name, pin) in pins.items():
-    brought = platform.get(artifact) or fail(f"the platform manages no {artifact}, which {name} pins")
+for artifact, (name, pin, kept) in pins.items():
+    brought, excluded = platform.get(artifact) or fail(f"the platform manages no {artifact}, which {name} pins")
     numbers(pin) > numbers(brought) or fail(f"{name} pins {artifact} at {pin}, but the platform brings {brought}: delete the pin")
-    got.get(artifact) == pin or fail(f"the effective pom manages {artifact} at {got.get(artifact)}, not at {name}, {pin}")' \
+    version = got.get(artifact, (None,))[0]
+    version == pin or fail(f"the effective pom manages {artifact} at {version}, not at {name}, {pin}")
+    excluded <= kept or fail(f"{name} pins {artifact} without the exclusions the platform sets: {sorted(excluded - kept)}")' \
     "$root/tests" "$work/ui-pins.xml" "${1:-$root/java/quarkus/pom.xml}" "$root/java/vaadin/pom.xml" \
     "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository"
 }
 
-# platform_pins_reject VERSION TEXT: platform_pins fails on a copy of java/quarkus/pom.xml with netty.version VERSION, saying TEXT.
+# platform_pins_reject SED TEXT: platform_pins fails on a copy of java/quarkus/pom.xml run through SED (which must change
+# it), saying TEXT; prints what it said.
 platform_pins_reject() {
-  local copy=$work/platform-pins-pom.xml out
-  sed "s|<netty.version>[^<]*<|<netty.version>$1<|" "$root/java/quarkus/pom.xml" >"$copy" &&
-    ! cmp -s "$copy" "$root/java/quarkus/pom.xml" || return
-  ! out=$(platform_pins "$copy" 2>&1) || { echo "platform_pins passed with netty.version $1"; return 1; }
+  local pom=$root/java/quarkus/pom.xml copy=$work/platform-pins-pom.xml out
+  sed "$1" "$pom" >"$copy" || return
+  ! cmp -s "$copy" "$pom" || { echo "sed '$1' changes nothing in java/quarkus/pom.xml: if the last pin it fits is gone, so is this case"; return 1; }
+  ! out=$(platform_pins "$copy" 2>&1) || { echo "platform_pins passed after sed '$1'"; return 1; }
   [[ $out == *"$2"* ]] || { printf 'expected %s in:\n%s\n' "$2" "$out"; return 1; }
+  printf '%s\n' "$out"
+}
+
+# The start of a sed command that sets every library pin of java/quarkus/pom.xml: the version and a | end it. Naming no
+# library, it outlives the pins a platform bump deletes; quarkus.platform.version has a second dot and does not match.
+library_pins='s|\(<[a-z]*\.version>\)[^<]*|\1'
+
+# platform_pins_caught_up: platform_pins refuses a pin at 0, and one at the version its message then says the platform brings.
+platform_pins_caught_up() {
+  local out
+  out=$(platform_pins_reject "${library_pins}0|" " at 0, but the platform brings ") || { printf '%s\n' "$out"; return 1; }
+  out=${out##*but the platform brings } out=${out%%:*}
+  platform_pins_reject "$library_pins$out|" " at $out, but the platform brings $out:"
 }
 
 # production_pom EFFECTIVE POM: the effective pom file EFFECTIVE (help:effective-pom of a module run in its own

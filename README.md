@@ -294,7 +294,10 @@ The Quarkus and Vaadin parents pin a few libraries ahead of their platform,
 because the version it brings has published advisories. A bump of
 `quarkus.platform.version` or `vaadin.version` deletes each of these pins whose
 version the new platform has reached, since it would hold the platform back;
-the java part of `tests/run.sh` fails while one is left.
+the java part of `tests/run.sh` fails while one is left. Each pin stays on the
+release line its comment in the pom names. `version_check.py` compares it with
+the library's newest release, or, for Netty, with none, so look up the newest
+release of that line on Maven Central.
 
 A bump of the `jscpd/` closure can change the tokens jscpd counts for a
 clone, and so push a consumer's accepted pair past its `max-tokens` without
@@ -499,9 +502,9 @@ written. Run `make clean` once after the bump so stale classes are recompiled.
 The Quarkus parent now pins Quarkus 3.40.2.1 (LTS) rather than 3.40.2, which
 fixes two critical authorization bypasses in path-based HTTP security,
 CVE-2026-121844 and CVE-2026-121840. An application with a Quarkus security
-extension now answers 400 to a request whose path is ambiguous, and this cannot
-be switched off: one with a backslash, encoded or not, or with an encoded slash
-(`%2F`) next to a matrix parameter. Quarkus' [Ambiguous request
+extension now answers 400 to a request whose path is ambiguous, for example one
+with a backslash, encoded or not, or with an encoded slash (`%2F`) next to a
+matrix parameter. This cannot be switched off. Quarkus' [Ambiguous request
 paths](https://quarkus.io/version/3.40/guides/security-authorize-web-endpoints-reference#ambiguous-paths)
 has the full list. A client that sends such a value in the path moves it to a
 query parameter or the body.
@@ -513,10 +516,14 @@ Netty one matters most: with the platform's own version, a client that is not
 signed in can run the server out of memory with one short HTTP/2 header
 (CVE-2026-147423). With the bump:
 
-- Delete the project's own pins of these libraries, unless one is newer. A
-  project property named `netty.version`, `vertx.version`, `postgresql.version`,
-  `jackson.version` or, on the Vaadin parent, `jackson3.version` fails every
-  Maven target until it is deleted or renamed: the parent owns the name.
+- Delete the project's own pins of these libraries, unless one is newer. An
+  imported BOM is such a pin too: an older Netty or Jackson BOM wins over the
+  parent's version. A newer Vert.x module or driver needs an entry of its own in
+  `<dependencyManagement>`, since an imported BOM does not win over those.
+- Delete or rename a project property named `netty.version`, `vertx.version`,
+  `postgresql.version`, `jackson.version` or, on the Vaadin parent,
+  `jackson3.version`. The parent owns the name, so every Maven target fails
+  until then.
 - A Vert.x module that the contract's [Quarkus
   parent](docs/contract.md#quarkus-parent) section does not list stays at the
   platform's 4.5.36, next to the pinned ones.

@@ -2477,7 +2477,9 @@ that inherits it. It adds:
   release whose platform manages its version or a later one. A project that
   needs another version of one manages the artifact in its own
   `<dependencyManagement>`, which wins over the parent's, with a literal
-  version or one behind a property of another name.
+  version or one behind a property of another name. A BOM the project imports
+  there wins over the parent's Netty and Jackson, older or newer, but not over
+  the driver and the Vert.x modules: each of those needs an entry of its own.
 - `io.quarkus:quarkus-junit` in test scope, for `@QuarkusTest`.
 - `io.quarkus.platform:quarkus-maven-plugin` at `quarkus.platform.version`,
   with `<extensions>true</extensions>` and no explicit `<executions>`:

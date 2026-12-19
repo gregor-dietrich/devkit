@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- devkit's Vaadin parent POM: devkit's Quarkus parent plus what every Vaadin UI module shares:
-     the Vaadin version and BOM, the Quarkus extension, the frontend build of the production
-     profile, the Node and package manager settings of the Quarkus build and dev mode, the package
-     manager of the tests' JVMs, and the lint and static-analysis relaxations Vaadin components
-     need (-Xlint:-serial, -Xlint:-this-escape, and through the hooks
-     of devkit's parent POM a SpotBugs filter and a PMD ruleset). A Vaadin UI module declares it as
-     its <parent> with <relativePath>.devkit/java/vaadin/pom.xml</relativePath> (the path from that
-     pom's directory), so Maven reads it through the link devkitw creates. It is published to no
-     repository and has no <version> of its own: it takes devkit-quarkus-parent's, which is the
-     devkit release tag without the "v" and stays literal here. The interface is docs/contract.md
-     ("Vaadin parent").
+<!-- devkit's Vaadin parent POM: devkit's Quarkus parent plus what every Vaadin UI module shares: the
+     Vaadin version and BOM, a security release of Jackson 3 ahead of Vaadin's, the Quarkus
+     extension, the frontend build of the production profile, the Node and package manager settings
+     of the Quarkus build and dev mode, the package manager of the tests' JVMs, and the lint and
+     static-analysis relaxations Vaadin components need (-Xlint:-serial, -Xlint:-this-escape, and
+     through the hooks of devkit's parent POM a SpotBugs filter and a PMD ruleset). A Vaadin UI
+     module declares it as its <parent> with <relativePath>.devkit/java/vaadin/pom.xml</relativePath>
+     (the path from that pom's directory), so Maven reads it through the link devkitw creates. It is
+     published to no repository and has no <version> of its own: it takes devkit-quarkus-parent's,
+     which is the devkit release tag without the "v" and stays literal here. The interface is
+     docs/contract.md ("Vaadin parent").
 
      vaadin.version moves with a devkit release, so the BOM, vaadin-quarkus-extension with its
      deployment modules, and vaadin-maven-plugin are checked against the plugin checksums at the
