@@ -490,6 +490,33 @@ release removes the flags `LoopConditionChecker:ParenthesizedConditions`,
 `error-prone.extra.args`, whose severity flags now apply in the order they are
 written. Run `make clean` once after the bump so stale classes are recompiled.
 
+The parent now runs PMD 7.30.0, pinned as `pmd.version`, rather than the 7.17.0
+that maven-pmd-plugin 3.28.0 brings. `make lint` can fail on code that passed
+before: a finding is fixed with the bump, or silenced at its place with
+`@SuppressWarnings("PMD.<RuleName>")`.
+
+- Fifteen rules are new: AssertEqualsArgumentOrder, AssertStatementInTest,
+  EnumComparison, IdenticalConditionalBranches, InternalApiUsage,
+  JUnitJupiterTestNoPrivateModifier, LabeledStatement, OverridingThreadRun,
+  PublicMemberInNonPublicType, UnnecessaryBlock,
+  UnnecessaryInterfaceDeclaration, UnsupportedJdkApiUsage, UnusedLabel,
+  UnusedReturnValue and WrongTestAnnotation. Rules that were on before can find
+  more too, such as NonSerializableClass and SimplifiableTestAssertion.
+- PMD renamed or merged the rules below. Replace the old name in each
+  `@SuppressWarnings("PMD.<RuleName>")`, which no longer silences anything, and
+  in a module's own `pmd-ruleset.xml`.
+
+  | Old name | New name |
+  | -------- | -------- |
+  | `AvoidCatchingNPE`, `AvoidCatchingThrowable` | `AvoidCatchingGenericException`, which devkit limits to those two types |
+  | `AvoidProtectedFieldInFinalClass`, `AvoidProtectedMethodInFinalClassNotExtending` | `ProtectedMemberInFinalClass` |
+  | `CheckSkipResult`, `UselessPureMethodCall` | `UnusedReturnValue` |
+  | `DontImportSun` | `UnsupportedJdkApiUsage` |
+  | `UseUtilityClass` | `InstantiableUtilityClass` |
+
+- A project property named `pmd.version` must go: the parent owns that name, and
+  `parent_check` fails on it.
+
 `make lint` now fails on non-private methods no production code calls. The
 contract's [Unused methods](docs/contract.md#unused-methods) section has the
 rules. With the bump:

@@ -1721,13 +1721,15 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `eclipse-formatter.version`, `enforcer-plugin.version`,
   `error-prone.version`, `findsecbugs.version`, `flatten-plugin.version`,
   `jacoco-plugin.version`, `license-plugin.version`, `nullaway.version`,
-  `pmd-plugin.version`, `resources-plugin.version`,
+  `pmd-plugin.version`, `pmd.version`, `resources-plugin.version`,
   `spotbugs-plugin.version`, `spotbugs.version`, `spotless-plugin.version`,
   `surefire-plugin.version`; and the derived parents': the Quarkus parent's
   `quarkus.platform.version`, the Vaadin parent's `vaadin.version` and
   `vaadin.node.version`), and manages the
   `org.jacoco` artifacts at the JaCoCo plugin's version, so Quarkus' own
-  JaCoCo matches the plugin's. `spotbugs.version` is the analyzer
+  JaCoCo matches the plugin's. `pmd.version` is the PMD and CPD that
+  `pmd-plugin.version` runs, in place of the ones the plugin brings.
+  `spotbugs.version` is the analyzer
   `spotbugs-plugin.version` runs, which SpotBugs is told to use as a plugin
   dependency; the parent manages `com.github.spotbugs:spotbugs-annotations`
   at it, in scope `provided`, so a project that uses `@SuppressFBWarnings`
