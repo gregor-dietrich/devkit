@@ -68,11 +68,7 @@ jars="com.vaadin:vaadin-core-internal:${vaadin##*:} com.vaadin:vaadin-dev-bundle
 
 # The dependency:get goal of the plugin check_frontend_deps.py pins, which record.mk's byname
 # target runs.
-get=$(sed -n 's/^\(.*:maven-dependency-plugin:.*\)$/\1:get/p' <<<"$frontend")
-[[ $get =~ ^[A-Za-z0-9_.-]+:maven-dependency-plugin:[0-9][0-9A-Za-z.-]*:get$ ]] || {
-    echo "ERROR: check_frontend_deps.py does not pin exactly one maven-dependency-plugin." >&2
-    exit 1
-}
+get=$(dependency_plugin "$root"):get
 
 # No user or system settings (profile repositories, proxy) steer what is recorded, and the global
 # settings mirror every repository to Central over https, so that is the only place a transitive
@@ -130,6 +126,8 @@ for fixture in "$root"/tests/fixtures/java-*/; do
     listed "$fixture" "$proj"
     ln -s "$root" "$proj/.devkit"
     printf '[devkit]\nversion = "v%s"\n' "$version" >"$proj/devkit.toml"
+    # The fixture's own devkit.toml, if any, follows the pin (tests/run.sh's setup).
+    [[ ! -f $fixture/devkit.toml ]] || printf '\n%s\n' "$(<"$fixture/devkit.toml")" >>"$proj/devkit.toml"
     echo "Recording $name..."
     record_make "$proj" FRONTEND="${frontend//$'\n'/ }" VAADIN="$vaadin" record
 done

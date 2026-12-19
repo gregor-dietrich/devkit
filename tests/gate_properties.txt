@@ -116,6 +116,38 @@ maven-compiler-plugin	maven.compiler.useModuleVersion	useModuleVersion	true
 maven-compiler-plugin	maven.compiler.verbose	verbose	false
 maven-compiler-plugin	maven.main.skip	skipMain	
 maven-compiler-plugin	maven.test.skip	skip	
+maven-dependency-plugin	classifier	classifier	
+maven-dependency-plugin	excludeArtifactIds	excludeArtifactIds	
+maven-dependency-plugin	excludeClassifiers	excludeClassifiers	
+maven-dependency-plugin	excludeGroupIds	excludeGroupIds	
+maven-dependency-plugin	excludeScope	excludeScope	
+maven-dependency-plugin	excludeTransitive	excludeTransitive	false
+maven-dependency-plugin	excludeTypes	excludeTypes	
+maven-dependency-plugin	includeArtifactIds	includeArtifactIds	
+maven-dependency-plugin	includeClassifiers	includeClassifiers	
+maven-dependency-plugin	includeGroupIds	includeGroupIds	
+maven-dependency-plugin	includeScope	includeScope	
+maven-dependency-plugin	includeTypes	includeTypes	
+maven-dependency-plugin	markersDirectory	markersDirectory	${project.build.directory}/dependency-maven-plugin-markers
+maven-dependency-plugin	mdep.fileSeparator	fileSeparator	
+maven-dependency-plugin	mdep.localRepoProperty	localRepoProperty	
+maven-dependency-plugin	mdep.outputFile	outputFile	
+maven-dependency-plugin	mdep.outputFilterFile	outputFilterFile	false
+maven-dependency-plugin	mdep.outputProperty	outputProperty	
+maven-dependency-plugin	mdep.pathSeparator	pathSeparator	
+maven-dependency-plugin	mdep.prefix	prefix	
+maven-dependency-plugin	mdep.prependGroupId	prependGroupId	false
+maven-dependency-plugin	mdep.regenerateFile	regenerateFile	false
+maven-dependency-plugin	mdep.skip	skip	false
+maven-dependency-plugin	mdep.stripClassifier	stripClassifier	false
+maven-dependency-plugin	mdep.stripVersion	stripVersion	false
+maven-dependency-plugin	mdep.useBaseVersion	useBaseVersion	true
+maven-dependency-plugin	outputEncoding	outputEncoding	${project.reporting.outputEncoding}
+maven-dependency-plugin	overWriteIfNewer	overWriteIfNewer	true
+maven-dependency-plugin	overWriteReleases	overWriteReleases	false
+maven-dependency-plugin	overWriteSnapshots	overWriteSnapshots	false
+maven-dependency-plugin	silent	silent	false
+maven-dependency-plugin	type	type	
 maven-enforcer-plugin	enforcer.fail	fail	true
 maven-enforcer-plugin	enforcer.failFast	failFast	false
 maven-enforcer-plugin	enforcer.failIfNoRules	failIfNoRules	true

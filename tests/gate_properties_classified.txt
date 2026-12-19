@@ -121,6 +121,38 @@ maven-compiler-plugin	maven.compiler.useModuleVersion	useModuleVersion	true	iner
 maven-compiler-plugin	maven.compiler.verbose	verbose	false	inert	read javac -verbose output, no verdict (descriptor)
 maven-compiler-plugin	maven.main.skip	skipMain		pin	case -Dmaven.main.skip does not skip compiling the main sources under make lint
 maven-compiler-plugin	maven.test.skip	skip		force	case -Dmaven.test.skip does not skip test-compile under make lint
+maven-dependency-plugin	classifier	classifier		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	excludeArtifactIds	excludeArtifactIds		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	excludeClassifiers	excludeClassifiers		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	excludeGroupIds	excludeGroupIds		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	excludeScope	excludeScope		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	excludeTransitive	excludeTransitive	false	pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	excludeTypes	excludeTypes		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	includeArtifactIds	includeArtifactIds		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	includeClassifiers	includeClassifiers		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	includeGroupIds	includeGroupIds		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	includeScope	includeScope		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	includeTypes	includeTypes		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	markersDirectory	markersDirectory	${project.build.directory}/dependency-maven-plugin-markers	inert	read names the directory of the flag files the copy goals write; build-classpath copies nothing and writes none (descriptor), and the file it writes is outputFile
+maven-dependency-plugin	mdep.fileSeparator	fileSeparator		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.localRepoProperty	localRepoProperty		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.outputFile	outputFile		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.outputFilterFile	outputFilterFile	false	pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.outputProperty	outputProperty		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.pathSeparator	pathSeparator		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.prefix	prefix		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.prependGroupId	prependGroupId	false	inert	while mdep.prefix
+maven-dependency-plugin	mdep.regenerateFile	regenerateFile	false	pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.skip	skip	false	pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	mdep.stripClassifier	stripClassifier	false	inert	while mdep.prefix
+maven-dependency-plugin	mdep.stripVersion	stripVersion	false	inert	while mdep.prefix
+maven-dependency-plugin	mdep.useBaseVersion	useBaseVersion	true	inert	while mdep.prefix
+maven-dependency-plugin	outputEncoding	outputEncoding	${project.reporting.outputEncoding}	pin	case maven-dependency-plugin's build-classpath@unused-methods pins
+maven-dependency-plugin	overWriteIfNewer	overWriteIfNewer	true	inert	read governs overwriting copied artifacts; build-classpath copies none (descriptor)
+maven-dependency-plugin	overWriteReleases	overWriteReleases	false	inert	read governs overwriting copied artifacts; build-classpath copies none (descriptor)
+maven-dependency-plugin	overWriteSnapshots	overWriteSnapshots	false	inert	read governs overwriting copied artifacts; build-classpath copies none (descriptor)
+maven-dependency-plugin	silent	silent	false	inert	read silences the plugin's own log output and writes nothing to the classpath file (descriptor)
+maven-dependency-plugin	type	type		pin	case maven-dependency-plugin's build-classpath@unused-methods pins
 maven-enforcer-plugin	enforcer.fail	fail	true	pin	case does not silence the coverage-data rule
 maven-enforcer-plugin	enforcer.failFast	failFast	false	inert	read stops at the first failing rule, so the build still fails (descriptor)
 maven-enforcer-plugin	enforcer.failIfNoRules	failIfNoRules	true	inert	read only matters with no rules configured; all six enforcer executions configure rules (java/parent/pom.xml)

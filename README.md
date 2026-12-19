@@ -87,10 +87,11 @@ written against it. In short, a project:
 2. adds `devkit.toml` with the pin (`url`, optional `mirror`, `version`,
    `commit`); when it has a frontend, its npm minimums in
    `[frontend.min-pins]`, which a project with a frontend requires (an
-   empty table when it has no minimums); a uv project, what its copy-paste
-   gate scans in `[python.duplication] paths`, the duplicated file pairs it
-   accepts, each with its `max-tokens` ceiling, the anchored regex matches it
-   accepts in
+   empty table when it has no minimums); a Maven project, the unused methods it
+   keeps, in `[[java.unused-methods.accepted]]` entries; a uv project, what its
+   copy-paste gate scans in `[python.duplication] paths`, the duplicated file
+   pairs it accepts, each with its `max-tokens` ceiling, the anchored regex
+   matches it accepts in
    `[[python.anchored-match.accepted]]` entries and the files that gate skips
    in `[[python.anchored-match.excluded]]` entries; and, optionally, the image
    namespaces it publishes itself in `[pins] first-party` and further YAML
@@ -107,8 +108,8 @@ written against it. In short, a project:
    root pom, as
    [the contract](docs/contract.md#parent-pom) shows, with a `<groupId>` of
    its own, and keeps only its own values there: overrides of the parent's
-   properties, exclusions and its own plugins. The parent runs every gate,
-   with the project's `checkstyle-project.xml` as checkstyle execution
+   properties, exclusions and its own plugins. The parent configures every
+   gate, with the project's `checkstyle-project.xml` as checkstyle execution
    `project`.
 
 Then run `make hooks` once per clone: it installs the
@@ -129,7 +130,8 @@ whole repository, then the language gates. Requirements: git (2.36 or later),
 GNU make, ssh-keygen (OpenSSH 8.1 or later), bash as `/bin/bash`, and python3
 (3.11 or later); fetching a devkit release on a cache miss also needs the
 running UID to have a passwd entry, which ssh-keygen requires (a container run
-with an arbitrary `-u` UID needs one added); a uv project pins CPython 3.11 or
+with an arbitrary `-u` UID needs one added); `make lint` in a Maven project
+needs a `JAVA_VERSION` of 24 or later; a uv project pins CPython 3.11 or
 later in `.python-version` and uv 0.13.10 or later in `uv.lock` (and, for `make
 audit`, certifi 2026.10.18 or later), needs
 `sha256sum` or `shasum`, and, for the first
@@ -156,8 +158,15 @@ another pin: run `make check`.
 ## Gating devkit itself
 
 devkit is its own consumer: `make lint-repo`, `make hooks` and `make gate`
-work here as in a project, and `make test` runs all of `tests/run.sh`, so
-the push gate needs what its java, python and floor parts need. By default
+work here as in a project. `make test`, the push gate's second stage, runs
+the shell, python and floor parts of `tests/run.sh` and needs what they need.
+It leaves the java part, which takes longer than the others together, to CI,
+which runs it on every pull request and every push to `main`, and whose
+checks `main` requires. A release's tree is the exception:
+while the version in `java/parent/pom.xml` is not the one `devkit.toml` pins,
+from the release commit until the pin follows, `make test` runs the java part
+too. `make test-all` always runs all four, and `tests/run.sh --only REGEX
+java` the java checks whose label matches `REGEX`. By default
 (`GATES=tree`, which `make check` and `make check-devkit` are the exceptions
 to) the targets run the working tree's own scripts, so each change is gated
 by itself. With `GATES=release` they run the release `devkit.toml` pins,
@@ -215,8 +224,8 @@ platform devkit supports (Linux or macOS, x86-64 or arm64), but no Maven on
 build extension jar, the two Vaadin jars `check_frontend_deps` reads, or the
 pinned Maven distribution's line, that the file lacks, and when it lists a
 per-platform native (brotli4j's `native-<os>-<arch>`) for fewer platforms than
-devkit supports (the recording resolves the others by name) or lists none, but
-not on a
+devkit supports (the recording resolves the others by name) or lists none, or a
+PMD module at another version than `pmd.version`, but not on a
 changed transitive closure, which only the re-record catches. The hashes are
 trust on first use: whatever Central served over https when the target ran.
 They detect a later substitution by a mirror, a proxy or the local
@@ -280,6 +289,12 @@ a forced `-D` in `scripts/lib/forced_args.sh` or another class
 that class in `tests/gate_properties_classified.txt` (the shell part fails
 without it).
 
+A bump of `pmd.version` compares the rules `java/config/pmd-ruleset.xml` leaves
+on under the old and the new PMD, which nothing else does: a reference to a
+whole category silently skips a rule PMD deprecates and switches each new one
+on. A rule that dropped out gets its replacement, a new one Checkstyle already
+enforces is excluded, and the upgrade note lists the new and the renamed ones.
+
 A bump of `quarkus.platform.version` also regenerates
 `java/config/findsecbugs-crlf-jboss-logging.txt`, as the comment in
 `java/parent/pom.xml` beside the sinks property describes, whenever the log
@@ -311,7 +326,8 @@ key, whose allowed-signers line `devkitw` carries. `devkitw` refuses a tag
 that key did not sign, one named other than the pinned version, and one whose
 commit is not on `main`. The last check relies on every commit on `main` having
 been reviewed, on devkit's remote and on the mirror a consumer may pin: `main`
-protected, and pull requests squash-merged. The release commit sets the
+protected, and pull requests squash-merged, but for a [patch release from an
+older tag](#a-patch-release-from-an-older-tag). The release commit sets the
 version in `java/parent/pom.xml`, the `<parent><version>` of
 `java/quarkus/pom.xml` and of `java/vaadin/pom.xml`, the `<parent>` versions of
 the fixtures in `tests/fixtures/` (the `ui` module of `java-quarkus` included),
@@ -335,6 +351,9 @@ Run `make audit` as well; unlike that check, it must pass: a release ships
 its closures to every consumer that bumps to it, so a failing advisory is
 fixed or justified in the closure's `audit-ignore`, in a pull request of its
 own, first.
+
+Where the git hooks are not installed, run `make gate` on the merged `main`
+too, since the tag's push then runs no gate.
 
 Then tag with this snippet rather than `make tag`. It needs git 2.36 or later
 (older git reads `core.fsmonitor=false` as the path of a hook named `false`),
@@ -362,6 +381,13 @@ throwaway-index read, and the unset of git's local environment variables. The
 tag binds the commit checked against `FETCH_HEAD`, which a hidden edit is not
 in, and the status and the tag run in the same environment; the tests pin that a
 hidden edit is still tagged.
+When `DEVKIT_RELEASE_COMMIT` is set, the snippet checks out the commit it names,
+detached, once `main` is up to date and before it reads anything from `HEAD`,
+which is that commit from then on. It refuses an empty value, a commit that is
+not on `main`, and one that does not itself change the version in
+`java/parent/pom.xml`, as a release commit does. Set or not, it refuses to tag a
+merge commit: right after a patch release `main`'s tip is one, and holds all of
+`main` rather than what the release ships.
 Right after `git tag` it refuses a tag whose object has no SSH signature block
 (a signer that exited 0 without signing, or a git that keeps the tag when its
 signer fails, as Alpine 3.18's git 2.40.4 does; the block is checked for, not
@@ -373,12 +399,14 @@ nothing; when the push fails, it deletes the local tag too and says to check
 origin before retrying; when it cannot delete the tag, it says to delete it
 before any other push. It pushes that tag alone (`--no-follow-tags`). Where the
 git hooks are installed, that push runs the `pre-push` gate unless `make gate`
-passed on this `main`. Interrupted with Ctrl-C, the snippet may leave the local
-tag, which the next run names (delete it before any other push:
-`push.followTags` would send it along), and, during the `devkitw` check, its
-temporary directory under `$TMPDIR` (`/tmp` when unset; `chmod -R u+w` it before
-removing it, since the cache in it may be read-only). A tag only the remote
-holds is not seen before the push, which the remote then rejects.
+passed on this `main`. Either way the gate includes the java part, since
+`devkit.toml` does not pin the release yet ("Gating devkit itself").
+Interrupted with Ctrl-C, the snippet may leave the local tag, which the next
+run names (delete it before any other push: `push.followTags` would send it
+along), and, during the `devkitw` check, its temporary directory under `$TMPDIR`
+(`/tmp` when unset; `chmod -R u+w` it before removing it, since the cache in it
+may be read-only). A tag only the remote holds is not seen before the push,
+which the remote then rejects.
 `tests/release_snippet_test.sh` runs the snippet as printed here, the first `sh`
 block of this section, non-interactively:
 
@@ -386,6 +414,14 @@ block of this section, non-interactively:
 git switch -q main && git pull -q --ff-only origin refs/heads/main &&
   { [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] ||
     { echo "main differs from origin's main" >&2; false; }; } &&
+  { [ -z "${DEVKIT_RELEASE_COMMIT+x}" ] ||
+    { git --no-replace-objects merge-base --is-ancestor "$DEVKIT_RELEASE_COMMIT" HEAD && git switch -q --detach "$DEVKIT_RELEASE_COMMIT^0"; } ||
+    { echo "DEVKIT_RELEASE_COMMIT ($DEVKIT_RELEASE_COMMIT) is not on origin's main, or cannot be checked out" >&2; false; }; } &&
+  { ! git --no-replace-objects rev-parse --verify --quiet 'HEAD^2' >/dev/null ||
+    { echo "HEAD is a merge commit: set DEVKIT_RELEASE_COMMIT to the release commit" >&2; false; }; } &&
+  { [ -z "${DEVKIT_RELEASE_COMMIT+x}" ] ||
+    git --no-replace-objects diff-tree -r --name-only -G'^  <version>' 'HEAD^' HEAD | grep -qxF java/parent/pom.xml ||
+    { echo "DEVKIT_RELEASE_COMMIT ($DEVKIT_RELEASE_COMMIT) does not change the version in java/parent/pom.xml: it is not the release commit" >&2; false; }; } &&
   { st=$(git --no-replace-objects -c core.useReplaceRefs=false --no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false -c core.quotePath=true status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) ||
     { printf '%s\n' "$st" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed "$(printf 's/[\300-\377]*[\200-\277]*[\200-\237][\200-\277]*//g')" >&2; echo "cannot read the working tree's status (git status failed)" >&2; false; }; } &&
   { [ -z "$st" ] || { printf '%s\n' "$st" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed "$(printf 's/[\300-\377]*[\200-\277]*[\200-\237][\200-\277]*//g')" >&2; echo "working tree is not clean, or git status cannot read all of it (above)" >&2; false; }; } &&
@@ -479,7 +515,92 @@ git ls-remote <url> 'refs/tags/vX.Y.Z^{}'
 If the release changed `devkitw`, the consumer also copies the new wrapper;
 `make lint` fails until it does.
 
+### A patch release from an older tag
+
+When consumers need a fix without what else `main` holds by then, the release is
+built on the last tag rather than on `main`'s tip. Where the section above says
+the merged `main`, this route means the release commit:
+
+1. Land the fix on `main`, as any change.
+2. Branch from the tag (`git switch --no-track -c release-X.Y.Z vX.Y.W`),
+   cherry-pick the fix, re-record the checksums if it needs that ("Gating devkit
+   itself"), and check that its upgrade steps are under the heading naming the
+   tag. The release commit comes last.
+3. On the release commit, run `make gate`, which includes the java part there,
+   `make audit` and `make check-versions`, and review all of
+   `git diff vX.Y.W HEAD`. Do it here: with `main` merged in, CI no longer tests
+   the tree that ships, and the pull request no longer shows this diff. Amend
+   the release commit with what this finds, since a commit on top would not be
+   tagged, and repeat the step. Then note the commit's full hash.
+4. Merge `main` into the branch, never rebase it: a rebase replaces the release
+   commit. The result is `main` with the release's version. In that merge
+   commit, say under the upgrade heading which steps this release already
+   brought.
+5. Merge the pull request with a **merge commit**. A squash leaves the release
+   commit off `main`, where its tag is refused, and puts one there that looks
+   like it but holds all of `main`: never tag that one. Tag before anything else
+   lands: without the variable below the snippet tags `main`'s tip, and
+   refuses that only while it is this merge commit.
+6. Export `DEVKIT_RELEASE_COMMIT` with the release commit's hash, not the
+   branch's tip, and run the tagging snippet as `main`'s README has it: the
+   release commit's README can hold an older one that ignores the variable. The
+   tag's push gates that commit's tree, unless the last `make gate` in that
+   checkout passed on it. The clone stays on the commit: unset the variable and
+   run `git switch main`.
+
 ### Upgrading from v0.14.x
+
+The parent now runs PMD and CPD 7.30.0, pinned as `pmd.version`, rather than the
+7.17.0 that maven-pmd-plugin 3.28.0 brings. `make lint`, `make test`,
+`make coverage` and `make install` can fail on code that passed before: a PMD
+finding is fixed with the bump, or silenced at its place with
+`@SuppressWarnings("PMD.<RuleName>")`.
+
+- These rules are new: AssertEqualsArgumentOrder, AssertStatementInTest,
+  EnumComparison, IdenticalConditionalBranches, InternalApiUsage,
+  JUnitJupiterTestNoPrivateModifier, LabeledStatement, OverridingThreadRun,
+  PublicMemberInNonPublicType, UnnecessaryBlock,
+  UnnecessaryInterfaceDeclaration, UnusedLabel and WrongTestAnnotation. Rules
+  that were on before can find more too, such as NonSerializableClass and
+  SimplifiableTestAssertion.
+- PMD renamed or merged the rules below. Replace the old name in each
+  `@SuppressWarnings("PMD.<RuleName>")` and in a module's own
+  `pmd-ruleset.xml`. Delete an annotation that no longer silences anything: PMD
+  reports it as UnnecessaryWarningSuppression, which cannot be silenced.
+
+  | Old name | New name |
+  | -------- | -------- |
+  | `AvoidCatchingNPE`, `AvoidCatchingThrowable` | `AvoidCatchingGenericException`, which devkit limits to those two types |
+  | `AvoidProtectedFieldInFinalClass`, `AvoidProtectedMethodInFinalClassNotExtending` | `ProtectedMemberInFinalClass` |
+  | `CheckSkipResult`, `UselessPureMethodCall` | `UnusedReturnValue` |
+  | `DontImportSun` | `UnsupportedJdkApiUsage` |
+  | `UseUtilityClass` | `InstantiableUtilityClass` |
+
+  A new name can cover more than the old one, so a module's ruleset that
+  excludes it can drop more than before.
+
+- A project property named `pmd.version` must go: the parent owns that name, and
+  `parent_check` fails on it. So must PMD dependencies a project gives
+  maven-pmd-plugin, which would replace the parent's engine and which no check
+  reports.
+
+`make lint` now fails on non-private methods no production code calls. The
+contract's [Unused methods](docs/contract.md#unused-methods) section has the
+rules. With the bump:
+
+- A project on a JDK below 24 raises `JAVA_VERSION` in its `Makefile` and points
+  `JAVA_HOME` at that JDK, in CI and build images too. Its tests then run on
+  that JDK; `maven.compiler.release` can stay where it is.
+- Run `make lint` and delete each method it lists, together with the tests that
+  only call it. Accept what stays on purpose with a
+  `[[java.unused-methods.accepted]]` entry in `devkit.toml` that gives `method`,
+  as the error prints it, and a `reason`. Deleting one method can uncover the
+  next, so repeat until it passes.
+- A few failures take another remedy than an entry, such as two modules that
+  hold a class of the same name; that section lists them.
+
+The rest of this section shipped in v0.14.1 already: a project coming from that
+release skips it.
 
 The Quarkus parent now pins Quarkus 3.40.2.1 (LTS) rather than 3.40.2, which
 fixes two critical authorization bypasses in path-based HTTP security,

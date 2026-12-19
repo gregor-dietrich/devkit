@@ -116,7 +116,9 @@ CHECKSUMS: Path = Path(__file__).resolve().parents[2] / "java" / "checksums" / "
 # Pinned rather than "help:evaluate": the bare prefix resolves the plugin's latest release from
 # repository metadata, which floats and is re-fetched daily.
 HELP_EVALUATE = "org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate"
-# Pinned for the same reason: Maven 3.10's super POM no longer manages maven-dependency-plugin.
+# Pinned for the same reason, at java/parent/pom.xml's dependency-plugin.version (tests/run.sh holds them
+# equal). scripts/java/lint.sh runs its build-classpath goal at this version too: a bump regenerates
+# tests/gate_properties.txt and classifies the rows that change (docs/contract.md, Parent POM).
 DEPENDENCY_GET = "org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get"
 
 # Upper bound for one Maven call; resolving the dev bundle downloads it on first use.

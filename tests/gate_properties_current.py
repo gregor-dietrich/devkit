@@ -51,6 +51,7 @@ PLUGINS = {
     "spotless-maven-plugin": ("com/diffplug/spotless", ["check"]),
     "license-maven-plugin": ("org/codehaus/mojo", ["add-third-party"]),
     "maven-enforcer-plugin": ("org/apache/maven/plugins", ["enforce"]),
+    "maven-dependency-plugin": ("org/apache/maven/plugins", ["build-classpath"]),
 }
 DESCRIPTOR = "META-INF/maven/plugin.xml"
 BINDING = re.compile(r"\$\{([^${}]+)\}")

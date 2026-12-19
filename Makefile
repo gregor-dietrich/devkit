@@ -24,7 +24,7 @@ else
 $(error GATES must be tree or release, not '$(GATES)')
 endif
 
-.PHONY: audit check-versions maven-checksums test
+.PHONY: audit check-versions maven-checksums test test-all
 # The working tree's script over its own pins, whichever GATES: the report is advisory, so it gates
 # nothing a release's copy should, and the pins are this change's.
 check: check-versions
@@ -42,5 +42,16 @@ maven-checksums: ## regenerate java/checksums/checksums.sha256 from a fresh buil
 	@scripts/maven_checksums.sh
 
 # Cleared, an outer make's flags, and its VAR=value as an override, cannot reach a fixture's make.
-test: ## run devkit's tests (tests/run.sh), the push gate's second stage
-	@env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEFILES tests/run.sh
+run_tests := env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEFILES tests/run.sh
+
+# The java part takes longer than the others together, so the push gate leaves it to CI, whose
+# checks main requires. A release's tree, whose version devkit.toml does not pin yet, adds it: the gate
+# a tag's push runs (README, "Releasing") then tests all that ships. So does a version that cannot be read.
+test: ## run devkit's tests (tests/run.sh), the push gate's second stage: the java part only for a release
+	@version=$$(. scripts/lib/tree.sh && parent_version .); java=; \
+	grep -qxF "version = \"v$$version\"" devkit.toml || { java=java; \
+	echo "devkit.toml does not pin this tree's version ('$$version'), as for a release: the java part runs too."; }; \
+	$(run_tests) shell $$java python floor
+
+test-all: ## run all of devkit's tests, the java part included
+	@$(run_tests)

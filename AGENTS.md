@@ -16,7 +16,7 @@ break a gate silently.
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh` and `check_versions.sh`, devkit's own `make audit`, `make maven-checksums` and `make check-versions`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and the consumer fixtures in `fixtures/` |
+| `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and, in `fixtures/`, the consumer fixtures and the `unused-methods` corpus |
 | `.gitea/` | devkit's own CI: the workflows in `workflows/`, and `apt_install.sh`, which installs the packages their jobs need |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
@@ -42,7 +42,8 @@ break a gate silently.
 - Shell scripts pass shellcheck; Python helpers run on python3 3.11 or
   later (`scripts/lib/python.sh` checks the floor before any helper, and
   `tests/run.sh floor` runs the shell part's tests and its inline Python
-  checks under 3.11).
+  checks under 3.11). `scripts/java/UnusedMethods.java` compiles without
+  warnings for JDK 24.
 - Markdown is hard-wrapped at 80 columns (`markdown/markdownlint.jsonc`).
 - Security-relevant paths, which take a full `/agent-kit:ai-review`
   rather than one reviewer: `devkitw` and the gate that delivers it
@@ -102,6 +103,9 @@ break a gate silently.
   `scripts/java/version_check.py`, whose own copy of the
   `DEVKIT_MAVEN_MIRROR` rule decides where its requests go and keeps a
   credential out of what it prints;
+  `scripts/java/UnusedMethods.java` and `scripts/java/unused_methods.py`, which
+  decide which unused methods of a consumer's production code fail `make lint`
+  and which `devkit.toml` entries accept one;
   the git hooks and the record that lets `pre-push` skip
   (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
   the tagging snippet in the README's "Releasing" section, which signs and
@@ -122,7 +126,10 @@ break a gate silently.
   decisions, gitleaks and markdownlint. `GATES=tree` (the default) runs the
   working tree's scripts, `GATES=release` those of the release
   `devkit.toml` pins; CI runs both (README, "Gating devkit itself").
-- `make test` runs all of `tests/run.sh`. `tests/run.sh shell`, `floor`, `java`
+- `make test` runs the shell, python and floor parts of `tests/run.sh`, and
+  `make test-all` the java part too. The java part is left to CI, whose
+  checks `main` requires, except on a release's tree, where `make test` adds
+  it (README, "Gating devkit itself"). `tests/run.sh shell`, `floor`, `java`
   or `python` runs one part; its header lists what each part needs. The
   shell part needs the npm registry on first use; the floor part runs the
   shell part's tests and inline Python checks under a CPython 3.11 and the
@@ -141,6 +148,14 @@ break a gate silently.
 - `make hooks` once per clone; `make gate` runs `make lint-repo test` and
   records a passing clean HEAD, so `pre-push` skips it. Commit first, then
   run `make gate`, then push.
+- Before pushing a change to what the java part runs (`java/`, `make/`,
+  `scripts/`, `markdown/`, `devkitw`, what the part uses of `tests/`), run the
+  java checks it touches: `tests/run.sh --only REGEX java`, where `REGEX`
+  matches their labels and those of the checks they build on: a check without
+  one of those may fail, or pass on less than its label says. The report names
+  the checks that ran and says that CI runs the rest.
+- After a push, suggest a monitor of the pull request's CI run in the report;
+  start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when
   run on its own (or with `check-devkit`), and runs the working tree's
   `scripts/hooks.sh status` (the copy `make hooks` installs from) and
