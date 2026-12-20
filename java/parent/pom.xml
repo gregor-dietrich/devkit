@@ -86,7 +86,8 @@
     <nullaway.annotated.packages>${project.groupId}</nullaway.annotated.packages>
     <!-- Added to NullAway's own ExcludedFieldAnnotations (Mockito, @TempDir, jakarta.inject.Inject
          and more), which stay in force: fields the Quarkus test extension injects are treated as
-         initialized. -->
+         initialized. MatchXpath.TestAnnotationInMain in ../config/checkstyle.xml lists these names
+         too. -->
     <nullaway.excluded.field.annotations>io.quarkus.test.InjectMock,io.quarkus.test.junit.mockito.InjectSpy,io.quarkus.test.common.http.TestHTTPResource</nullaway.excluded.field.annotations>
     <!-- Appended to the Error Prone argument, e.g. -XepExcludedPaths:.*/target/generated-sources/.* -->
     <error-prone.extra.args></error-prone.extra.args>

@@ -93,10 +93,11 @@ break a gate silently.
   `tests/gate_properties_classified.py`, whose failure and line helpers
   are `tests/vaadin_node_version.py`'s, as the snapshot check's are);
   the rules of `java/config/checkstyle.xml` that keep a consumer's code from
-  silencing a gate (the annotation bans, the bans on the NOPMD, CPD and
+  silencing a gate (the annotation bans, `MatchXpath.NullAwayPackage`,
+  `MatchXpath.AnnotationProcessorInMain`, the bans on the NOPMD, CPD and
   `SuppressMatchType` markers, `RegexpMultiline.UnicodeEscapedAscii`,
-  `MatchXpath.InvisibleCharacterInName` and `MatchXpath.SplitName`, which
-  they rely on, and the file filter; a change to its other rules takes one
+  `MatchXpath.InvisibleCharacterInName`, `MatchXpath.SplitName` and `TypeName`,
+  which they rely on, and the file filter; a change to its other rules takes one
   reviewer);
   `scripts/java/parent_check.py`, which keeps Maven from looking a parent up
   remotely;

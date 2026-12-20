@@ -2304,10 +2304,10 @@ PY
 # module declaration carrying @SuppressWarnings("all") sits at the top of the copy's src/main/java and
 # src/test/java, which the report must not list, and a class in a module-info.java in its
 # src/main/java/probe/main/java, which it must: the file filter's anchor reaches the src segment. The
-# copy sits below a src/test directory, as a checkout may: the kit's own exemption of
-# SuppressWarningsNullAway must still hold only for the copy's src/test, and the documented test
-# exemptions, in a second run, must pass the test/ cases there as well: ConsoleOutput and
-# LogManager by id, FinalLocalVariable and FinalParameters, which have none, by check.
+# copy sits below a src/test directory, as a checkout may: the kit's own src/test exemptions must
+# still hold only for the copy's src/test, and the documented test exemptions, in a second run,
+# must pass the test/ cases there as well: ConsoleOutput and LogManager by id, FinalLocalVariable
+# and FinalParameters, which have none, by check.
 checkstyle_cases() {
   local dir=$work/below/src/test/checkstyle-cases kind cases entry out
   local exempt=(id=RegexpSinglelineJava.ConsoleOutput id=IllegalImport.LogManager

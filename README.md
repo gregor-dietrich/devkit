@@ -295,6 +295,15 @@ whole category silently skips a rule PMD deprecates and switches each new one
 on. A rule that dropped out gets its replacement, a new one Checkstyle already
 enforces is excluded, and the upgrade note lists the new and the renamed ones.
 
+A bump of `nullaway.version` compares the types NullAway honours by qualified
+name under the old and the new version, which nothing else does: its default
+initializer, excluded-field, excluded-class and external-init annotations, its
+known initializer superclasses and its handlers. An added one joins the list of
+the rule in `java/config/checkstyle.xml` that fits it
+(`MatchXpath.NullAwayPackage`, `MatchXpath.TestAnnotationInMain` or, for a type
+the JDK ships, `MatchXpath.AnnotationProcessorInMain`). So does a name added to
+the parent's `nullaway.excluded.field.annotations`.
+
 A bump of `quarkus.platform.version` also regenerates
 `java/config/findsecbugs-crlf-jboss-logging.txt`, as the comment in
 `java/parent/pom.xml` beside the sinks property describes, whenever the log
@@ -655,6 +664,53 @@ target passed. If it fails with the bump, fix what pnpm's output names, such as
 an old Node.js. A project that names its pnpm in the plugin's `pathToPnpm`,
 switches the pnpm analyzer off, or has the file beside a pom Maven does not
 build now needs one on `PATH` too.
+
+The shared Checkstyle config has three new rules against code that silences
+NullAway through a type it knows by its qualified name, so `make lint` can fail
+on it:
+
+- `MatchXpath.NullAwayPackage` reports a source placed in a third-party package
+  NullAway recognises by qualified name (`jakarta.annotation`, `jakarta.inject`,
+  `jakarta.persistence`, `javax.annotation`, `javax.inject`,
+  `javax.persistence`, `org.junit`, `org.mockito`, `org.springframework`,
+  `org.assertj`, `org.hamcrest`, `org.wiremock`, `org.apache.maven`,
+  `org.apache.flink`, `com.google.errorprone`, `com.google.common`,
+  `io.quarkus.test`, `android`, `androidx`, `lombok`, and their subpackages), in
+  test sources as in main ones. Move the source to a package of the project's
+  own. A stub or a test that has to stay there suppresses this id for its path
+  in `checkstyle-suppressions.xml`.
+- `MatchXpath.TestAnnotationInMain` reports importing or applying a test-only
+  NullAway initializer or excluded-field annotation, or a wildcard import of its
+  package (JUnit `@Before`, `@BeforeClass`, `@BeforeEach`, `@BeforeAll`,
+  `@TempDir`; Mockito `@Mock`, `@Spy`, `@Captor`, `@InjectMocks`; AssertJ
+  `@InjectSoftAssertions`; Spring test `@MockBean`, `@SpyBean`, `@MockitoBean`,
+  `@MockitoSpyBean`; WireMock `@InjectWireMock`; Quarkus test `@InjectMock`,
+  `@InjectSpy`, `@TestHTTPResource`), outside `src/test`. Assign the field in
+  the constructor, or declare it `@Nullable`. A test-support module whose main
+  sources need one suppresses this id in its `checkstyle-suppressions.xml`.
+- `MatchXpath.AnnotationProcessorInMain` reports importing, extending,
+  implementing or instantiating `javax.annotation.processing.Processor` or
+  `AbstractProcessor`, or a wildcard import of their package, outside
+  `src/test`, because NullAway treats `Processor.init` as an initializer. A
+  module that implements or runs annotation processors suppresses this id in
+  its `checkstyle-suppressions.xml`.
+
+The last two exempt only the path `src/test`. A project with another test source
+root, such as `src/it/java`, suppresses both ids for that path.
+
+The shared naming checks report names that passed before. Rename them, or
+suppress the check by its name, as none has an id:
+
+- `ClassTypeParameterName`, `RecordTypeParameterName`,
+  `MethodTypeParameterName` and `InterfaceTypeParameterName` now anchor the
+  `*T` alternative at the start of the name
+  (`^([A-Z][0-9]?|[A-Z][a-zA-Z0-9]*T)$`), so names such as `fooBarT` are
+  reported.
+- `LocalFinalVariableName` is now enabled with `LocalVariableName`'s pattern
+  (`^(_|[a-z]([a-z0-9][a-zA-Z0-9]*)?)$`) on `VARIABLE_DEF` and `RESOURCE`
+  tokens, so `final` local variables and `try`-with-resources declarations are
+  checked alongside non-final locals (catch parameters stay with
+  `CatchParameterName`).
 
 The rest of this section shipped in v0.14.1 already: a project coming from that
 release skips it.

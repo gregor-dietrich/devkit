@@ -9,4 +9,10 @@
          AbbreviationAsWordInName rejects. -->
     <suppress checks="AbbreviationAsWordInName"
               files="[\\/]io[\\/]quarkus[\\/]test[\\/]common[\\/]http[\\/]TestHTTPResource\.java$" />
+    <!-- The three stubs under src/test/java/io/quarkus/test stand in for Quarkus' test
+         annotations so InjectedFieldTest exercises the parent's nullaway.excluded.field.annotations
+         without a Quarkus dependency. Narrowed to src/test/java/io/quarkus/test/ so
+         checkstyle-cases under src/{main,test}/java/cases/ stay checked. -->
+    <suppress id="MatchXpath.NullAwayPackage"
+              files="[\\/]src[\\/]test[\\/]java[\\/]io[\\/]quarkus[\\/]test[\\/]" />
 </suppressions>

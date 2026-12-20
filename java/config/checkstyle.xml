@@ -66,6 +66,15 @@
         <property name="id" value="SuppressWarningsNullAway" />
         <property name="files" value="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
     </module>
+    <!-- The two bans below that hold for main sources only, with the same pattern -->
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="MatchXpath.TestAnnotationInMain" />
+        <property name="files" value="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+    </module>
+    <module name="SuppressionSingleFilter">
+        <property name="id" value="MatchXpath.AnnotationProcessorInMain" />
+        <property name="files" value="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+    </module>
 
     <!-- Checks for whitespace                               -->
     <!-- See http://checkstyle.org/config_whitespace.html -->
@@ -207,11 +216,27 @@
              conformance it never checked. A narrow, justified exemption belongs in the suppression
              files, where it is reviewable. These rules read the syntax tree, so a comment, a line
              break or a qualified name inside the annotation does not get past them, and a comment
-             that mentions one is not reported. Each matches an annotation by the last part of its
+             that mentions one is not reported. Most match an annotation by the last part of its
              name as the source writes it (for SuppressWarnings also by its qualifier), or a
-             declaration by its name. Known limits: an annotation a tool honours under a name no
-             rule lists gets past them (one NullAway reads by its qualified name: #382; see the
-             record of @Contract below MatchXpath.Initializer).
+             declaration by its name; MatchXpath.NullAwayPackage, MatchXpath.TestAnnotationInMain and
+             MatchXpath.AnnotationProcessorInMain match qualified names, for the types NullAway
+             honours by theirs (#382). Known limits: an annotation a tool honours under a name no
+             rule lists gets past them (see the record of @Contract below MatchXpath.Initializer).
+             NullAway checks a source outside nullaway.annotated.packages only where it is
+             @NullMarked, and parent_check asks for one main source inside per module: a class moved
+             out is unchecked, and a helper there can return a null to checked code (both measured,
+             #478). Nor does a rule report a project's own copy of a type that NullAway's library
+             models or other handlers trust outside the packages NullAwayPackage lists (measured for
+             org.apache.commons.lang3.Validate, #478).
+             Accepted, unmeasured: a dependency's annotation that belongs in main sources
+             (jakarta/javax.inject.Inject, jakarta/javax.annotation.PostConstruct, Spring
+             @Autowired/@Value, Error Prone @LazyInit, Maven @Parameter, JPA
+             @Entity/@MappedSuperclass/@Embeddable, Lombok @Builder) silences the
+             field-initialization check in a class no container manages too, and so does a
+             dependency's superclass whose method NullAway takes for an initializer (Android, Flink, a
+             library's subclass of AbstractProcessor, or any with a lifecycle annotation on the
+             method overridden). Checkstyle cannot tell a managed class from a plain one.
+             Overriding nullaway.excluded.field.annotations is accepted in docs/contract.md.
              javac applies a repeated annotation as its container, whose name these rules do not see,
              as they read the name the source writes. The project's sources cannot declare one named
              after a tool (ToolNamedAnnotation); a dependency's is reported in the class files of
@@ -337,8 +362,48 @@
              return value, but not for a Map.get result, and not after a null -> false clause.
              Accepted because the contract stands on the method declaration, where review reads it,
              and a ban would also report JetBrains' @Contract in code that uses it truthfully. -->
+        <!-- NullAway 0.14.4 honours types of these packages by qualified name: its default initializer,
+             excluded-field, excluded-class and external-init annotations, its known initializer
+             superclasses, the names in the parent's nullaway.excluded.field.annotations, and those
+             its JPA, Spring and assertion handling reads. A project without the real dependency could
+             declare one of the annotations and get the effect of @SuppressWarnings("NullAway.Init")
+             (measured, #382, for org.junit.Before, org.junit.jupiter.api.BeforeEach and
+             javax.inject.Inject). It holds for test sources too. The IDENT branch is for a package
+             of one segment; reverse() puts the outermost DOT, which holds the last segment, at the
+             end. TypeName reports the lower-case class that would stand in for a package's last
+             segment (class junit in package org).
+             edu.umd.cs.findbugs.annotations is MatchXpath.SpotBugsSuppressWarnings' above. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.NullAwayPackage" />
+            <property name="query"
+                value="//PACKAGE_DEF/(DOT | IDENT)[matches(if (self::IDENT) then @text else string-join(for $d in reverse(descendant-or-self::DOT) return $d/IDENT/@text, '.'), '^(?:jakarta\.(?:annotation|inject|persistence)|javax\.(?:annotation|inject|persistence)|org\.(?:junit|mockito|springframework|assertj|hamcrest|wiremock)|org\.apache\.(?:maven|flink)|com\.google\.(?:errorprone|common)|io\.quarkus\.test|android|androidx|lombok)(?:\.|$)')]" />
+            <message key="matchxpath.match"
+                value="Do not declare project sources in a third-party package NullAway recognises by qualified name — use a package under your own groupId." />
+        </module>
+        <!-- The test-only ones among those annotations, and wildcard imports of their packages: outside
+             a test-support module nothing runs or injects them in main sources, so a dependency's
+             would only silence the field-initialization check there. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.TestAnnotationInMain" />
+            <property name="query"
+                value="//(ANNOTATION | IMPORT)/DOT[matches(string-join(for $d in reverse(descendant-or-self::DOT) return ($d/IDENT/@text, if ($d/STAR) then '*' else ()), '.'), '^(?:org\.junit\.(?:Before|BeforeClass|\*)|org\.junit\.jupiter\.api\.(?:BeforeAll|BeforeEach|\*)|org\.junit\.jupiter\.api\.io\.(?:TempDir|\*)|org\.mockito\.(?:Captor|InjectMocks|Mock|Spy|\*)|org\.assertj\.core\.api\.junit\.jupiter\.(?:InjectSoftAssertions|\*)|org\.springframework\.boot\.test\.mock\.mockito\.(?:MockBean|SpyBean|\*)|org\.springframework\.test\.context\.bean\.override\.mockito\.(?:MockitoBean|MockitoSpyBean|\*)|org\.wiremock\.spring\.(?:InjectWireMock|\*)|io\.quarkus\.test\.(?:InjectMock|\*)|io\.quarkus\.test\.junit\.mockito\.(?:InjectSpy|\*)|io\.quarkus\.test\.common\.http\.(?:TestHTTPResource|\*))$')]" />
+            <message key="matchxpath.match"
+                value="Do not use test-framework annotations that NullAway treats as initializers or injected fields in main sources — assign fields in the constructor or declare them @Nullable." />
+        </module>
+        <!-- NullAway takes an override of javax.annotation.processing.Processor.init for an initializer,
+             and every JDK ships the type, so extending AbstractProcessor silences the
+             field-initialization check without a dependency (measured, #382). The name is built
+             without the DOTs of a type annotation inside it
+             (javax.annotation.processing.@Marks.Note AbstractProcessor). -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.AnnotationProcessorInMain" />
+            <property name="query"
+                value="//(IMPORT | EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE | LITERAL_NEW)/DOT[matches(string-join(for $d in reverse(descendant-or-self::DOT[not(ancestor::ANNOTATIONS)]) return ($d/IDENT/@text, if ($d/STAR) then '*' else ()), '.'), '^javax\.annotation\.processing\.(?:Processor|AbstractProcessor|\*)$')]" />
+            <message key="matchxpath.match"
+                value="Do not use javax.annotation.processing.Processor or AbstractProcessor in main sources — NullAway treats Processor.init as an initializer; a module that implements or runs annotation processors suppresses MatchXpath.AnnotationProcessorInMain in checkstyle-suppressions.xml." />
+        </module>
         <!-- Error Prone and NullAway honour android.annotation.SuppressLint as they do
-             @SuppressWarnings, and a project can declare it, so it would get past the bans on
+             @SuppressWarnings, and a dependency can bring it, so it would get past the bans on
              SuppressWarnings values. Measured (#329): @SuppressLint("NullAway") silenced
              NullAway. -->
         <module name="MatchXpath">
@@ -449,8 +514,8 @@
              links the same. tools.jackson is Jackson 3. The lookahead requires whitespace after
              the keyword, so only a real import/package declaration is exempted — an identifier
              that merely starts with those letters (importedCount, packageName) stays subject to
-             the check. Known limits, accepted: a comment or a line break inside the qualified name
-             gets past it. -->
+             the check. Known limits, accepted: a comment, a line break or an annotation
+             (java.util.@A List) inside the qualified name gets past it. -->
         <module name="RegexpSinglelineJava">
             <property name="id" value="RegexpSinglelineJava.FullyQualifiedName" />
             <property name="format"
@@ -791,7 +856,7 @@
         </module>
         <!-- '_' is the unnamed variable of Java 22 and later, for declarations that are deliberately
              unused. Java allows it for lambda parameters, catch parameters, locals and pattern
-             variables, not for method or constructor parameters, so the four rules that can see
+             variables, not for method or constructor parameters, so the five rules that can see
              it accept it and ParameterName does not. -->
         <module name="ParameterName">
             <property name="format" value="^[a-z]([a-z0-9][a-zA-Z0-9]*)?$" />
@@ -813,13 +878,19 @@
             <message key="name.invalidPattern"
                 value="Local variable name ''{0}'' must match pattern ''{1}''." />
         </module>
+        <module name="LocalFinalVariableName">
+            <property name="tokens" value="VARIABLE_DEF, RESOURCE" />
+            <property name="format" value="^(_|[a-z]([a-z0-9][a-zA-Z0-9]*)?)$" />
+            <message key="name.invalidPattern"
+                value="Local final variable name ''{0}'' must match pattern ''{1}''." />
+        </module>
         <module name="PatternVariableName">
             <property name="format" value="^(_|[a-z]([a-z0-9][a-zA-Z0-9]*)?)$" />
             <message key="name.invalidPattern"
                 value="Pattern variable name ''{0}'' must match pattern ''{1}''." />
         </module>
         <module name="ClassTypeParameterName">
-            <property name="format" value="(^[A-Z][0-9]?)$|([A-Z][a-zA-Z0-9]*[T]$)" />
+            <property name="format" value="^([A-Z][0-9]?|[A-Z][a-zA-Z0-9]*T)$" />
             <message key="name.invalidPattern"
                 value="Class type name ''{0}'' must match pattern ''{1}''." />
         </module>
@@ -829,17 +900,17 @@
                 value="Record component name ''{0}'' must match pattern ''{1}''." />
         </module>
         <module name="RecordTypeParameterName">
-            <property name="format" value="(^[A-Z][0-9]?)$|([A-Z][a-zA-Z0-9]*[T]$)" />
+            <property name="format" value="^([A-Z][0-9]?|[A-Z][a-zA-Z0-9]*T)$" />
             <message key="name.invalidPattern"
                 value="Record type name ''{0}'' must match pattern ''{1}''." />
         </module>
         <module name="MethodTypeParameterName">
-            <property name="format" value="(^[A-Z][0-9]?)$|([A-Z][a-zA-Z0-9]*[T]$)" />
+            <property name="format" value="^([A-Z][0-9]?|[A-Z][a-zA-Z0-9]*T)$" />
             <message key="name.invalidPattern"
                 value="Method type name ''{0}'' must match pattern ''{1}''." />
         </module>
         <module name="InterfaceTypeParameterName">
-            <property name="format" value="(^[A-Z][0-9]?)$|([A-Z][a-zA-Z0-9]*[T]$)" />
+            <property name="format" value="^([A-Z][0-9]?|[A-Z][a-zA-Z0-9]*T)$" />
             <message key="name.invalidPattern"
                 value="Interface type name ''{0}'' must match pattern ''{1}''." />
         </module>

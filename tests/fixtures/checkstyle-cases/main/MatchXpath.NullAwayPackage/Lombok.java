@@ -1,0 +1,3 @@
+package lombok;
+
+class Lombok {}

@@ -1967,7 +1967,18 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   NullAway on that method: the shared Checkstyle config bans
   `@SuppressWarnings("NullAway")`, a sub-key such as `"NullAway.Init"` and
   the alias `"CheckNullabilityTypes"` in main sources and allows them under
-  `src/test`, so no project suppression line is needed for it.
+  `src/test`, so no project suppression line is needed for it. Three more rules
+  ban code that silences NullAway through a type it knows by its qualified name.
+  Outside `src/test`, `MatchXpath.TestAnnotationInMain` reports the
+  test-framework annotations NullAway takes for initializers or injected fields,
+  and `MatchXpath.AnnotationProcessorInMain` reports
+  `javax.annotation.processing.Processor` and `AbstractProcessor`; each also
+  reports a wildcard import of those packages. In every source,
+  `MatchXpath.NullAwayPackage` reports a package declaration in one of the
+  library packages it lists. A project that needs one anyway (a test-support
+  module, a module that implements or runs annotation processors, another test
+  source root, a stub of a library's type) suppresses the id for those files in
+  its `checkstyle-suppressions.xml`.
 - flatten-maven-plugin (execution `flatten`, at `verify`, after the tests
   and Quarkus' build) writes the pom a lifecycle `install` or `deploy`
   publishes (to `target/.flattened-pom.xml`), in its `ossrh` mode. It
