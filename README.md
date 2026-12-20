@@ -648,6 +648,14 @@ the rules. With the bump:
   directory. A `target` that is a link keeps working.
 - `make lint ONLY=<module>` needs a `JAVA_VERSION` of 24 or later too.
 
+`make audit` (Maven) now runs `pnpm --help` before Maven when a module has a
+`pnpm-lock.yaml`, and fails when that command does. Until now a pnpm that does
+not start, such as pnpm 11 on Node.js 20, left the lockfile unchecked and the
+target passed. If it fails with the bump, fix what pnpm's output names, such as
+an old Node.js. A project that names its pnpm in the plugin's `pathToPnpm`,
+switches the pnpm analyzer off, or has the file beside a pom Maven does not
+build now needs one on `PATH` too.
+
 The rest of this section shipped in v0.14.1 already: a project coming from that
 release skips it.
 
@@ -715,7 +723,9 @@ the frontend directory one of its own.
 
 Vaadin fetches its own pnpm through npx, so the frontend build needs none
 installed. `make audit` does: dependency-check runs `pnpm audit` on a
-`pnpm-lock.yaml`, so install `pnpm` where `make audit` runs. A project that
+`pnpm-lock.yaml`, so install `pnpm` where `make audit` runs. On pnpm it matches
+fewer frontend packages against the NVD than on npm; the
+[contract](docs/contract.md#scripts) says what is checked. A project that
 already set `vaadin.build.pnpm-enable` or `vaadin.pnpm.enable` in the
 quarkus-maven-plugin's `<systemProperties>` deletes them there once its module
 inherits the Vaadin parent.
@@ -1333,10 +1343,10 @@ modules after it, and no `make install` first for a module that depends on a
 sibling. Repoint whatever collects the per-module reports, such as a CI
 artifact path. The goal runs at the root with the root pom's
 dependency-check configuration: a module's own
-`dependency-check.failBuildOnCVSS` or `dependency-check.skip` is no longer
-read, so move what a module sets for the plugin to the root where it has a
-root equivalent. Moved to the root, a `dependency-check.skip` now fails
-`make audit` (below).
+`dependency-check.failBuildOnCVSS` is no longer read, so move what a module sets
+for the plugin to the root where it has a root equivalent. Leave a
+`dependency-check.skip` where it is: in a module it still leaves that module out
+of the audit, and at the root it now fails `make audit` (below).
 
 `pmd-cpd.minTokens` must now be a whole number: a blank one fails `make lint`,
 `test`, `coverage` and `install` at `validate`, naming the property.

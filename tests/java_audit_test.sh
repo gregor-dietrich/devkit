@@ -19,7 +19,13 @@
 # saying so, that a report left by an earlier run (an HTML or a JUnit one)
 # neither counts nor survives, that a JSON and a JUnit report count and the
 # printed line names them, and that an inherited failglob or noglob changes
-# none of it. A
+# none of it. The pnpm cases put a fake pnpm first on PATH, which logs its
+# arguments, its directory, the key it sees and its stdin. With a pnpm-lock.yaml
+# beside a module's pom (at the root, in a module MODULES does not list, or in a
+# linked one outside the root), a pnpm whose --help fails is refused before
+# Maven with what it printed, and one that starts runs once, at the root, before
+# Maven. With the file only below a module, in target/, in node_modules or in a
+# nested checkout, pnpm is not run. A find that does not run is refused. A
 # curl stub that fails sits first on PATH, so no case can reach the network.
 # Prints PASS/FAIL per check. No Maven, no network.
 set -euo pipefail
@@ -341,5 +347,64 @@ run_audit globs NVD_API_KEY=from-env MVN_NO_REPORT=1 SHELLOPTS=noglob
 check "an inherited noglob: a report left by an earlier run does not count: exits 1, saying so" says_no_report
 check "an inherited noglob: a report left by an earlier run is removed" \
   test ! -e "$work/globs/target/dependency-check-report.html"
+
+# 27-32: a pnpm-lock.yaml beside a module's pom needs a pnpm that starts
+# pnpm_stub NAME EXIT: $work/stubs/NAME/pnpm, which logs its arguments, directory, key and stdin to $PNPM_LOG,
+# prints a line to stdout and one to stderr, and exits EXIT
+pnpm_stub() {
+  mkdir -p "$work/stubs/$1"
+  # shellcheck disable=SC2016 # expands when the stub runs
+  printf '#!/bin/sh\necho "$* in $PWD, key=${NVD_API_KEY-unset}, stdin=$(cat)" >>"$PNPM_LOG"\necho "pnpm out"\necho "pnpm err" >&2\nexit %s\n' "$2" \
+    >"$work/stubs/$1/pnpm"
+  chmod +x "$work/stubs/$1/pnpm"
+}
+pnpm_stub goodpnpm 0
+pnpm_stub badpnpm 1
+# run_pnpm STUB [ENV=VALUE...]: run_audit on project pnpm with a key, text on stdin and STUB's pnpm first on
+# PATH, whose log is in $pnpm_log
+pnpm_log=$work/pnpm.log
+run_pnpm() {
+  local stub=$1
+  shift
+  : >"$pnpm_log"
+  run_audit pnpm NVD_API_KEY=from-env PNPM_LOG="$pnpm_log" PATH="$work/stubs/$stub:$work/bin:$PATH" "$@" <<<text
+}
+pnpm_ran_once() { [[ $(<"$pnpm_log") == "--help in $work/pnpm, key=unset, stdin=" ]]; }
+pnpm_not_run() { [[ ! -s $pnpm_log ]]; }
+# refused_pnpm DIR: refused before Maven, naming DIR's lockfile, with what the stub printed
+refused_pnpm() {
+  refused_saying "ERROR: make audit needs pnpm for $1/pnpm-lock.yaml, but pnpm --help fails. Fix what its output names, or put a pnpm that starts on PATH (the plugin's pathToPnpm does not count). Its output:
+pnpm out
+pnpm err"
+}
+new_project pnpm git # a .git at the root must not end the search for modules
+mkdir -p "$work/pnpm/api" "$work/pnpm/ui/frontend" "$work/pnpm/target/it" "$work/pnpm/node_modules/x" "$work/pnpm/checkout/.git" "$work/sibling"
+for dir in api ui target/it node_modules/x checkout; do cp "$work/pnpm/pom.xml" "$work/pnpm/$dir/"; done
+cp "$work/pnpm/pom.xml" "$work/sibling/pom-sibling.xml"
+ln -s ../sibling "$work/pnpm/linked"
+for dir in ui/frontend target/it node_modules/x checkout; do touch "$work/pnpm/$dir/pnpm-lock.yaml"; done
+run_pnpm badpnpm MODULES="api ui"
+check "pnpm-lock.yaml only below a module, in target/, node_modules and a nested checkout: exits 0" exited 0
+check "pnpm-lock.yaml only below a module, in target/, node_modules and a nested checkout: pnpm is not run" pnpm_not_run
+mkdir "$work/stubs/nofind"
+printf '#!/bin/sh\nexit 127\n' >"$work/stubs/nofind/find"
+chmod +x "$work/stubs/nofind/find"
+run_audit pnpm NVD_API_KEY=from-env PATH="$work/stubs/nofind:$work/bin:$PATH"
+check "find does not run: refused, Maven not run" \
+  refused_saying "ERROR: make audit searches for modules with a pnpm-lock.yaml, but find does not run."
+touch "$work/sibling/pnpm-lock.yaml"
+run_pnpm badpnpm MODULES="api linked"
+check "pnpm-lock.yaml in a linked module outside the root, beside a pom of another name, pnpm fails: refused with its output, Maven not run" \
+  refused_pnpm linked
+touch "$work/pnpm/ui/pnpm-lock.yaml"
+run_pnpm badpnpm MODULES=api 'BASH_FUNC_pnpm%%=() { :; }' # an exported function named pnpm, which must not stand in
+check "pnpm-lock.yaml in a module MODULES does not list, pnpm fails: refused with its output, Maven not run" refused_pnpm ./ui
+run_pnpm goodpnpm MODULES="api ui"
+check "pnpm-lock.yaml in a module, pnpm starts: exits 0" exited 0
+check "pnpm-lock.yaml in a module, pnpm starts: it ran once, at the root, without the key or the caller's stdin" pnpm_ran_once
+check "pnpm-lock.yaml in a module, pnpm starts: Maven runs, with the key" log_has key=from-env
+mv "$work/pnpm/ui/pnpm-lock.yaml" "$work/pnpm/"
+run_pnpm badpnpm MODULES="api ui"
+check "pnpm-lock.yaml at the root, pnpm fails: refused with its output, Maven not run" refused_pnpm .
 
 [[ $fails == 0 ]]

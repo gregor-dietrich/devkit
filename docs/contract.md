@@ -502,10 +502,12 @@ include .devkit/make/python-uv.mk
   goal once over the whole project, writing one report, by default
   `target/dependency-check-report.html` at the root. The goal runs at the
   root, with the root pom's dependency-check configuration: a module's own
-  `dependency-check.failBuildOnCVSS` or `dependency-check.skip` is not read.
-  `make audit` first removes the reports of earlier runs from `target/`, and
-  counts only a report this run writes there under one of dependency-check's
-  names: `dependency-check-report.<ext>` (HTML, XML, JSON, CSV or SARIF),
+  `dependency-check.failBuildOnCVSS` is not read. A module whose pom sets
+  `dependency-check.skip` or the plugin's `<skip>` to `true` is left out of the
+  audit, and the target passes without it. `make audit` first removes the
+  reports of earlier runs from `target/`, and counts only a report this run
+  writes there under one of dependency-check's names:
+  `dependency-check-report.<ext>` (HTML, XML, JSON, CSV or SARIF),
   `dependency-check-jenkins.html`, `dependency-check-junit.xml` or
   `dependency-check-gitlab.json`. It fails when it finds none, naming the
   causes: the root's `dependency-check.skip` or `<skip>`, an
@@ -562,9 +564,41 @@ include .devkit/make/python-uv.mk
     `make audit` was relying on that audit; a project on Yarn v1 moves to a
     lockfile dependency-check audits (Yarn 2 or later, pnpm, npm) to have its
     JavaScript dependencies checked.
-  - dependency-check audits a `pnpm-lock.yaml` by running `pnpm audit`, so a
-    project that commits one needs `pnpm` on `PATH` for `make audit`, which
-    otherwise fails; Vaadin's own frontend build does not.
+  - dependency-check audits the `pnpm-lock.yaml` beside a module's pom by
+    running `pnpm audit`, so a project that commits one needs `pnpm` on `PATH`
+    for `make audit`; Vaadin's own frontend build does not.
+  - dependency-check first tries `pnpm --help`. When that exits non-zero, as
+    with pnpm 11 on Node.js 20, it only logs a warning and leaves every lockfile
+    unchecked. So `make audit` runs the command itself before Maven when a
+    `pom*.xml` below the root or in a `MODULES` directory has the file beside
+    it, and fails with pnpm's output when the command does. A module in a Git
+    checkout of its own, outside the root or behind a symbolic link counts only
+    when `MODULES` lists it. The check reads neither the plugin's configuration
+    nor the reactor, so a project also needs `pnpm` on `PATH` when it names its
+    own in `pathToPnpm`, switches the pnpm analyzer off, or has the file beside
+    a pom Maven does not build.
+  - Accepted, since dependency-check decides which files it reads: a lockfile in
+    a directory that is no module, such as `frontend/` below one, is not
+    audited, and the target passes. One below a module's `src/main/resources`,
+    `src/main/filters` or `src/main/webapp` is audited, but the check above does
+    not look there. It does not try a pnpm named in `pathToPnpm` either. In both
+    cases a pnpm that does not start still leaves the lockfile unchecked.
+  - Accepted: on pnpm, fewer frontend packages are matched against the NVD than
+    on npm. `pnpm audit` checks every package in the lockfile, development ones
+    included, against npm's advisories. The NVD matching covers only those under
+    `dependencies` in `package.json`, where on npm it covers every installed
+    package of `package-lock.json`; on either it needs `node_modules`, and on
+    pnpm a `name` in `package.json`. A CVE of any other locked package goes
+    unreported when npm's advisories do not list it. On three projects measured
+    with both, the wider matching flagged one more package, a doubtful match,
+    and a few more CVEs of packages `pnpm audit` flags anyway, such as lodash's
+    CVE-2026-2950. It would take a `package-lock.json` in the frontend
+    directory, which `check_frontend_deps.py` refuses on pnpm: ignore
+    dependency-check's warning that suggests creating one.
+  - Accepted: `pnpm audit` reports what pnpm is configured to report. A setting
+    in `pnpm-workspace.yaml` (`audit.level`, say), a `pnpm_config_*` variable or
+    a `.pnpmfile.cjs` can leave out advisories or whole dependency groups. They
+    are left to whoever reviews those files and the CI job.
   - A run of the plugin outside `make audit` reads neither `.env.build` nor
     the root file unless told to.
 

@@ -60,6 +60,30 @@ export NVD_API_KEY
 suppression=()
 [[ ! -f dependency-check-suppression.xml ]] || suppression=("-DsuppressionFile=$PWD/dependency-check-suppression.xml")
 
+# dependency-check audits a module's pnpm-lock.yaml through pnpm, which it first tries with `pnpm --help`
+# in this directory. When that exits non-zero it only logs a warning and leaves every lockfile unchecked,
+# so the run would pass: the same command runs here first, when a module has the file. The search takes
+# every pom*.xml outside node_modules, target/ and nested checkouts, as MODULES need not list every
+# module, and the MODULES directories, which can lie outside the root. A directory find cannot read is no
+# error: Maven, run by the same user, reads no module there either. A find that does not run is one.
+# env runs the pnpm on PATH, never a shell function, and keeps the key out of what is printed here. stdin
+# is /dev/null, as a pnpm that corepack provides can ask there before it downloads.
+# shellcheck disable=SC2016,SC2086 # expands in the sh; one argument per module
+pom=$(find -H . ${MODULES:-} -mindepth 1 \
+    \( -name node_modules -o -name target -o -name .git -o -type d -exec test -e '{}/.git' \; \) -prune \
+    -o -name 'pom*.xml' -exec sh -c '[ -f "${1%/*}/pnpm-lock.yaml" ]' _ {} \; -print) || (($? < 126)) || {
+    echo "ERROR: make audit searches for modules with a pnpm-lock.yaml, but find does not run." >&2
+    exit 1
+}
+if [[ -n $pom ]]; then
+    pom=${pom%%$'\n'*}
+    pnpm_out=$(env -u NVD_API_KEY pnpm --help 2>&1 </dev/null) || {
+        printf 'ERROR: make audit needs pnpm for %s, but pnpm --help fails. Fix what its output names, or put a pnpm that starts on PATH (the plugin'\''s pathToPnpm does not count). Its output:\n%s\n' \
+            "${pom%/*}/pnpm-lock.yaml" "$pnpm_out" >&2
+        exit 1
+    }
+fi
+
 # shellcheck source=SCRIPTDIR/../lib/get_maven.sh
 . "$DEVKIT/scripts/lib/get_maven.sh"
 
