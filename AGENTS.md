@@ -98,8 +98,8 @@ break a gate silently.
   `MatchXpath.AnnotationProcessorInMain`, the bans on the NOPMD, CPD and
   `SuppressMatchType` markers, `RegexpMultiline.UnicodeEscapedAscii`,
   `MatchXpath.InvisibleCharacterInName`, `MatchXpath.SplitName` and `TypeName`,
-  which they rely on, and the file filter; a change to its other rules takes one
-  reviewer);
+  which they rely on, and the path filters that exempt test sources from three
+  of them; a change to its other rules takes one reviewer);
   `scripts/java/parent_check.py`, which keeps Maven from looking a parent up
   remotely;
   `scripts/java/version_check.py`, whose own copy of the

@@ -33,7 +33,8 @@
 // container NullAway honours is not). Not reported: a direct *SuppressFBWarnings with an array or no value,
 // *Generated*, NullUnmarked or Initializer. Checkstyle reads that name in the source (java/config/checkstyle.xml), and
 // a second report would break its documented exemption for a @GeneratedValue on a getter. In generated code, which
-// Checkstyle may not read, it would fail every class Lombok writes lombok.Generated into.
+// Checkstyle may not read, it would fail every class Lombok writes lombok.Generated into. module-info.class is not
+// read: an annotation on a module declaration silences nothing in the module's classes (measured, #329).
 //
 // Rejected alternative. A PMD rule on the resolved type: it sees no container and a project can suppress it from its
 // source.

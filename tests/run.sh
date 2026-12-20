@@ -404,14 +404,16 @@
 #          a project's nullaway.excluded.field.annotations names none of the
 #          parent's three annotations, make test with
 #          the integration tests on (MAVEN_ARGS=-DskipITs=false) to pass,
-#          each case of tests/fixtures/checkstyle-cases, in a copy below a
-#          src/test directory, to report the shared Checkstyle rules its
-#          directory is named after and nothing else, the allowed ones
-#          nothing, a module-info.java at the top of src/main/java and
-#          src/test/java to stay out of the report and one in
-#          src/main/java/probe/main/java to be in it, and the test
-#          exemptions of ConsoleOutput, LogManager, FinalLocalVariable
-#          and FinalParameters to pass their test cases,
+#          each case of tests/fixtures/checkstyle-cases, a main source whose
+#          package path holds src/test included, in a copy that is a
+#          directory src/test below another, to report the shared Checkstyle rules
+#          its directory is named after and nothing else, the allowed ones
+#          nothing, a main source below src/main/java21 to report every rule
+#          tests are exempt from, a module-info.java at the top of
+#          src/main/java and src/test/java and one in a package path ending
+#          in src/main/java to be in the report, and the test exemptions of
+#          ConsoleOutput, LogManager, FinalLocalVariable and FinalParameters
+#          to pass their test cases,
 #          and find-sec-bugs to run: an XML parser open to external entities
 #          and a JBoss Logging call of an untrusted value to fail lint, the
 #          JAX-RS endpoint marker excluded, with no analysis error. Expect
@@ -2256,9 +2258,8 @@ JAVA
 # copy in DIR, holds for each case file exactly the rules its directory is named after (ids, or
 # check names where a rule has none), less the RULEs for a src/test file (the ones the run exempts
 # there), and none for allowed/. A file missing from the report fails, as does a number of case
-# files other than CASES, a module-info.java at the top of src/main/java or src/test/java that is
-# missing or in the report (the file filter must skip it), and the one in
-# src/main/java/probe/main/java missing from the report (the filter must check it).
+# files other than CASES, and one of the files checkstyle_cases writes itself that does not report exactly
+# the rules the list below gives it.
 checkstyle_report() {
   python3 -I - "$@" <<'PY'
 import sys
@@ -2292,14 +2293,17 @@ for kind in ("main", "test"):
             problems.append(f"{kind}/{name}/{java.name}: expected {sorted(want)}, got {sorted(got)}")
 if checked != cases:
     problems.append(f"{checked} case files found, expected {cases}")
-for kind in ("main", "test"):
-    top = root / "src" / kind / "java" / "module-info.java"
-    if not top.is_file():
-        problems.append(f"{kind}/module-info.java: missing from the copy")
-    elif top.resolve() in found:
-        problems.append(f"{kind}/module-info.java: in the report, the file filter must skip it")
-if (root / "src" / "main" / "java" / "probe" / "main" / "java" / "module-info.java").resolve() not in found:
-    problems.append("probe/main/java/module-info.java: not in the report, the file filter must check it")
+for source, want in (
+    ("main/java/module-info.java", {"MatchXpath.SuppressWarningsAll"}),
+    ("test/java/module-info.java", {"MatchXpath.SuppressWarningsAll"}),
+    ("main/java/probe/src/main/java/module-info.java", {"OuterTypeFilename"}),
+    ("main/java21/cases/OtherRoot.java", {
+        "SuppressWarningsNullAway", "MatchXpath.TestAnnotationInMain", "MatchXpath.AnnotationProcessorInMain",
+        "RegexpSinglelineJava.ConsoleOutput", "IllegalImport.LogManager", "FinalLocalVariable", "FinalParameters"}),
+):
+    got = found.get((root / "src" / source).resolve())
+    if got != want:
+        problems.append(f"{source}: expected {sorted(want)}, got {got and sorted(got)}")
 sys.exit("\n".join(problems)) if problems else None
 PY
 }
@@ -2310,14 +2314,16 @@ PY
 # rules and nothing else; allowed/ holds files that must report nothing. Only the shared Checkstyle
 # execution runs, through the pinned Maven and mvn_checked.sh, so the cases need not compile. A
 # module declaration carrying @SuppressWarnings("all") sits at the top of the copy's src/main/java and
-# src/test/java, which the report must not list, and a class in a module-info.java in its
-# src/main/java/probe/main/java, which it must: the file filter's anchor reaches the src segment. The
-# copy sits below a src/test directory, as a checkout may: the kit's own src/test exemptions must
-# still hold only for the copy's src/test, and the documented test exemptions, in a second run,
-# must pass the test/ cases there as well: ConsoleOutput and LogManager by id, FinalLocalVariable
-# and FinalParameters, which have none, by check.
+# src/test/java, and a class in a module-info.java in its src/main/java/probe/src/main/java: the
+# report must list all three. The copy is a directory src/test and lies below one, as a checkout may: the
+# kit's own src/test exemptions must still hold only for the copy's src/test, not for the main/ cases in
+# a package path src/test (below/), which the pattern's first lookahead keeps checked, nor for a source in
+# a second main root, src/main/java21, which only its second does. The documented test exemptions, in a
+# second run, must pass the test/ cases there as well, and no main source: ConsoleOutput and LogManager by
+# id, FinalLocalVariable and FinalParameters, which have none, by check. Their pattern is the one
+# docs/contract.md shows, the same in each of its entries.
 checkstyle_cases() {
-  local dir=$work/below/src/test/checkstyle-cases kind cases entry out
+  local dir=$work/checkstyle-cases/src/test/src/test kind cases entry out files
   local exempt=(id=RegexpSinglelineJava.ConsoleOutput id=IllegalImport.LogManager
     checks=FinalLocalVariable checks=FinalParameters)
   cases=$(find "$root/tests/fixtures/checkstyle-cases" -name '*.java' | wc -l) &&
@@ -2329,8 +2335,26 @@ checkstyle_cases() {
       cp -r "$root/tests/fixtures/checkstyle-cases/$kind/." "$dir/src/$kind/java/cases/" &&
       printf '@SuppressWarnings("all")\nmodule cases {\n}\n' >"$dir/src/$kind/java/module-info.java" || return
   done
-  mkdir -p "$dir/src/main/java/probe/main/java" &&
-    printf 'class Probe {\n}\n' >"$dir/src/main/java/probe/main/java/module-info.java" || return
+  mkdir -p "$dir/src/main/java/probe/src/main/java" &&
+    printf 'class Probe {\n}\n' >"$dir/src/main/java/probe/src/main/java/module-info.java" || return
+  sed_into "$dir/pom.xml" 's|</project>|  <build><plugins><plugin><artifactId>maven-checkstyle-plugin</artifactId><configuration><sourceDirectories><d>src/main/java</d><d>src/main/java21</d></sourceDirectories></configuration></plugin></plugins></build>\n&|' &&
+    mkdir -p "$dir/src/main/java21/cases" && cat >"$dir/src/main/java21/cases/OtherRoot.java" <<'JAVA' || return
+package cases;
+
+import java.util.logging.LogManager;
+import javax.annotation.processing.AbstractProcessor;
+import org.junit.jupiter.api.BeforeEach;
+
+@SuppressWarnings("NullAway")
+class OtherRoot extends AbstractProcessor {
+
+  int run(int n) {
+    int m = n;
+    IO.println(m);
+    return m;
+  }
+}
+JAVA
   checkstyle_only() {
     rm -rf "$dir/target"
     mvn_checked_in "$dir" "$dir" -B -q org.apache.maven.plugins:maven-checkstyle-plugin:check@checkstyle \
@@ -2342,8 +2366,14 @@ checkstyle_cases() {
     }
   }
   checkstyle_only && checkstyle_report "$dir/target/checkstyle-result.xml" "$dir" "$cases" || return
+  # The last sed makes the pattern literal in the replacement below
+  files=$(sed -n 's/^ *files="\(.*\)" \/>$/\1/p' "$root/docs/contract.md" | sort -u | sed 's/[\\&#]/\\&/g')
+  [[ -n $files && $files != *$'\n'* ]] || {
+    printf 'docs/contract.md: expected one files= pattern in its suppression entries, got:\n%s\n' "$files"
+    return 1
+  }
   for entry in "${exempt[@]}"; do
-    sed_into "$dir/checkstyle-suppressions.xml" 's#^</suppressions>#    <suppress '"${entry%%=*}"'="'"${entry#*=}"'" files="[\\\\/]src[\\\\/]test[\\\\/](?!.*[\\\\/]src[\\\\/](main|test)[\\\\/])" />\n&#' || return
+    sed_into "$dir/checkstyle-suppressions.xml" 's#^</suppressions>#    <suppress '"${entry%%=*}"'="'"${entry#*=}"'" files="'"$files"'" />\n&#' || return
   done
   checkstyle_only && checkstyle_report "$dir/target/checkstyle-result.xml" "$dir" "$cases" "${exempt[@]#*=}"
 }

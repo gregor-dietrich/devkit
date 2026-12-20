@@ -737,6 +737,25 @@ on it:
 The last two exempt only the path `src/test`. A project with another test source
 root, such as `src/it/java`, suppresses both ids for that path.
 
+The shared config's `src/test` exemptions no longer reach a main source below
+`src/main/java` whose package path holds `src/test`, such as
+`com.acme.src.test`. With the bump:
+
+- A project that copied the pattern
+  `[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])` into its
+  `checkstyle-suppressions.xml` replaces it with the one in the contract's
+  [Maven configuration](docs/contract.md#maven-configuration) section. The old
+  one keeps working, with that gap, and it exempts every main source where the
+  checkout or the module is itself a directory `src/test`.
+- A checkout below a directory `src/main/java` loses the exemptions, so its
+  tests can fail `make lint`: move the checkout.
+
+Checkstyle now reads every `module-info.java`, also the one at the top of
+`src/main/java` or `src/test/java`, so `make lint` can fail on it. Import a type
+it names by its qualified name, in a directive, an annotation such as
+`@NullMarked` or Javadoc (`RegexpSinglelineJava.FullyQualifiedName`). Fix any
+other finding as in any source.
+
 The shared naming checks report names that passed before. Rename them, or
 suppress the check by its name, as none has an id:
 
@@ -1348,14 +1367,7 @@ New rules:
 
 `RegexpSinglelineJava.SystemLogger` now also reports `System::getLogger` and
 whitespace around the dot. A file whose name only ends in `module-info.java`
-(`Xmodule-info.java`) is now checked like any other; the `module-info.java` at
-the top of `src/main/java` or `src/test/java` stays skipped, as the build
-refuses one there that holds no module declaration. One in a package directory,
-which can hold an ordinary class, is checked unless its package path ends in
-`src/main/java` or `src/test/java`, and `OuterTypeFilename` reports a class in
-it. A project with its module declaration in another source root now has
-that file checked, where `RegexpSinglelineJava.FullyQualifiedName` reports a
-type a `uses` or `provides` directive names by its qualified name: import it.
+(`Xmodule-info.java`) is now checked like any other.
 
 `IllegalImport.SpotBugsSuppressWarnings` now reports the import of any
 `SuppressWarnings` but `java.lang`'s, where it reported SpotBugs' deprecated
@@ -1659,11 +1671,11 @@ clone), and run `make hooks` per clone (from v0.11.0; run
 so `blame.ignoreRevsFile` points at it. A project that wants to exempt its test
 sources from `FinalLocalVariable` (or `FinalParameters`) adds an entry to its
 `checkstyle-suppressions.xml` (each module's, on the parent's default), with
-the lookahead from [Maven configuration](docs/contract.md#maven-configuration):
+the lookaheads from [Maven configuration](docs/contract.md#maven-configuration):
 
 ```xml
 <suppress checks="FinalLocalVariable"
-          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+          files="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
 ```
 
 With license-maven-plugin 2.10.0, a project's own `excludedLicenses` beside the
@@ -2011,14 +2023,15 @@ print (a command-mode or CLI entry point) takes a per-file `ConsoleOutput`
 suppression. A project whose tests print, or capture log output through a log
 manager, may exempt its test sources from the console-output rule or from
 `IllegalImport.LogManager` in its `checkstyle-suppressions.xml` (each module's,
-on the parent's default); the lookahead keeps an ancestor directory of the
-checkout named `src/test` from exempting main sources:
+on the parent's default); the lookaheads keep a package path or an ancestor
+directory of the checkout named `src/test` from exempting a main source below
+`src/main/java` (the comment in `java/config/checkstyle.xml` lists the limits):
 
 ```xml
 <suppress id="RegexpSinglelineJava.ConsoleOutput"
-          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+          files="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
 <suppress id="IllegalImport.LogManager"
-          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+          files="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
 ```
 
 These rule ids are renamed. A suppression entry keyed on an old id silently

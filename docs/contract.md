@@ -1280,14 +1280,16 @@ which have no id), in test sources as in main ones. It names `_` an acceptable
 name for an unused binding. A project whose tests print, or capture log output
 through a log manager, exempts its test sources from the
 console-output rule or from `IllegalImport.LogManager` in its
-`checkstyle-suppressions.xml`; the lookahead keeps an ancestor directory of the
-checkout named `src/test` from exempting main sources:
+`checkstyle-suppressions.xml`. The lookaheads keep a package path or an ancestor
+directory of the checkout named `src/test` from exempting a main source below
+`src/main/java`; the comment in `java/config/checkstyle.xml` lists the limits. A
+checkout below a `src/main/java` directory exempts none of its tests:
 
 ```xml
 <suppress id="RegexpSinglelineJava.ConsoleOutput"
-          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+          files="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
 <suppress id="IllegalImport.LogManager"
-          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+          files="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
 ```
 
 A project that wants its test sources exempt from `FinalLocalVariable` or
@@ -1298,7 +1300,7 @@ in full (`Final` alone also matches `NoFinalizer`):
 
 ```xml
 <suppress checks="FinalLocalVariable"
-          files="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+          files="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
 ```
 
 A project's own Checkstyle rules live in `checkstyle-project.xml` at the

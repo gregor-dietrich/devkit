@@ -16,7 +16,8 @@
 
 <!-- Each rule's cases are under tests/fixtures/checkstyle-cases/{main,test}/<rule id>/ (by check
      name where a rule has no id, or joined with other ids by + where a case reports several), and
-     the forms it must accept under .../allowed/. -->
+     the forms it must accept under .../allowed/. main/below/ holds the same directories in a package
+     path src/test. -->
 
 <module name="Checker">
     <property name="charset" value="UTF-8" />
@@ -26,30 +27,6 @@
     <property name="severity" value="error" />
 
     <property name="fileExtensions" value="java, properties, xml" />
-    <!-- Excludes the 'module-info.java' at the top of src/main/java or src/test/java, which can only
-         hold the module declaration: measured in a project without one (#374), an ordinary class
-         there fails compile, and in src/test/java testCompile. A file whose name only ends in it is
-         checked, and so is one in a package directory, which can hold an ordinary class: javac
-         compiles it wherever the main sources use no dependency's type, also in a modular project,
-         and every gate but Checkstyle read it (measured, #374); OuterTypeFilename reports any type
-         in it. No rule needs to read the module declaration. Measured (#329): an annotation on it
-         silences nothing in the module's classes: @SuppressWarnings there (NullAway, an Error Prone
-         check, a javac lint, "all") and @SuppressFBWarnings leave javac, Error Prone, NullAway
-         and SpotBugs reporting, JSpecify's @NullUnmarked does not target a module, and a
-         dependency's that does left NullAway reporting. javac honours @SuppressWarnings there
-         only for a warning on the module declaration itself, such as requires-automatic, by its
-         own key ("all" does not reach it): a single-site suppression like any other. Known limit:
-         the filter skips any module-info.java whose directory path ends in src/main/java or
-         src/test/java, so also one in a package whose path ends in those segments
-         (com.acme.src.main.java), or below a source root configured so they are package
-         directories (#256). A module-info.java at the top of another source root is checked,
-         where a type named by its qualified name in a uses or provides directive is reported
-         by RegexpSinglelineJava.FullyQualifiedName (import it: measured to pass every gate, #374);
-         requires, exports and opens draw no report. -->
-    <!-- See https://checkstyle.org/config_filefilters.html -->
-    <module name="BeforeExecutionExclusionFileFilter">
-        <property name="fileNamePattern" value="[\\/]src[\\/](main|test)[\\/]java[\\/]module-info\.java$" />
-    </module>
     <!-- https://checkstyle.org/config_filters.html#SuppressionFilter -->
     <!-- optional=false: the file exists and is load-bearing (it carries the project's own exemptions), so
          a rename or a move must fail the build rather than quietly widen the rule set. -->
@@ -60,20 +37,31 @@
     </module>
     <!-- Test sources may suppress NullAway on a method that passes null on purpose; the ban on
          the suppression (SuppressWarningsNullAway below) holds for main sources. The pattern is
-         matched against the absolute path, so it takes the last src/test (an ancestor directory of
-         the checkout may be named so) and only when no src/main or src/test follows it. -->
+         matched against the absolute path. The first lookahead exempts no file below a
+         src/main/java, whose package path may hold src/test; the second takes a src/test only when
+         no src/main follows it, as the checkout may lie below a directory of that name or be one.
+         (?s) lets both see past a line terminator in a directory name. Known limits, accepted, as a
+         path does not say which source root the compiler reads (measured, #256): a main source
+         outside src/main/java is exempt where its path holds a src/test with no src/main after it,
+         whatever package it declares, such as a directory src/test below src/main/java21, or a root
+         without src/main (target/generated-sources, or one the pom names) that lies below a
+         src/test or holds one. A src/main/java that links to a directory below src/test is exempt
+         too, as Checkstyle gets the resolved path. A class that extends an AbstractProcessor
+         subclass exempted that way may use init as an initializer, unreported. A checkout below a
+         src/main/java exempts none of its tests, nor is a test exempt whose package path holds
+         src/main. -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="SuppressWarningsNullAway" />
-        <property name="files" value="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+        <property name="files" value="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
     </module>
     <!-- The two bans below that hold for main sources only, with the same pattern -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="MatchXpath.TestAnnotationInMain" />
-        <property name="files" value="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+        <property name="files" value="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
     </module>
     <module name="SuppressionSingleFilter">
         <property name="id" value="MatchXpath.AnnotationProcessorInMain" />
-        <property name="files" value="[\\/]src[\\/]test[\\/](?!.*[\\/]src[\\/](main|test)[\\/])" />
+        <property name="files" value="(?s)^(?!.*[\\/]src[\\/]main[\\/]java[\\/]).*[\\/]src[\\/]test(?!.*[\\/]src[\\/]main[\\/])[\\/]" />
     </module>
 
     <!-- Checks for whitespace                               -->
@@ -506,6 +494,8 @@
             <message key="matchxpath.match"
                 value="Do not declare a method named like its type — Checkstyle reads a constructor as one when an escape or a raw ASCII control character splits the name of an annotation on it, which hides the annotation from the annotation bans; remove that character, or rename the method." />
         </module>
+        <!-- Also reports a type in a module-info.java: javac compiles an ordinary class in one
+             (measured, #374). -->
         <module name="OuterTypeFilename" />
         <!-- Imports instead of fully qualified class names. A name counts once the dotted run from
              a root reaches a capitalised segment, the type: a package name, a system property such
