@@ -2,7 +2,7 @@
 """Judge one npm closure's `npm audit --json` report against its ignore file.
 
 devkit's own `make audit` runs this through scripts/closure_audit.sh, once per pinned
-closure (markdown/, jscpd/): closure_audit.py LABEL REPORT_JSON IGNORE_FILE. No consumer
+closure: closure_audit.py LABEL REPORT_JSON IGNORE_FILE. No consumer
 target runs it. It runs no npm and needs no network; the report is a file.
 
 The report fails closed: unless it is a JSON object with `"auditReportVersion": 2`

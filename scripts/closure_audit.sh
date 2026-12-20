@@ -1,9 +1,9 @@
 #!/bin/bash
 
-# devkit's own `make audit`: audit the npm closures devkit pins (markdown/, jscpd/) against
-# the advisory database, which no consumer target does: closure_audit.sh DIR..., each DIR
-# holding a package.json and a package-lock.json. Runs `npm audit` on a copy of those two
-# files, installing nothing, then scripts/closure_audit.py judges the report against
+# devkit's own `make audit`: audit the npm closures devkit pins against the advisory
+# database, which no consumer target does: closure_audit.sh DIR..., each DIR holding a
+# package.json and a package-lock.json. Runs `npm audit` on a copy of those two files,
+# installing nothing, then scripts/closure_audit.py judges the report against
 # DIR/audit-ignore, if there is one. Every DIR is audited; the exit status is 1 if any
 # failed, 2 for no DIR. Needs npm on PATH, python3 3.11 or later and the npm registry.
 set -euo pipefail

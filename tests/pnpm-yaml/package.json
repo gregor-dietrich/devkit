@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "dependencies": {
+    "@zkochan/js-yaml": "0.0.11"
+  },
+  "devkit": {
+    "vaadinPnpm": "11.28.9"
+  },
+  "engines": {
+    "node": ">=22.22.2"
+  }
+}

@@ -28,14 +28,16 @@
 #          tests/select_modules_test.sh, tests/make_test.sh,
 #          tests/devkit_makefile_test.sh,
 #          tests/kill_test.sh, tests/check_frontend_deps_test.sh,
-#          tests/parent_check_test.sh, tests/check_pins_test.sh,
-#          tests/check_decisions_test.sh, tests/devkitw_lint_test.sh,
+#          tests/pnpm_readers_test.sh, tests/parent_check_test.sh,
+#          tests/check_pins_test.sh, tests/check_decisions_test.sh,
+#          tests/devkitw_lint_test.sh,
 #          tests/python_floor_test.sh, tests/secrets_test.sh,
 #          tests/markdown_test.sh, tests/hooks_test.sh,
 #          tests/uv_project_test.sh, tests/get_uv_test.sh,
 #          tests/pinned_maven_test.sh, tests/mvn_checked_test.sh,
 #          tests/native_gaps_test.sh,
 #          tests/formatter_lockfile_test.sh, tests/vaadin_node_version_test.sh,
+#          tests/vaadin_pnpm_version_test.sh,
 #          tests/vaadin_dev_keys_test.sh, tests/jboss_sinks_current_test.sh,
 #          tests/gate_properties_current_test.sh,
 #          tests/gate_properties_classified_test.sh, tests/sealed_dir_test.sh,
@@ -130,10 +132,11 @@
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
 #          (pgrep, pkill, ps), tar, sha256sum or shasum,
 #          python3 >= 3.11, and node (at or above engines.node in
-#          markdown/package.json and jscpd/package.json) with npm, which
-#          installs markdownlint-cli and jscpd from the npm registry on
-#          first use. zsh is optional: with it, tests/release_snippet_test.sh
-#          runs its cases under zsh as well.
+#          markdown/package.json, jscpd/package.json and
+#          tests/pnpm-yaml/package.json) with npm, which installs
+#          markdownlint-cli, jscpd and @zkochan/js-yaml from the npm
+#          registry on first use. zsh is optional: with it,
+#          tests/release_snippet_test.sh runs its cases under zsh as well.
 #   floor  install the uv the python-uv-single fixture's uv.lock pins (the
 #          python part's copy, when it ran first), have it create venvs of
 #          CPython 3.11 (the helpers' floor) and 3.15 (newest_python, the
@@ -467,7 +470,10 @@
 #          flow-build-tools shaded jar the committed checksums list (in ~/.m2
 #          after the fixtures ran, its SHA-256 verified;
 #          tests/vaadin_node_version.py), and the check to fail on a copy with
-#          another Node version, naming both.
+#          another Node version, naming both. Expect devkit.vaadinPnpm in
+#          tests/pnpm-yaml/package.json to be that class's DEFAULT_PNPM_VERSION
+#          (tests/vaadin_pnpm_version.py), and the check to fail on a copy with
+#          another pnpm version, naming both.
 #          Expect java/config/findsecbugs-crlf-jboss-logging.txt to be what
 #          scripts/java/jboss_logging_sinks.py generates from the
 #          jboss-logging and quarkus-core jars the committed checksums list
@@ -810,8 +816,10 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "devkit Makefile tests" "$root/tests/devkit_makefile_test.sh"
   check "kill tests" "$root/tests/kill_test.sh"
   check "check_frontend_deps tests" "$root/tests/check_frontend_deps_test.sh"
+  check "pnpm_readers tests" "$root/tests/pnpm_readers_test.sh"
   check "formatter_lockfile tests" "$root/tests/formatter_lockfile_test.sh"
   check "vaadin_node_version tests" "$root/tests/vaadin_node_version_test.sh"
+  check "vaadin_pnpm_version tests" "$root/tests/vaadin_pnpm_version_test.sh"
   check "vaadin_dev_keys tests" "$root/tests/vaadin_dev_keys_test.sh"
   check "jboss_sinks_current tests" "$root/tests/jboss_sinks_current_test.sh"
   check "gate_properties_current tests" "$root/tests/gate_properties_current_test.sh"
@@ -5849,6 +5857,10 @@ java_part() {
     vaadin_node_version
   check "vaadin parent: the Node version check rejects another vaadin.node.version, naming both" \
     vaadin_node_reject
+  check "vaadin parent: devkit.vaadinPnpm in tests/pnpm-yaml is the pinned Vaadin's FrontendTools.DEFAULT_PNPM_VERSION" \
+    vaadin_pnpm_version
+  check "vaadin parent: the pnpm version check rejects another devkit.vaadinPnpm, naming both" \
+    vaadin_pnpm_reject
   check "parent: findsecbugs-crlf-jboss-logging.txt is what jboss_logging_sinks.py generates from the jboss-logging and quarkus-core jars the committed checksums list, their SHA-256 verified" \
     sink_file_current
   check "parent: the sink file check rejects a stale copy, naming the missing line and the regeneration command" \
@@ -5978,6 +5990,25 @@ vaadin_node_reject() {
     return 1
   fi
   [[ $out == *"vaadin.node.version is v0.0.0, but flow-build-tools "*" defaults to v"* ]] || { printf '%s\n' "$out"; return 1; }
+}
+
+# vaadin_pnpm_version [PACKAGE]: devkit.vaadinPnpm of PACKAGE (default tests/pnpm-yaml/package.json) is the
+# FrontendTools.DEFAULT_PNPM_VERSION of the jar vaadin_node_version reads.
+vaadin_pnpm_version() {
+  python3 -I -X pycache_prefix="$work/pycache" "$root/tests/vaadin_pnpm_version.py" "$root/java/vaadin/pom.xml" \
+    "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository" "${1:-$root/tests/pnpm-yaml/package.json}"
+}
+
+# vaadin_pnpm_reject: vaadin_pnpm_version fails on a copy of tests/pnpm-yaml/package.json with another pnpm, naming it and the default.
+vaadin_pnpm_reject() {
+  local copy=$work/vaadin-pnpm-package.json out
+  sed 's|"vaadinPnpm": "[^"]*"|"vaadinPnpm": "0.0.0"|' "$root/tests/pnpm-yaml/package.json" >"$copy" &&
+    ! cmp -s "$copy" "$root/tests/pnpm-yaml/package.json" || return
+  if out=$(vaadin_pnpm_version "$copy" 2>&1); then
+    echo "vaadin_pnpm_version passed with devkit.vaadinPnpm 0.0.0"
+    return 1
+  fi
+  [[ $out == *"devkit.vaadinPnpm in $copy is 0.0.0, but flow-build-tools "*" defaults to pnpm "* ]] || { printf '%s\n' "$out"; return 1; }
 }
 
 # sink_file_current [FILE]: FILE (default java/config/findsecbugs-crlf-jboss-logging.txt) is what

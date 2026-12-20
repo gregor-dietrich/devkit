@@ -192,21 +192,24 @@ release's copy without a higher `# devkitw revision` line, so a change to
 `devkitw` raises the line once per release. Never copy the old wrapper over
 devkit's own.
 
-`make audit` runs `npm audit` over the lockfiles of the closures in
-`markdown/` and `jscpd/`, so consumers need not audit them themselves: any
-advisory fails it. It runs the working tree's scripts whichever `GATES` is
-set, needs the network and fails closed without it; it asks
-`registry.npmjs.org` whatever npm's own configuration says. Neither
-`lint-repo`, `test` nor `gate` runs it. CI runs it on every pull request and
-every push to `main`, as a required check, so a new advisory fails every
-pull request until it is dealt with; the `audit` workflow also runs it
-weekly. Every top-level directory holding a `package-lock.json` must be in
-its list, which `tests/closure_audit_test.sh` checks. An advisory the
-closure's gate never reaches goes in the closure's `audit-ignore`, one per
-line: the GHSA id, the package npm reports it against, then why. An entry
-without a package or a reason fails, and so does one that matches no
-advisory, so a bump that fixes it forces its removal. Otherwise the fix is a
-bump of the closure.
+`make audit` runs `npm audit` over the lockfiles of the closures in `markdown/`
+and `jscpd/`, so consumers need not audit them themselves, and in
+`tests/pnpm-yaml/`, which only devkit's own tests run: any advisory fails it. It
+runs the working tree's scripts whichever `GATES` is set, needs the network and
+fails closed without it; it asks `registry.npmjs.org` whatever npm's own
+configuration says. Neither `lint-repo`, `test` nor `gate` runs it. CI runs it
+on every pull request and every push to `main`, as a required check, so a new
+advisory fails every pull request until it is dealt with; the `audit` workflow
+also runs it weekly. Every directory at the top or one below it that holds a
+`package-lock.json` must be in its list, which `tests/closure_audit_test.sh`
+checks. An advisory the closure's gate never reaches goes in the closure's
+`audit-ignore`, one per line: the GHSA id, the package npm reports it against,
+then why. An entry without a package or a reason fails, and so does one that
+matches no advisory, so a bump that fixes it forces its removal. Otherwise the
+fix is a bump of the closure, except for the `@zkochan/js-yaml` of
+`tests/pnpm-yaml/`, whose version follows Vaadin's pnpm: an advisory against it
+goes in `audit-ignore` until that moves. One against `js-yaml` itself is not
+reported for that fork, as npm matches advisories by package name.
 
 When a plugin's version, `eclipse-formatter.version`,
 `quarkus.platform.version`, `vaadin.version`, a library version pinned ahead
@@ -251,8 +254,9 @@ likelier to be caught and withdrawn before it ships: a plugin or tool version in
 `jackson3.version` in `java/vaadin/pom.xml`, maven-help-plugin and
 maven-dependency-plugin in `scripts/java/check_frontend_deps.py`, the Maven
 `scripts/lib/pinned_maven.sh` pins, gitleaks in `scripts/secrets.sh`, a closure
-in `markdown/` or `jscpd/`, an action's commit in `.gitea/workflows/`, and a
-fixture's `junit.version`, `assertj.version` or `uv.lock` in `tests/fixtures/`.
+in `markdown/`, `jscpd/` or `tests/pnpm-yaml/`, an action's commit in
+`.gitea/workflows/`, and a fixture's `junit.version`, `assertj.version` or
+`uv.lock` in `tests/fixtures/`.
 A release staged and voted on before it reaches Maven Central, as Apache's are,
 is published when it reaches Central, not when its files were uploaded for the
 vote or when the vote passed: Central's `maven-metadata.xml` `lastUpdated` gives
@@ -313,6 +317,24 @@ not what the jboss-logging and quarkus-core jars
 `vaadin.version` also moves `vaadin.node.version` to the new release's
 `FrontendTools.DEFAULT_NODE_VERSION`; the java part of `tests/run.sh` fails
 when the two disagree.
+
+The java part fails too when `FrontendTools.DEFAULT_PNPM_VERSION` is not the
+`devkit.vaadinPnpm` that `tests/pnpm-yaml/package.json` records. That closure
+pins the YAML parser pnpm bundles, `@zkochan/js-yaml`, which
+`tests/pnpm_readers_test.sh` compares with the readers of
+`check_frontend_deps.py`. When the recorded pnpm is another one, read the new
+pnpm's `dist/pnpm.mjs`, in its npm package:
+
+1. Its paths `@zkochan/js-yaml/<version>/` name the parser version it bundles.
+   When that moved, pin it in `tests/pnpm-yaml/package.json` and regenerate the
+   lockfile.
+2. Compare the functions `tests/pnpm_readers_truth.js` names, and the settings
+   and fields in `REFUSED` of `tests/pnpm_readers.py`, with the new source: both
+   are written by hand, and no test notices when pnpm moves away from them.
+3. Set `devkit.vaadinPnpm`.
+
+After a change to a reader, run `tests/pnpm_readers.py` by hand with other seeds
+and a larger count as well; its header says how.
 
 The Quarkus and Vaadin parents pin a few libraries ahead of their platform,
 because the version it brings has published advisories. A bump of

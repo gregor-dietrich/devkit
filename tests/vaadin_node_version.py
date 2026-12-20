@@ -15,8 +15,8 @@ against the listing, reads DEFAULT_NODE_VERSION from its FrontendTools class wit
 unless that is vaadin.node.version. A missing property, listing, jar or constant fails it; it never
 passes without comparing the two values. It runs javap on a private copy of the bytes it verified.
 
-tests/run.sh's inline checks, tests/vaadin_dev_keys.py, tests/jboss_sinks_current.py and
-tests/gate_properties_current.py import from this module.
+tests/run.sh's inline checks, tests/vaadin_pnpm_version.py, tests/vaadin_dev_keys.py,
+tests/jboss_sinks_current.py and tests/gate_properties_current.py import from this module.
 """
 
 import hashlib
@@ -30,7 +30,6 @@ from typing import NoReturn
 
 NS = "{http://maven.apache.org/POM/4.0.0}"
 CLASS = "com.vaadin.flow.server.frontend.FrontendTools"
-CONSTANT = re.compile(r'DEFAULT_NODE_VERSION = "([^"]+)"')
 JAR = re.compile(r"com/vaadin/flow-build-tools/([^/\s]+)/flow-build-tools-\1-shaded\.jar")
 JAVAP_TIMEOUT_SECONDS = 120
 SHOWN = 20
@@ -100,12 +99,10 @@ def javap_constants(data: bytes, name: str, cls: str, label: str) -> str:
     return result.stdout
 
 
-def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print(__doc__, file=sys.stderr)
-        return 2
-    pom, checksums, repo = Path(argv[0]), Path(argv[1]), Path(argv[2])
-    vaadin, node = prop(pom, "vaadin.version"), prop(pom, "vaadin.node.version")
+def frontend_tools(vaadin: str, checksums: Path, repo: Path) -> tuple[str, Path, str]:
+    """The flow-build-tools version, jar path and javap listing of FrontendTools for the pinned VAADIN.
+
+    CHECKSUMS must cover VAADIN and list exactly one flow-build-tools shaded jar, which REPO must hold at its hash."""
     paths = listed(checksums)
     bom = f"com/vaadin/vaadin-bom/{vaadin}/vaadin-bom-{vaadin}.pom"
     if bom not in paths:
@@ -114,12 +111,27 @@ def main(argv: list[str]) -> int:
     if len(jars) != 1:
         fail(f"{checksums} must list exactly one flow-build-tools shaded jar, found: {', '.join(jars) or 'none'}; "
              "two lines mean the Quarkus build and the production plugin resolve different flow-build-tools")
-    flow = JAR.fullmatch(jars[0])[1]
     jar = repo / jars[0]
-    found = CONSTANT.search(javap_constants(verified(paths, jars[0], repo, checksums), jar.name, CLASS, str(jar)))
-    found is not None or fail(f"javap found no DEFAULT_NODE_VERSION in {CLASS} of {jar}")
-    if found[1] != node:
-        fail(f"vaadin.node.version is {node}, but flow-build-tools {flow} (Vaadin {vaadin}) defaults to {found[1]}")
+    data = verified(paths, jars[0], repo, checksums)
+    return JAR.fullmatch(jars[0])[1], jar, javap_constants(data, jar.name, CLASS, str(jar))
+
+
+def constant(listing: str, name: str, jar: Path) -> str:
+    """The string constant NAME that javap's LISTING of FrontendTools (read from JAR) holds."""
+    found = re.search(rf'{name} = "([^"]+)"', listing)
+    return found[1] if found else fail(f"javap found no {name} in {CLASS} of {jar}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    pom, checksums, repo = Path(argv[0]), Path(argv[1]), Path(argv[2])
+    vaadin, node = prop(pom, "vaadin.version"), prop(pom, "vaadin.node.version")
+    flow, jar, listing = frontend_tools(vaadin, checksums, repo)
+    default = constant(listing, "DEFAULT_NODE_VERSION", jar)
+    if default != node:
+        fail(f"vaadin.node.version is {node}, but flow-build-tools {flow} (Vaadin {vaadin}) defaults to {default}")
     print(f"vaadin.node.version {node} is the default of flow-build-tools {flow} (Vaadin {vaadin})")
     return 0
 

@@ -16,7 +16,7 @@ break a gate silently.
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh` and `check_versions.sh`, devkit's own `make audit`, `make maven-checksums` and `make check-versions`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and, in `fixtures/`, the consumer fixtures and the `unused-methods` and `tool-named-annotations` corpora |
+| `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and, in `fixtures/`, the consumer fixtures and the `unused-methods` and `tool-named-annotations` corpora |
 | `.gitea/` | devkit's own CI: the workflows in `workflows/`, and `apt_install.sh`, which installs the packages their jobs need |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
@@ -53,7 +53,8 @@ break a gate silently.
   Maven every Java target runs, `scripts/lib/sha256.sh`,
   `scripts/lib/sealed_dir.sh`,
   `scripts/secrets.sh`, `scripts/python/uv_project.py`, which writes the
-  uv bootstrap's hashes, and the lockfiles in `markdown/` and `jscpd/`);
+  uv bootstrap's hashes, and the lockfiles in `markdown/`, `jscpd/` and
+  `tests/pnpm-yaml/`);
   what decides whether an advisory against them is silenced
   (`scripts/closure_audit.sh`, `scripts/closure_audit.py` and each
   closure's `audit-ignore`), and against a uv consumer's dependencies
@@ -143,12 +144,12 @@ break a gate silently.
   and the java and python parts need the network on every run (the java and
   python parts build every fixture in a fresh cache). The parts always run in
   the order shell, java, python, floor.
-- `make audit` runs `npm audit` over the `markdown/` and `jscpd/`
-  lockfiles; it needs the network, and neither `lint-repo`, `test` nor
-  `gate` runs it. CI's `audit` job runs it on every pull request and every
-  push to `main`, `.gitea/workflows/audit.yml` weekly, and a release is
-  tagged only after it passes. A new closure joins its list in the
-  `Makefile`.
+- `make audit` runs `npm audit` over the `markdown/`, `jscpd/` and
+  `tests/pnpm-yaml/` lockfiles; it needs the network, and neither
+  `lint-repo`, `test` nor `gate` runs it. CI's `audit` job runs it on every
+  pull request and every push to `main`, `.gitea/workflows/audit.yml`
+  weekly, and a release is tagged only after it passes. A new closure joins
+  its list in the `Makefile`.
 - `make maven-checksums` regenerates `java/checksums/checksums.sha256`
   (network); README, "Gating devkit itself", lists the changes that need it.
 - `make hooks` once per clone; `make gate` runs `make lint-repo test` and

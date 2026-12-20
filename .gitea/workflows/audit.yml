@@ -1,4 +1,4 @@
-# make audit runs npm audit over the markdown and jscpd closures' lockfiles
+# make audit runs npm audit over the pinned Node closures' lockfiles
 # (#58). ci.yml's audit job runs it on every pull request and every push to
 # main; this workflow runs it weekly, so an advisory published against a
 # pinned version is seen while no pull request is open. It is apart from

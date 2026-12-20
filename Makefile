@@ -35,8 +35,8 @@ check-versions: ## report newer releases of the version pins of every parent POM
 	@scripts/check_versions.sh
 
 # The working tree's closures, whichever GATES: their lockfiles are this change's.
-audit: ## audit the markdown and jscpd closures with npm audit (needs the network)
-	@scripts/closure_audit.sh markdown jscpd
+audit: ## audit the Node closures devkit pins with npm audit (needs the network)
+	@scripts/closure_audit.sh markdown jscpd tests/pnpm-yaml
 
 maven-checksums: ## regenerate java/checksums/checksums.sha256 from a fresh build of the java fixtures (needs the network)
 	@scripts/maven_checksums.sh

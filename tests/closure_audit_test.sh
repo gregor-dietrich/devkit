@@ -243,10 +243,10 @@ expect "a finding in the second closure fails the run" 1 one two -- \
 expect "a closure npm never ran in is not judged by the previous one's report" 1 one missing -- \
   "one: npm audit clean" "ERROR: missing: npm audit printed no JSON"
 
-# Every closure devkit pins, a top-level directory holding a package-lock.json, is in make
-# audit's list, and the list names nothing else: a new closure cannot ship unaudited.
+# Every closure devkit pins, a directory at the top or one below it holding a package-lock.json
+# (a fixture's lockfile lies deeper), is in make audit's list, and the list names nothing else.
 audited=$(sed -n 's/^\t@scripts\/closure_audit\.sh //p' "$root/Makefile" | tr ' ' '\n' | sort)
-pinned=$(cd "$root" && find . -mindepth 2 -maxdepth 2 -name package-lock.json | sed 's|^\./||; s|/.*||' | sort)
+pinned=$(cd "$root" && find . -mindepth 2 -maxdepth 3 -name package-lock.json | sed 's|^\./||; s|/[^/]*$||' | sort)
 listed_all() { [[ -n $pinned && $audited == "$pinned" ]]; }
 holds "make audit lists every closure: ${pinned//$'\n'/, }" listed_all
 

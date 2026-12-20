@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# Sourced by the scripts that run a Node.js tool devkit pins: a devkit directory (markdown/,
-# jscpd/) whose package.json and package-lock.json are the tool's closure (docs/contract.md).
+# Sourced by the scripts that run a Node.js tool devkit pins: a devkit directory whose
+# package.json and package-lock.json are the tool's closure (docs/contract.md).
 
 # shellcheck source=SCRIPTDIR/sha256.sh
 . "$DEVKIT/scripts/lib/sha256.sh"
