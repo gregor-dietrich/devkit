@@ -1821,9 +1821,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   allows only the names the parent lists in `includedLicenses`, compared
   exactly: a dependency under any other fails the build, and one passes when any
   one of its licenses is listed, since Maven reads a pom's licenses as
-  alternatives. Two things are never checked: with `failOnMissing` off, a
-  dependency with no license passes (the plugin keys it "Unknown license",
-  which is listed), and so does a system-scope dependency. The
+  alternatives. Three things are never checked: the npm packages of a Vaadin
+  frontend, since the plugin reads Maven dependencies only; with `failOnMissing`
+  off, a dependency with no license, which passes (the plugin keys it "Unknown
+  license", which is listed); and a system-scope dependency. The
   "Unknown license" entry lets `failOnMissing` report a dependency with no
   license; a project that replaces the list keeps it, or such a dependency
   fails as forbidden instead. The parent sets no `excludedLicenses`: every name
@@ -1900,6 +1901,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build and dev mode require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
   | `vaadin.ci.build` | `true`; Vaadin parent only: Vaadin's `ci-build` for the Quarkus build step (see [Vaadin parent](#vaadin-parent)) |
   | `vaadin.pnpm.enable` | `true`; Vaadin parent only: whether the Vaadin build and dev mode install with pnpm rather than npm, and which lockfile `check_frontend_deps.py` reads (see [Vaadin parent](#vaadin-parent)) |
+  | `vaadin.react.enable` | `true`; Vaadin parent only: whether the Vaadin build and dev mode include Vaadin's React integration; at `false` the module commits its frontend files (see [Vaadin parent](#vaadin-parent)) |
   | `jvm.args` | empty; Quarkus parent only: Quarkus' own property, appended, space-separated, to the quarkus-maven-plugin's `<jvmArgs>` after the shared ones (see [Quarkus parent](#quarkus-parent)) |
   | `devkit.maven.range` | `[3.9.9,)`; the enforcer's Maven range for a bare or IDE build, which the pinned Maven under make meets at the default; an override is the project's call, lowering it at its own risk (Maven 3.9.8 built Quarkus projects that failed at runtime), and must still admit the pinned Maven |
   | `nullaway.annotated.packages` | `${project.groupId}`; package names, comma-separated, without whitespace; must name a package holding a module's main sources, or `parent_check` fails ([Parent POM](#parent-pom)) |
@@ -2654,15 +2656,28 @@ applies to a project that inherits it. It adds:
 - `jackson3.version` and the import of `tools.jackson:jackson-bom` at it, a
   security release of the Jackson 3 that Vaadin brings, on the terms of the
   Quarkus parent's four.
-- The overridable defaults `vaadin.require.home.node`, `vaadin.ci.build` and
-  `vaadin.pnpm.enable` (Parent POM), and the quarkus-maven-plugin
-  `<systemProperties>` that hand the Node and package manager settings to the
-  Quarkus build step (`vaadin.build.*`) and to dev mode's dev server
-  (`vaadin.*`). `vaadin.pnpm.enable` also reaches the tests' JVMs, through
-  surefire's and failsafe's `<systemPropertyVariables>`: a `@QuarkusTest`
-  starts Vaadin's dev mode. A module that stays on npm sets it to `false` in
-  its `<properties>`, never on one command line: a Vaadin build deletes the
-  other package manager's lockfile.
+- The overridable defaults `vaadin.require.home.node`, `vaadin.ci.build`,
+  `vaadin.pnpm.enable` and `vaadin.react.enable` (Parent POM), and the
+  quarkus-maven-plugin `<systemProperties>` that hand the Node, package manager
+  and React settings to the Quarkus build step (`vaadin.build.*`) and to dev
+  mode's dev server (`vaadin.*`). `vaadin.pnpm.enable` and
+  `vaadin.react.enable` also reach the tests' JVMs, through surefire's and
+  failsafe's `<systemPropertyVariables>`: a `@QuarkusTest` starts Vaadin's dev
+  mode. A module that stays on npm sets `vaadin.pnpm.enable` to `false` in its
+  `<properties>`, never on one command line: a Vaadin build deletes the other
+  package manager's lockfile.
+- The switch for Vaadin's React integration, `vaadin.react.enable`. That
+  integration adds commercially licensed `@vaadin` packages and Highcharts to
+  every install of the frontend's packages. A module without React views, and
+  without components built on Vaadin's `ReactAdapterComponent`, switches it off
+  by setting the property to `false` in its `<properties>`, never on one command
+  line: a build with the other value rewrites the frontend files. At `false`
+  Vaadin does not use the bundles it ships prebuilt, which contain React, but
+  builds its own, which needs Node and the npm registry. So the module commits
+  the frontend files the command below writes, without which `make install`
+  fails, and the project names it in `FRONTEND_DIR`. A module whose `index.ts`
+  uses `@vaadin/router` has to set `false`: at `true` the server would still
+  navigate as if React were there.
 - The `production` profile, with `com.vaadin:vaadin-maven-plugin` at
   `vaadin.version` and its execution `vaadin-frontend`, which runs
   `prepare-frontend` and `build-frontend` at `compile`.
@@ -2687,9 +2702,10 @@ applies to a project that inherits it. It adds:
   `pmd-ruleset.xml` (Parent POM).
 
 To write the pnpm files of the frontend module, for a project that moves to
-pnpm or for a new `vaadin.version`, commit what is open, the devkit bump
-included, run `make check` so that `.devkit` resolves to the pin, then run from
-the project root, with a Maven that `devkit.maven.range` admits:
+pnpm, for a new `vaadin.version` or for another `vaadin.react.enable`, commit
+what is open, the devkit bump included, run `make check` so that `.devkit`
+resolves to the pin, then run from the project root, with a Maven that
+`devkit.maven.range` admits:
 
 ```sh
 mvn -Pproduction compile -Dvaadin.ci.build=false \
@@ -2701,12 +2717,11 @@ The first flag lets the build change the lockfile, the second makes it build
 the frontend even when it finds a bundle it could reuse, and the third keeps
 it from deleting the new files again. The third also leaves generated files a
 project may not keep, such as `.npmrc`, `vite.generated.ts` and
-`tsconfig.json`. Commit `pnpm-lock.yaml`, `pnpm-workspace.yaml` and the changed
+`tsconfig.json`. Commit `pnpm-lock.yaml`, `pnpm-workspace.yaml` and
 `package.json` in the frontend directory, remove a `package-lock.json` that is
 still there, and drop what else is new and was not committed before.
-On npm (`vaadin.pnpm.enable` at `false`) the same command updates
-`package-lock.json`: commit that file and the changed `package.json` instead,
-and keep `package-lock.json`.
+On npm (`vaadin.pnpm.enable` at `false`) the same command writes
+`package-lock.json`: commit that file and `package.json` instead.
 
 The effective `vaadin.version` is the parent's, and `check_frontend_deps.py`
 reads it from the frontend module (Scripts). It compares the `@vaadin/*`

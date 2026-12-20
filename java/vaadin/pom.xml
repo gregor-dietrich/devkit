@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- devkit's Vaadin parent POM: devkit's Quarkus parent plus what every Vaadin UI module shares: the
      Vaadin version and BOM, a security release of Jackson 3 ahead of Vaadin's, the Quarkus
-     extension, the frontend build of the production profile, the Node and package manager settings
-     of the Quarkus build and dev mode, the package manager of the tests' JVMs, and the lint and
-     static-analysis relaxations Vaadin components need (-Xlint:-serial, -Xlint:-this-escape, and
-     through the hooks of devkit's parent POM a SpotBugs filter and a PMD ruleset). A Vaadin UI
-     module declares it as its <parent> with <relativePath>.devkit/java/vaadin/pom.xml</relativePath>
-     (the path from that pom's directory), so Maven reads it through the link devkitw creates. It is
-     published to no repository and has no <version> of its own: it takes devkit-quarkus-parent's,
-     which is the devkit release tag without the "v" and stays literal here. The interface is
-     docs/contract.md ("Vaadin parent").
+     extension, the frontend build of the production profile, the Node, package manager and React
+     settings of the Quarkus build and dev mode, the package manager and React settings of the
+     tests' JVMs, and the lint and static-analysis relaxations Vaadin components need
+     (-Xlint:-serial, -Xlint:-this-escape, and through the hooks of devkit's parent POM a SpotBugs
+     filter and a PMD ruleset). A Vaadin UI module declares it as its <parent> with
+     <relativePath>.devkit/java/vaadin/pom.xml</relativePath> (the path from that pom's directory),
+     so Maven reads it through the link devkitw creates. It is published to no repository and has no
+     <version> of its own: it takes devkit-quarkus-parent's, which is the devkit release tag without
+     the "v" and stays literal here. The interface is docs/contract.md ("Vaadin parent").
 
      vaadin.version moves with a devkit release, so the BOM, vaadin-quarkus-extension with its
      deployment modules, and vaadin-maven-plugin are checked against the plugin checksums at the
@@ -44,6 +44,9 @@
     <vaadin.ci.build>true</vaadin.ci.build>
     <!-- The package manager: pnpm, or npm at false. check_frontend_deps reads it and the lockfile it names. -->
     <vaadin.pnpm.enable>true</vaadin.pnpm.enable>
+    <!-- Vaadin's React integration. At false it adds none of its commercially licensed packages, but Vaadin uses
+         none of its prebuilt bundles, which contain React, so the module commits its frontend files. -->
+    <vaadin.react.enable>true</vaadin.react.enable>
     <!-- The hooks of devkit's parent POM, not override points for a module: the SpotBugs filter
          devkit.spotbugs.filters appends (java/config/spotbugs-vaadin.xml) and the PMD ruleset
          the PMD gate reads (java/config/pmd-ruleset-vaadin.xml). -->
@@ -82,13 +85,15 @@
     <pluginManagement>
       <plugins>
         <!-- A @QuarkusTest starts Vaadin's dev mode in the tests' JVM, which the quarkus-maven-plugin's
-             <systemProperties> do not reach: left on npm, its dev bundle build deletes pnpm-lock.yaml. -->
+             <systemProperties> do not reach: left on npm, its dev bundle build deletes pnpm-lock.yaml, and
+             left on React, it installs what vaadin.react.enable at false leaves out. -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
           <configuration>
             <systemPropertyVariables>
               <vaadin.pnpm.enable>${vaadin.pnpm.enable}</vaadin.pnpm.enable>
+              <vaadin.react.enable>${vaadin.react.enable}</vaadin.react.enable>
             </systemPropertyVariables>
           </configuration>
         </plugin>
@@ -98,6 +103,7 @@
           <configuration>
             <systemPropertyVariables>
               <vaadin.pnpm.enable>${vaadin.pnpm.enable}</vaadin.pnpm.enable>
+              <vaadin.react.enable>${vaadin.react.enable}</vaadin.react.enable>
             </systemPropertyVariables>
           </configuration>
         </plugin>
@@ -125,9 +131,11 @@
             <vaadin.build.require-home-node-exec>${vaadin.require.home.node}</vaadin.build.require-home-node-exec>
             <vaadin.build.ci-build>${vaadin.ci.build}</vaadin.build.ci-build>
             <vaadin.build.pnpm-enable>${vaadin.pnpm.enable}</vaadin.build.pnpm-enable>
+            <vaadin.build.react-enabled>${vaadin.react.enable}</vaadin.build.react-enabled>
             <vaadin.node.version>${vaadin.node.version}</vaadin.node.version>
             <vaadin.require.home.node>${vaadin.require.home.node}</vaadin.require.home.node>
             <vaadin.pnpm.enable>${vaadin.pnpm.enable}</vaadin.pnpm.enable>
+            <vaadin.react.enable>${vaadin.react.enable}</vaadin.react.enable>
           </systemProperties>
         </configuration>
       </plugin>

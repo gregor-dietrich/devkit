@@ -550,6 +550,31 @@ the merged `main`, this route means the release commit:
 
 ### Upgrading from v0.14.x
 
+The Vaadin parent has a new property, `vaadin.react.enable`, which reaches the
+production build, the Quarkus build step, dev mode and the tests' JVMs. It
+defaults to `true`, which is what Vaadin does on its own unless the module's
+`index.ts` uses `@vaadin/router`. With the bump, such a module sets
+`<vaadin.react.enable>false</vaadin.react.enable>` in its `<properties>`. So
+does a module that already switches React off another way; it then deletes its
+old setting. `vaadin.build.react-enabled` in `application.properties` or the
+environment now loses to the parent's `true`, which can bring React back without
+failing the build.
+
+Any other module without React views, and without components built on
+`ReactAdapterComponent`, can set it to `false` too. Its installs then leave out
+the commercially licensed packages and Highcharts that Vaadin 25.4 adds only for
+React. Then:
+
+- Run the command in the contract's
+  [Vaadin parent](docs/contract.md#vaadin-parent) section and commit the
+  frontend files it names; one run covers this and a new Vaadin version. Until
+  then `make install` fails, under pnpm with
+  `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`.
+- A module that commits no frontend files today is also named in `FRONTEND_DIR`,
+  and its builds then need Node and the npm registry.
+- Drop from `[frontend.min-pins]` each package the new files no longer declare,
+  such as `react`, `react-dom` and `react-router`: the check fails on it.
+
 The parent now runs PMD and CPD 7.30.0, pinned as `pmd.version`, rather than the
 7.17.0 that maven-pmd-plugin 3.28.0 brings. `make lint`, `make test`,
 `make coverage` and `make install` can fail on code that passed before: a PMD
