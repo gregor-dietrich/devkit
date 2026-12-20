@@ -599,6 +599,9 @@ rules. With the bump:
 - A few failures take another remedy than an entry, such as two modules that
   hold a class of the same name; that section lists them.
 
+The rest of this section shipped in v0.14.1 already: a project coming from that
+release skips it.
+
 The Quarkus parent now pins Quarkus 3.40.2.1 (LTS) rather than 3.40.2, which
 fixes two critical authorization bypasses in path-based HTTP security,
 CVE-2026-121844 and CVE-2026-121840. An application with a Quarkus security
