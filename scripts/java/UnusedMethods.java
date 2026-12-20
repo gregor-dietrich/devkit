@@ -8,9 +8,10 @@
 // UTF-8: pkg.Class$Nested#method(java.lang.String,int[]), the binary class name and the erased parameter
 // types. Exit 0 with or without findings; a module without classes contributes nothing, and no class at all
 // prints nothing. A problem (a missing or unusable classpath file or entry, a class file that cannot be
-// read, a class (not only module-info) under target/classes/META-INF/versions, an unresolvable supertype, a
-// class in two modules) prints "ERROR: ..." on stderr, nothing on stdout, and exits 1. A classpath entry
-// that does not exist is accepted when it is a listed module's target/classes.
+// read, a symbolic link to a directory at target/classes or below it, a class (not only module-info) under
+// target/classes/META-INF/versions, an unresolvable supertype, a class in two modules) prints "ERROR: ..." on
+// stderr, nothing on stdout, and exits 1. A classpath entry that does not exist is accepted when it is a listed
+// module's target/classes.
 //
 // A method is unused when it is no entry point and no reachable method calls it. Never reported:
 // private, synthetic and bridge methods, constructors, static initialisers, main, enum values/valueOf,
@@ -42,7 +43,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.classfile.Annotation;
-import java.lang.classfile.AttributedElement;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
@@ -50,15 +50,12 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
-import java.lang.constant.ClassDesc;
 import java.lang.constant.DirectMethodHandleDesc;
 import java.lang.constant.DynamicConstantDesc;
-import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandleInfo;
 import java.lang.module.ModuleFinder;
 import java.lang.module.ModuleReference;
 import java.lang.reflect.AccessFlag;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -106,15 +103,6 @@ public final class UnusedMethods implements AutoCloseable {
   /** A library class: of the running JDK when jar is null, else of that jar. */
   private record Source(Path jar, String name) { }
 
-  /** A problem with the input; reported as one ERROR line, without a stack trace. */
-  private static final class Failure extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-
-    Failure(final String message) {
-      super(message, null, false, false);
-    }
-  }
-
   private final List<Path> modules;
   private final Map<String, ClassModel> project = new TreeMap<>();
   private final Map<String, Path> moduleOf = new HashMap<>();
@@ -128,21 +116,13 @@ public final class UnusedMethods implements AutoCloseable {
   private final Map<Ref, Set<Ref>> calls = new HashMap<>();
 
   public static void main(final String[] args) throws IOException {
-    final List<String> findings;
-    try (var program = new UnusedMethods(Stream.of(args).map(Path::of).toList())) {
-      findings = program.run();
-    } catch (final Failure | IllegalArgumentException e) {
-      System.err.println("ERROR: " + e.getMessage());
-      System.exit(1);
-      return;
-    } catch (final UncheckedIOException e) {
-      System.err.println("ERROR: " + e.getCause());
-      System.exit(1);
-      return;
-    }
-    final var lines = findings.stream().map(line -> line + "\n").collect(Collectors.joining());
-    System.out.write(lines.getBytes(StandardCharsets.UTF_8));
-    System.out.flush();
+    ClassFiles.print(() -> {
+      try (var program = new UnusedMethods(Stream.of(args).map(Path::of).toList())) {
+        return program.run();
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    });
   }
 
   private UnusedMethods(final List<Path> modules) {
@@ -172,27 +152,23 @@ public final class UnusedMethods implements AutoCloseable {
     final var classes = module.resolve("target/classes");
     final var sources = module.resolve("src/main/java");
     final var suffixes = generatedSources(module.resolve("target/generated-sources"));
-    try (var files = Files.isDirectory(classes) ? Files.walk(classes) : Stream.<Path>empty()) {
-      for (final var file : files.filter(f -> f.toString().endsWith(".class")).sorted().toList()) {
-        final var model = parse(Files.readAllBytes(file), file.toString());
-        final var name = model.thisClass().asInternalName();
-        if (name.equals("module-info") || name.endsWith("package-info")) {
-          continue;
-        }
-        if (classes.relativize(file).startsWith("META-INF/versions")) {
-          throw new Failure(file + ": classes of a multi-release module are not supported");
-        }
-        final var other = moduleOf.putIfAbsent(name, module);
-        if (other != null) {
-          throw new Failure("class " + dotted(name) + " is in both " + other + " and " + module);
-        }
-        project.put(name, model);
-        model.findAttribute(Attributes.sourceFile()).map(a -> packageOf(name) + a.sourceFile().stringValue())
-            .filter(source -> suffixes.contains(source) && !Files.exists(sources.resolve(source)))
-            .ifPresent(source -> generated.add(name));
+    for (final var file : ClassFiles.classFiles(module)) {
+      final var model = parse(ClassFiles.bytes(file), file.toString());
+      final var name = model.thisClass().asInternalName();
+      if (name.equals("module-info") || name.endsWith("package-info")) {
+        continue;
       }
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
+      if (classes.relativize(file).startsWith("META-INF/versions")) {
+        throw new ClassFiles.Failure(file + ": classes of a multi-release module are not supported");
+      }
+      final var other = moduleOf.putIfAbsent(name, module);
+      if (other != null) {
+        throw new ClassFiles.Failure("class " + ClassFiles.dotted(name) + " is in both " + other + " and " + module);
+      }
+      project.put(name, model);
+      model.findAttribute(Attributes.sourceFile()).map(a -> packageOf(name) + a.sourceFile().stringValue())
+          .filter(source -> suffixes.contains(source) && !Files.exists(sources.resolve(source)))
+          .ifPresent(source -> generated.add(name));
     }
   }
 
@@ -215,7 +191,7 @@ public final class UnusedMethods implements AutoCloseable {
   private void loadClasspath(final Path module) {
     final var file = module.resolve("target/devkit/classpath");
     if (!Files.isRegularFile(file)) {
-      throw new Failure(module + ": target/devkit/classpath is missing");
+      throw new ClassFiles.Failure(module + ": target/devkit/classpath is missing");
     }
     jarOf.put(module, new HashMap<>());
     try {
@@ -225,20 +201,20 @@ public final class UnusedMethods implements AutoCloseable {
         final var listed = modules.stream().anyMatch(m -> sameFile(m.resolve("target/classes"), path));
         if (Files.isDirectory(path)) {
           if (!listed) {
-            throw new Failure(module + ": classpath entry '" + entry
+            throw new ClassFiles.Failure(module + ": classpath entry '" + entry
                 + "' is a directory other than the target/classes of a module that is read: list its module in MODULES"
                 + " (a dependency on a module's test-jar is not supported)");
           }
         } else if (Files.exists(path)) {
           addJar(module, path.toRealPath());
         } else if (!listed) {
-          throw new Failure(module + ": classpath entry '" + entry + "' does not exist");
+          throw new ClassFiles.Failure(module + ": classpath entry '" + entry + "' does not exist");
         }
       }
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     } catch (final InvalidPathException e) {
-      throw new Failure(module + ": target/devkit/classpath: " + e.getReason());
+      throw new ClassFiles.Failure(module + ": target/devkit/classpath: " + e.getReason());
     }
   }
 
@@ -268,7 +244,7 @@ public final class UnusedMethods implements AutoCloseable {
           .map(n -> n.substring(0, n.length() - suffix.length())).toList());
     } catch (final IOException e) {
       if (path.toString().endsWith(".jar")) {
-        throw new Failure(path + " cannot be read as a ZIP: " + e.getMessage());
+        throw new ClassFiles.Failure(path + " cannot be read as a ZIP: " + e.getMessage());
       }
       return null;
     }
@@ -283,7 +259,7 @@ public final class UnusedMethods implements AutoCloseable {
       model.methods().forEach(m -> ref(model, m));
       return model;
     } catch (final IllegalArgumentException e) {
-      throw new Failure("cannot read the class file " + source + ": " + e.getMessage());
+      throw new ClassFiles.Failure("cannot read the class file " + source + ": " + e.getMessage());
     }
   }
 
@@ -340,8 +316,8 @@ public final class UnusedMethods implements AutoCloseable {
       while (!todo.isEmpty()) {
         final var type = todo.poll();
         if (seen.add(type)) {
-          final var model = find(type, moduleOf.get(name)).orElseThrow(
-              () -> new Failure("class " + dotted(name) + ": supertype " + dotted(type) + " cannot be resolved"));
+          final var model = find(type, moduleOf.get(name)).orElseThrow(() -> new ClassFiles.Failure(
+              "class " + ClassFiles.dotted(name) + ": supertype " + ClassFiles.dotted(type) + " cannot be resolved"));
           found.add(model);
           todo.addAll(supertypes(model));
         }
@@ -359,12 +335,12 @@ public final class UnusedMethods implements AutoCloseable {
       c.findAttribute(Attributes.record()).ifPresent(r -> r.components().forEach(x -> x.name().stringValue()));
       c.fields().forEach(f -> f.fieldName().stringValue());
       c.methods().forEach(MethodModel::methodTypeSymbol);
-      Stream.of(c.fields().stream().flatMap(UnusedMethods::annotations),
-          c.methods().stream().flatMap(UnusedMethods::annotations),
-          c.methods().stream().flatMap(UnusedMethods::parameterAnnotations))
+      Stream.of(c.fields().stream().flatMap(ClassFiles::annotations),
+          c.methods().stream().flatMap(ClassFiles::annotations),
+          c.methods().stream().flatMap(ClassFiles::parameterAnnotations))
           .flatMap(a -> a).forEach(Annotation::classSymbol);
     } catch (final IllegalArgumentException e) {
-      throw new Failure("cannot read the class " + dotted(nameOf(c)) + ": " + e.getMessage());
+      throw new ClassFiles.Failure("cannot read the class " + ClassFiles.dotted(nameOf(c)) + ": " + e.getMessage());
     }
   }
 
@@ -388,7 +364,7 @@ public final class UnusedMethods implements AutoCloseable {
   /** Method handles, also inside dynamic constants; the kinds up to REF_putStatic access fields. */
   private static void addConstant(final Object constant, final Set<Ref> out) {
     if (constant instanceof DirectMethodHandleDesc h && h.refKind() > MethodHandleInfo.REF_putStatic) {
-      out.add(new Ref(internalName(h.owner()), h.methodName(), h.lookupDescriptor()));
+      out.add(new Ref(ClassFiles.internalName(h.owner()), h.methodName(), h.lookupDescriptor()));
     } else if (constant instanceof DynamicConstantDesc<?> d) {
       addConstant(d.bootstrapMethod(), out);
       d.bootstrapArgsList().forEach(a -> addConstant(a, out));
@@ -468,8 +444,8 @@ public final class UnusedMethods implements AutoCloseable {
     while (!todo.isEmpty()) {
       edges.getOrDefault(todo.poll(), Set.of()).stream().filter(reached::add).forEach(todo::add);
     }
-    return candidates.stream().filter(r -> !reached.contains(r)).map(UnusedMethods::format).distinct().sorted()
-        .toList();
+    return candidates.stream().filter(r -> !reached.contains(r))
+        .map(r -> ClassFiles.format(r.owner(), r.name(), r.desc())).distinct().sorted().toList();
   }
 
   /** Each project method to the project methods its calls reach. */
@@ -553,8 +529,8 @@ public final class UnusedMethods implements AutoCloseable {
   }
 
   private boolean isEntry(final ClassModel c, final MethodModel m) {
-    return annotations(m).anyMatch(this::counts)
-        || parameterAnnotations(m).map(a -> internalName(a.classSymbol()))
+    return ClassFiles.annotations(m).anyMatch(this::counts)
+        || ClassFiles.parameterAnnotations(m).map(a -> ClassFiles.internalName(a.classSymbol()))
             .anyMatch(name -> PARAMETER_ENTRIES.contains(name) && !project.containsKey(name))
         || isAccessorOfAnnotatedField(c, m);
   }
@@ -573,32 +549,13 @@ public final class UnusedMethods implements AutoCloseable {
     return c.fields().stream().filter(f -> {
       final var field = f.fieldName().stringValue();
       return field.equalsIgnoreCase(property) || field.equalsIgnoreCase("is" + property);
-    }).flatMap(UnusedMethods::annotations).anyMatch(a -> counts(a) && !INJECTION.contains(simpleName(a)));
-  }
-
-  private static Stream<Annotation> annotations(final AttributedElement e) {
-    return Stream.concat(
-        e.findAttribute(Attributes.runtimeVisibleAnnotations()).stream().flatMap(a -> a.annotations().stream()),
-        e.findAttribute(Attributes.runtimeInvisibleAnnotations()).stream().flatMap(a -> a.annotations().stream()));
-  }
-
-  private static Stream<Annotation> parameterAnnotations(final MethodModel m) {
-    return Stream.concat(
-        m.findAttribute(Attributes.runtimeVisibleParameterAnnotations()).stream()
-            .flatMap(a -> a.parameterAnnotations().stream()),
-        m.findAttribute(Attributes.runtimeInvisibleParameterAnnotations()).stream()
-            .flatMap(a -> a.parameterAnnotations().stream()))
-        .flatMap(List::stream);
+    }).flatMap(ClassFiles::annotations).anyMatch(a -> counts(a) && !INJECTION.contains(ClassFiles.simpleName(a)));
   }
 
   private boolean counts(final Annotation annotation) {
-    final var name = internalName(annotation.classSymbol());
-    return !name.startsWith("java/lang/") && !project.containsKey(name) && !NEUTRAL.contains(simpleName(annotation));
-  }
-
-  private static String simpleName(final Annotation annotation) {
-    final var name = internalName(annotation.classSymbol());
-    return name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('$')) + 1);
+    final var name = ClassFiles.internalName(annotation.classSymbol());
+    return !name.startsWith("java/lang/") && !project.containsKey(name)
+        && !NEUTRAL.contains(ClassFiles.simpleName(annotation));
   }
 
   // ---- names
@@ -611,28 +568,8 @@ public final class UnusedMethods implements AutoCloseable {
     return c.thisClass().asInternalName();
   }
 
-  private static String internalName(final ClassDesc d) {
-    final var descriptor = d.descriptorString();
-    return d.isArray() ? descriptor : descriptor.substring(1, descriptor.length() - 1);
-  }
-
   /** The package of an internal class name with its trailing slash, "" for the default package. */
   private static String packageOf(final String name) {
     return name.substring(0, name.lastIndexOf('/') + 1);
-  }
-
-  private static String dotted(final String internalName) {
-    return internalName.replace('/', '.');
-  }
-
-  private static String typeName(final ClassDesc d) {
-    return d.isArray() ? typeName(d.componentType()) + "[]"
-        : d.isPrimitive() ? d.displayName() : dotted(internalName(d));
-  }
-
-  private static String format(final Ref m) {
-    final var params = MethodTypeDesc.ofDescriptor(m.desc()).parameterList().stream().map(UnusedMethods::typeName)
-        .collect(Collectors.joining(","));
-    return dotted(m.owner()) + "#" + m.name() + "(" + params + ")";
   }
 }

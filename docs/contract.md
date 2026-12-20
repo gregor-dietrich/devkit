@@ -392,8 +392,10 @@ include .devkit/make/python-uv.mk
   `make lint` runs the anchored-match gate's scan under `.venv`'s Python
   instead (see uv projects). Every Python helper runs with `python3 -I`; one
   that imports a sibling module puts its own directory first on `sys.path`, so
-  `-I` or `PYTHONSAFEPATH` does not break it. One helper is a Java program,
-  `scripts/java/UnusedMethods.java`, which the project's JDK runs from source.
+  `-I` or `PYTHONSAFEPATH` does not break it. Two helpers are Java programs that
+  the project's JDK runs from source: `scripts/java/UnusedMethods.java` and
+  `scripts/java/ToolNamedAnnotations.java`, each with
+  `scripts/java/ClassFiles.java` beside it.
 - They act on the project, never on devkit: `cd "$PROJECT_ROOT"` first, and
   resolve project files from `$PROJECT_ROOT`, devkit files from `$DEVKIT`.
 - Shared helpers live in `scripts/lib/` and are sourced as
@@ -1313,6 +1315,8 @@ The check also fails on these, none of which an entry accepts:
   or in a Git checkout of its own: list it in `MODULES`.
 - A compile dependency on another module's `test-jar`: move what it shares to a
   module of its own.
+- A symbolic link to a directory at `target/classes` or below it: make it a real
+  directory. `make lint`'s SpotBugs run does not read through one either.
 
 A module with sources but no compiled class, as `<skipMain>` leaves it
 ([Parent POM](#parent-pom)), is not checked, and `make lint` says so. Run
@@ -1342,6 +1346,72 @@ Accepted limits:
   methods reported.
 - Every class under `target/classes` counts as the project's own, one that a
   plugin unpacked there included.
+- Only `target/classes` is read. A module whose pom moves
+  `<build><outputDirectory>` is named as not checked, or read with the classes
+  an earlier build left there; review sees that in the pom. A module that
+  depends on it fails the check, since its class path names another directory.
+
+### Tool-named annotations
+
+SpotBugs, NullAway and JaCoCo honour some annotations by their simple name, from
+any package. The shared Checkstyle configuration checks such names where the
+source writes them; `make lint` also reads the compiled main classes, for the
+ones the source does not show. It fails on:
+
+- an annotation whose name ends in `SuppressWarnings`, which SpotBugs honours as
+  its own suppression. `java.lang`'s is never in a class file, so this is
+  another one, usually a dependency's, which the source may reach as plain
+  `@SuppressWarnings`: as a member type inherited from a dependency's class or
+  interface, or from a package the project shares with a dependency;
+- an annotation whose name ends in `SuppressFBWarnings` and whose `value` is not
+  an array, as it is in SpotBugs' own. The source shows a bug type, but SpotBugs
+  finds none and suppresses every finding;
+- a repeated annotation whose container is named after a tool. javac writes
+  two `@Mark` on one element as one annotation, the container type that
+  `@Mark`'s `@Repeatable` names. One ending in `SuppressFBWarnings` silences
+  SpotBugs, one named `NullUnmarked` or `Initializer` NullAway, and one whose
+  name contains `Generated`, on a class or a method, leaves that code out of
+  JaCoCo's coverage check.
+
+It reads the annotations of classes, packages, fields, methods, parameters and
+record components. A SpotBugs or NullAway name is reported on any of them, also
+where the tool does not read it, such as `Initializer` on anything but a method:
+the Checkstyle bans go by the name alone too.
+
+The error names the place, the annotation and, for a container, the repeated
+annotation. Remove the annotation, or use a repeated one only once; a single
+SpotBugs finding is suppressed with SpotBugs' own `@SuppressFBWarnings` and its
+bug type. There is no list of accepted ones, and a Checkstyle suppression does
+not reach this check.
+
+It reads the modules the unused-method check reads, and under `ONLY`, where that
+check is skipped, the selected ones. It needs a `JAVA_VERSION` of 24 or later
+too, under `ONLY` as well, where that is checked only after the Maven run. A
+module with sources but no compiled class is not checked, and `make lint` says
+so. A symbolic link to a directory at `target/classes` or below it fails this
+check as well.
+
+Accepted limits:
+
+- An annotation with `SOURCE` retention is in no class file. NullAway reads the
+  source, so a dependency's container of that retention named `NullUnmarked` or
+  `Initializer` still gets past every gate.
+- Test classes are not read. SpotBugs and JaCoCo do not check them, and NullAway
+  may be suppressed there.
+- A class that an annotation processor generated, or that a plugin unpacked into
+  `target/classes`, is read like the project's own. Its remedy is in the
+  processor's or the plugin's configuration.
+- A name that Checkstyle checks in the source is not reported here: a
+  `*Generated*`, `NullUnmarked` or `Initializer` that is no container, and a
+  `*SuppressFBWarnings` with an array or without a `value`. In code Checkstyle
+  does not read, such as what Lombok generates with its `lombok.Generated`, the
+  tools still honour them.
+- A suppression that a dependency carries itself is not reported: one on its
+  `package-info` for a package the project shares with it, which silences
+  SpotBugs and NullAway in that package, and one on its method where the
+  compiler copies it onto a bridge method of a project class. The project's
+  source shows neither, and devkit does not vet the dependency graph.
+- As for the unused-method check, only `target/classes` is read.
 
 ## Parent POM
 
@@ -2382,12 +2452,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `.mvn/maven.config` or project property that sets one of the two JaCoCo
   properties is left to review.
 - The execution `unused-methods` of maven-dependency-plugin (goal
-  `build-classpath`, which `make lint` runs for the unused-method check) is
-  pinned as a whole, so no `-D`, `.mvn/maven.config` entry, project property or
-  plugin-level `<configuration>` changes the classpath file it writes; a module
-  changes it only by redeclaring that execution, which review sees. A project's
-  own use of the plugin keeps its configuration, and gets the parent's version
-  where it names none.
+  `build-classpath`, which `make lint` runs for the unused-method check, and
+  whose file also tells the tool-named annotations check which modules there
+  are) is pinned as a whole, so no `-D`, `.mvn/maven.config` entry, project
+  property or plugin-level `<configuration>` changes the classpath file it
+  writes; a module changes it only by redeclaring that execution, which review
+  sees. A project's own use of the plugin keeps its configuration, and gets the
+  parent's version where it names none.
 - Accepted: overrides the pins leave open.
   - These stay properties, set from any route: `error-prone.extra.args`,
     which can switch Error Prone and NullAway off through any route;

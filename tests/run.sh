@@ -517,9 +517,9 @@
 #          flow-server jar in ~/.m2 after the fixtures ran, the committed
 #          checksums listing it (its SHA-256 verified;
 #          tests/vaadin_dev_keys.py), and that check to fail on a mistyped one.
-#          Without Maven, scripts/java/UnusedMethods.java must pass
-#          javac --release 24 -Xlint:all -Werror, print exactly expected.txt
-#          on the two modules and the stub jar of
+#          Without Maven, every Java program of scripts/java must pass
+#          javac --release 24 -Xlint:all -Werror, and UnusedMethods.java print
+#          exactly expected.txt on the two modules and the stub jar of
 #          tests/fixtures/unused-methods, fail, naming the culprit, on each
 #          input it rejects (among them a class under META-INF/versions, three
 #          broken class files and a NUL in the classpath file), and succeed
@@ -537,6 +537,19 @@
 #          list, pass on a module with <skipMain>true</skipMain> saying it is
 #          not checked, and fail on a malformed devkit.toml entry before
 #          Maven starts.
+#          scripts/java/ToolNamedAnnotations.java must print exactly the
+#          expected.txt of tests/fixtures/tool-named-annotations on its
+#          module and stub jar, each line of which tool_named_annotations.py
+#          must accept, fail, naming the class file, on one with a broken
+#          annotation descriptor, on a directory named like a class file, on
+#          a link to a missing one and, naming the link, on a link to a
+#          directory as target/classes or below it (UnusedMethods.java too, for
+#          the first), read a module whose target or a class file is a link,
+#          and add nothing for a module without classes.
+#          make lint ONLY=app, on a module whose class extends a library class
+#          that declares a member annotation named SuppressWarnings and uses it,
+#          and uses a library repeatable twice with its container named
+#          NullUnmarked, must fail on both, naming each, and pass without them.
 #          audit runs only without an NVD key, where it must refuse to
 #          start, and help:effective-pom with a key set must name the key's
 #          variable and the threshold 0, and hold no key, key element or
@@ -2360,8 +2373,9 @@ pmd_recipe_keeps() {
 # make lint on PMD's ConstructorCallsOverridableMethod, until app's own pmd-ruleset.xml references
 # app/target/devkit/pmd-ruleset.xml, as MODULES lists the module, and excludes the rule: lint and
 # lint ONLY=app then pass, with app's pmd.extraAssertMethodNames, which only app's pom names,
-# reaching the test that checks through a helper. ONLY=app reads core from the local repository
-# out_of_reactor installed it into, so this runs after it.
+# reaching the test that checks through a helper, and the tool-named annotations check reading app
+# alone. ONLY=app reads core from the local repository out_of_reactor installed it into, so this
+# runs after it.
 pmd_module_recipe() {
   local dir=$work/pmd-module-recipe app=$work/pmd-module-recipe/app
   local srcdir=$app/src/main/java/devkit/fixture/app testdir=$app/src/test/java/devkit/fixture/app
@@ -2423,8 +2437,89 @@ JAVA
     pmd_without "$app" ConstructorCallsOverridableMethod app/target/devkit/pmd-ruleset.xml &&
     make_says pass "$dir" lint "Lint checks completed." && rm "$app/target/devkit/classpath" &&
     ONLY=app MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o" \
-      make_says pass "$dir" lint "Lint checks completed." "Skipping the unused-method check: it needs every module and does not run under ONLY." &&
+      make_says pass "$dir" lint "Lint checks completed." "Skipping the unused-method check: it needs every module and does not run under ONLY." \
+      "Tool-named annotations: none. Modules read: app." &&
     [[ ! -e $app/target/devkit/classpath ]]
+}
+
+# tool_named_lint: in java-multimodule, with app depending on a small library jar installed into a scratch repository, make
+# lint ONLY=app passes, naming the tool-named annotations check's pass line with app alone; then a class of app that extends
+# a library class declaring a member annotation SuppressWarnings, and uses it, and uses a library repeatable twice, whose
+# container is named NullUnmarked, fails it with an ERROR line for each, all the other gates passing. Like
+# pmd_module_recipe it runs after out_of_reactor, whose repository holds core.
+tool_named_lint() {
+  local dir=$work/tool-named-lint lib=$work/tool-named-lib javac bin src=$work/tool-named-lib/src
+  local -x MAVEN_ARGS="-Dmaven.repo.local=$work/m2 -Dmaven.repo.local.tail=$HOME/.m2/repository -o"
+  javac=$(launcher_javac) bin=${javac%/*}
+  rm -rf "$lib" && mkdir -p "$src/lib" "$lib/classes" || return
+  cat >"$src/lib/Base.java" <<'JAVA'
+package lib;
+
+/** Declares a member annotation named SuppressWarnings, which its subclasses inherit. */
+public class Base {
+
+    /** Marks nothing. */
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    public @interface SuppressWarnings {
+        /** The names. @return them */
+        String[] value() default {};
+    }
+}
+JAVA
+  cat >"$src/lib/Unmark.java" <<'JAVA'
+package lib;
+
+/** Repeatable; two of it on one place are written as a NullUnmarked. */
+@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+@java.lang.annotation.Repeatable(NullUnmarked.class)
+public @interface Unmark {
+}
+JAVA
+  cat >"$src/lib/NullUnmarked.java" <<'JAVA'
+package lib;
+
+/** The container of Unmark, named like NullAway's annotation. */
+@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+public @interface NullUnmarked {
+
+    /** The repeated annotations. @return them */
+    Unmark[] value();
+}
+JAVA
+  "$javac" -proc:none -d "$lib/classes" "$src"/lib/*.java && "$bin/jar" --create --file "$lib/lib.jar" -C "$lib/classes" . &&
+    "$("$root/scripts/lib/pinned_maven.sh")" -B -q install:install-file -Dfile="$lib/lib.jar" -DgroupId=devkit.fixture.other \
+      -DartifactId=tool-named-lib -Dversion=1.0 -Dpackaging=jar &&
+    setup "$root/tests/fixtures/java-multimodule" "$dir" && depend_on "$dir" tool-named-lib &&
+    ONLY=app make_says pass "$dir" lint "Lint checks completed." "Tool-named annotations: none. Modules read: app." || return
+  cat >"$dir/app/src/main/java/devkit/fixture/app/Tagged.java" <<'JAVA'
+package devkit.fixture.app;
+
+import lib.Base;
+import lib.Unmark;
+
+/** Uses what its library's annotations are named. */
+public final class Tagged extends Base {
+
+    private final int[] numbers = { 1 };
+
+    /** Returns the numbers, which SpotBugs reports as exposed without the suppression. @return them */
+    @SuppressWarnings("EI_EXPOSE_REP")
+    public int[] numbers() {
+        return numbers;
+    }
+
+    /** Returns one. @return one */
+    @Unmark
+    @Unmark
+    public int one() {
+        return 1;
+    }
+}
+JAVA
+  # shellcheck disable=SC2016 # the messages hold a literal $
+  ONLY=app make_says fail "$dir" lint \
+    'ERROR: method devkit.fixture.app.Tagged#numbers() carries lib.Base$SuppressWarnings: SpotBugs honours an annotation of that name as its own suppression' \
+    'ERROR: method devkit.fixture.app.Tagged#one() carries lib.NullUnmarked, the container javac writes for the repeated @lib.Unmark: NullAway honours an annotation of that name'
 }
 
 # package_info_passes DIR: make test passes in DIR, whose only main source is package-info.java, and compiled it
@@ -3690,8 +3785,10 @@ negatives() {
     MC_OVERRIDABLE_METHOD_CALL_IN_CONSTRUCTOR "" ConstructorCallsOverridableMethod 'devkit.fixture.Greeter#greet(java.lang.String)'
   check "java-monolith: the module's own pmd-ruleset.xml keeps PMD's other rules and pmd.extraAssertMethodNames in force" \
     pmd_recipe_keeps
-  check "java-multimodule: a module's own pmd-ruleset.xml referencing <module dir>/target/devkit/pmd-ruleset.xml drops a PMD rule from make lint and make lint ONLY=app, keeping the module's pmd.extraAssertMethodNames" \
+  check "java-multimodule: a module's own pmd-ruleset.xml referencing <module dir>/target/devkit/pmd-ruleset.xml drops a PMD rule from make lint and make lint ONLY=app, keeping the module's pmd.extraAssertMethodNames, and the tool-named annotations check reading app alone" \
     pmd_module_recipe
+  check "java-multimodule: the tool-named annotations check in make lint ONLY=app passes with a library jar on app's class path, and fails, naming each, on a class of app that uses an inherited member annotation SuppressWarnings of the library and its repeatable annotation twice, the container being named NullUnmarked, the other gates passing" \
+    tool_named_lint
   check "java-monolith: a constructor handing this out to a static list fails make lint, which SpotBugs does not report, until the module appends -Xlint:-this-escape" \
     javac_lint this-escape 's/^import edu/import java.util.ArrayList;\nimport java.util.List;\n\nimport edu/; s/^public final class Greeter {/public class Greeter {\n\n    private static final List<Object> SEEN = new ArrayList<>();\n\n    \/** Registers itself on construction. *\/\n    public Greeter() {\n        SEEN.add(this);\n    }/' \
     "" this-escape-handed
@@ -5329,10 +5426,10 @@ unused_methods_base() {
     touch "$base.done"
 }
 
-# unused_methods_compiles: javac --release 24 -Xlint:all -Werror accepts the program
+# unused_methods_compiles: javac --release 24 -Xlint:all -Werror accepts every Java program of scripts/java
 unused_methods_compiles() {
   mkdir -p "$work/unused-methods/program" &&
-    "$(launcher_javac)" --release 24 -Xlint:all -Werror -d "$work/unused-methods/program" "$root/scripts/java/UnusedMethods.java"
+    "$(launcher_javac)" --release 24 -Xlint:all -Werror -d "$work/unused-methods/program" "$root"/scripts/java/*.java
 }
 
 # unused_methods_corpus: the program's output on the corpus is exactly expected.txt, with nothing on stderr, and
@@ -5380,6 +5477,7 @@ unused_methods_reject() {
   case $name in
     multi-release) mkdir -p "$dir/app/target/classes/META-INF/versions/9/app" &&
       cp "$dir/app/target/classes/app/Main.class" "$dir/app/target/classes/META-INF/versions/9/app/" ;;
+    directory) mkdir "$dir/app/target/classes/app/Dir.class" ;;
     broken-method-name) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" unusedInApp ;;
     broken-call) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" crossModule ;;
     invalid-path) printf 'a\0b\n' >"$dir/app/target/devkit/classpath" ;;
@@ -5449,7 +5547,7 @@ dependency_classpath_pinned() {
 
 # unused_methods_modules CASE: make lint, on a copy of a fixture changed as CASE says,
 #   unlisted: java-multimodule with MODULES listing only core reads app too (a method added to app fails it, naming it;
-#     the fixture's own entries pass it, naming both modules)
+#     the fixture's own entries pass it, both checks naming both modules)
 #   skipmain: a java-multimodule app that sets <skipMain>true</skipMain> for the compiler (its test, which needs its
 #     classes, and the Parity entry, now stale, are dropped) passes, saying the module is not checked
 #   prepared: a java-monolith devkit.toml with a malformed entry fails before Maven starts: nothing is compiled
@@ -5461,14 +5559,16 @@ unused_methods_modules() {
   case $1 in
     unlisted)
       sed_into "$dir/Makefile" 's/^MODULES  *:= core app/MODULES      := core/' &&
-        make_says pass "$dir" lint "Lint checks completed." "Modules read: core, app." &&
+        make_says pass "$dir" lint "Lint checks completed." "accepted in devkit.toml. Modules read: core, app." \
+          "Tool-named annotations: none. Modules read: core, app." &&
         sed_into "$dir/app/src/main/java/devkit/fixture/app/Parity.java" '$s|^}$|\n    /** Returns twice {@code number}. */\n    public int twice(final int number) {\n        return number * 2;\n    }\n}|' &&
         make_says fail "$dir" lint "ERROR: no production code calls devkit.fixture.app.Parity#twice(int)" ;;
     skipmain)
       sed_into "$dir/app/pom.xml" 's|</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><skipMain>true</skipMain></configuration></plugin></plugins></build>\n&|' &&
         rm "$dir/app/src/test/java/devkit/fixture/app/ParityTest.java" &&
         sed_into "$dir/devkit.toml" '/^\[\[java.unused-methods.accepted\]\]$/{N;N;/Parity#of/d}' &&
-        make_says pass "$dir" lint "Not checked: module app has sources but no compiled class (<skipMain>?)." "Modules read: core." ;;
+        make_says pass "$dir" lint "Not checked for unused methods: module app has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." \
+          "accepted in devkit.toml. Modules read: core." ;;
     prepared)
       unused_accepted "$dir" 'devkit.fixture.Greeter#nowhere' &&
         make_says fail "$dir" lint "needs a method in the form" && [[ ! -e $dir/target/classes ]] ;;
@@ -5585,6 +5685,107 @@ unused_methods_without_classes() {
     unused_methods_module "$dir/none" && unused_methods_is '' "$dir/none"
 }
 
+# tool_named_run MODULE...: scripts/java/ToolNamedAnnotations.java from source, under a C locale
+tool_named_run() {
+  LC_ALL=C "$(unused_methods_java)" "$root/scripts/java/ToolNamedAnnotations.java" "$@"
+}
+
+# tool_named_base: once per run, in $work/tool-named/base, the corpus of tests/fixtures/tool-named-annotations: the stub
+# library in a jar, and the module compiled into target/classes, its module-info compiled apart against the jar.
+tool_named_base() {
+  local fixture=$root/tests/fixtures/tool-named-annotations base=$work/tool-named/base javac bin
+  javac=$(launcher_javac) bin=${javac%/*}
+  [[ ! -e $base.done ]] || return 0
+  rm -rf "$base" && mkdir -p "$base/stub-classes" "$base/module/target/classes" &&
+    find "$fixture/stub" -name '*.java' -print0 | xargs -0 "$javac" -proc:none -encoding UTF-8 -d "$base/stub-classes" &&
+    "$bin/jar" --create --file "$base/stub.jar" -C "$base/stub-classes" . &&
+    find "$fixture/module/src" -name '*.java' -print0 |
+    xargs -0 "$javac" -proc:none -encoding UTF-8 -cp "$base/stub.jar" -d "$base/module/target/classes" &&
+    "$javac" -proc:none -encoding UTF-8 --module-path "$base/stub.jar" -d "$base/module/target/classes" "$fixture/module/module-info.java" &&
+    touch "$base.done"
+}
+
+# tool_named_is EXPECTED MODULE...: the program exits 0 on the MODULEs, prints exactly the file EXPECTED and nothing on stderr
+tool_named_is() {
+  local expected=$1 dir=$work/tool-named rc=0
+  shift
+  mkdir -p "$dir" && { tool_named_run "$@" >"$dir/actual" 2>"$dir/stderr" || rc=$?; }
+  [[ $rc == 0 && ! -s $dir/stderr ]] || { printf 'exit %s, stderr:\n' "$rc"; cat "$dir/stderr"; return 1; }
+  diff -u "$expected" "$dir/actual"
+}
+
+# tool_named_corpus: the program's output on the corpus is exactly expected.txt, and tool_named_annotations.py, which
+# reads that output in make lint, accepts every line of it
+tool_named_corpus() {
+  local expected=$root/tests/fixtures/tool-named-annotations/expected.txt
+  tool_named_base && tool_named_is "$expected" "$work/tool-named/base/module" || return
+  python3 -I -B -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import java_program
+from tool_named_annotations import error_line
+bad = []
+with open(sys.argv[2], encoding="utf-8") as f:
+    for line in f.read().splitlines():
+        try:
+            error_line(line)
+        except java_program.Failure:
+            bad.append(line)
+sys.exit(f"tool_named_annotations.py rejects: {bad}" if bad else 0)' "$root/scripts/java" "$expected"
+}
+
+# tool_named_fails RUN MODULE TEXT: the command RUN on MODULE exits 1, prints nothing on stdout and one ERROR line, which
+# starts with TEXT and names no exception, on stderr
+tool_named_fails() {
+  local run=$1 module=$2 out err rc=0
+  out=$("$run" "$module" 2>"$module.stderr") || rc=$?
+  err=$(<"$module.stderr")
+  [[ $rc == 1 && -z $out && $err == "ERROR: $3"* && $err != *$'\n'* && $err != *Exception* ]] || {
+    printf 'exit %s, stdout [%s], stderr:\n%s\n' "$rc" "$out" "$err"
+    return 1
+  }
+}
+
+# tool_named_reject: a class file whose annotation descriptor is no UTF-8, a directory named like a class file and a link
+# to a class file that does not exist each fail the program with one ERROR line naming it
+tool_named_reject() {
+  local dir=$work/tool-named/reject module=$work/tool-named/reject/module
+  local classes=$module/target/classes text='cannot read the class file '
+  tool_named_base && rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
+    unused_methods_corrupt "$classes/Bare.class" 'Lshared/SuppressWarnings;' &&
+    tool_named_fails tool_named_run "$module" "$text$classes/Bare.class: " || return
+  rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" && mkdir "$classes/Dir.class" &&
+    tool_named_fails tool_named_run "$module" "$text$classes/Dir.class: " &&
+    rmdir "$classes/Dir.class" && ln -s "$dir/nowhere" "$classes/Gone.class" &&
+    tool_named_fails tool_named_run "$module" "$text$classes/Gone.class: it is missing or not readable"
+}
+
+# tool_named_links: on a copy of the corpus module, target/classes as a link to a directory, and a package directory
+# below it as a link, each fail the program with one ERROR line naming the link, UnusedMethods.java too for the first;
+# target itself and a class file as links give exactly expected.txt
+tool_named_links() {
+  local dir=$work/tool-named/links module=$work/tool-named/links/module text=' is a symbolic link to a directory'
+  tool_named_base && rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
+    mv "$module/target/classes" "$module/target/real" && ln -s "$module/target/real" "$module/target/classes" &&
+    tool_named_fails tool_named_run "$module" "$module/target/classes$text" &&
+    mkdir -p "$module/target/devkit" && : >"$module/target/devkit/classpath" &&
+    tool_named_fails unused_methods_run "$module" "$module/target/classes$text" || return
+  rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
+    mv "$module/target/classes/shared" "$module/target/real" && ln -s "$module/target/real" "$module/target/classes/shared" &&
+    tool_named_fails tool_named_run "$module" "$module/target/classes/shared$text" || return
+  rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
+    mv "$module/target" "$dir/real" && ln -s "$dir/real" "$module/target" &&
+    mv "$module/target/classes/Bare.class" "$dir/" && ln -s "$dir/Bare.class" "$module/target/classes/Bare.class" &&
+    tool_named_is "$root/tests/fixtures/tool-named-annotations/expected.txt" "$module"
+}
+
+# tool_named_edges: a module without target/classes adds nothing, alone and beside the corpus module
+tool_named_edges() {
+  local dir=$work/tool-named/edges
+  tool_named_base && rm -rf "$dir" && mkdir -p "$dir/none" && : >"$dir/empty" &&
+    tool_named_is "$dir/empty" "$dir/none" &&
+    tool_named_is "$root/tests/fixtures/tool-named-annotations/expected.txt" "$dir/none" "$work/tool-named/base/module"
+}
+
 java_part() {
   prepare
   publish
@@ -5656,12 +5857,14 @@ java_part() {
     gate_properties_current
   check "parent: the gate properties check rejects a stale copy, naming the missing row and the regeneration command" \
     gate_properties_stale
-  check "unused methods: javac -Xlint:all -Werror accepts scripts/java/UnusedMethods.java" \
+  check "unused methods and tool-named annotations: javac -Xlint:all -Werror accepts every scripts/java/*.java" \
     unused_methods_compiles
   check "unused methods: on a corpus of two modules and a stub jar, the program lists exactly the unused methods of expected.txt, in UTF-8 under a C locale, with a project class winning over a jar's, and unused_methods.py accepts every line" \
     unused_methods_corpus
   check "unused methods: a class under target/classes/META-INF/versions fails, naming its file and the multi-release module" \
     unused_methods_reject multi-release "META-INF/versions/9/app/Main.class" "multi-release"
+  check "unused methods: a directory named like a class file fails, naming it" \
+    unused_methods_reject directory "cannot read the class file" "/app/target/classes/app/Dir.class: "
   check "unused methods: a class file whose method name is no UTF-8, which only reading its methods finds, fails, naming the file" \
     unused_methods_reject broken-method-name "app/Main.class"
   check "unused methods: a class file whose SourceFile is no UTF-8 fails, naming the file" \
@@ -5694,9 +5897,17 @@ java_part() {
     unused_methods_without_classes
   check "unused methods: make lint fails on a method devkit.toml does not accept and on an entry for a method that is not unused, each with its ERROR line, and, from an old target/devkit/classpath, on a pom that redeclares the execution unused-methods with skip, naming the module" \
     unused_methods_lint
+  check "tool-named annotations: on a module and a stub jar, the program lists exactly the findings of expected.txt, and the runner accepts every line" \
+    tool_named_corpus
+  check "tool-named annotations: the program fails, naming the class file, on one whose annotation descriptor is no UTF-8, on a directory named like a class file and on a link to a missing one" \
+    tool_named_reject
+  check "tool-named annotations: a module without target/classes adds nothing, alone and beside a module with findings" \
+    tool_named_edges
+  check "tool-named annotations: a link to a directory as target/classes or below it fails the program, and the unused methods program for the first, naming the link, and target or a class file as a link is read" \
+    tool_named_links
   check "java-monolith: maven-dependency-plugin's build-classpath@unused-methods pins its configuration: make lint passes and writes the same target/devkit/classpath under -D of every pinned parameter and under a plugin-level prefix and skip in the project's pom" \
     dependency_classpath_pinned
-  check "java-multimodule: make lint reads a module MODULES does not list: a method added to app fails it, naming the method, and the fixture's own entries pass it, naming core and app" \
+  check "java-multimodule: make lint reads a module MODULES does not list: a method added to app fails it, naming the method, and the fixture's own entries pass it, naming core and app, and the tool-named annotations check reads both too" \
     unused_methods_modules unlisted
   check "java-multimodule: make lint passes on a module with <skipMain>true</skipMain> for the compiler, saying it is not checked" \
     unused_methods_modules skipmain

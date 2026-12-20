@@ -27,9 +27,10 @@ spotbugs=com.github.spotbugs:spotbugs-maven-plugin pmd=org.apache.maven.plugins:
 goals=(compile test-compile)
 if [[ -z $ONLY ]]; then
     # The unused-method check reads the classpath file of build-classpath, which only this run may have written
-    # (unused_methods.py). The dependency plugin is named with its version too, the one check_frontend_deps.py pins
-    # (DEPENDENCY_GET): a project may manage another for its own use. java/parent/pom.xml pins the configuration of
-    # the execution unused-methods as a whole, so no -D, .mvn/maven.config or pom property changes the file.
+    # (unused_methods.py), and the tool-named annotations check finds the modules by it. The dependency plugin is named
+    # with its version too, the one check_frontend_deps.py pins (DEPENDENCY_GET): a project may manage another for its
+    # own use. java/parent/pom.xml pins the configuration of the execution unused-methods as a whole, so no -D,
+    # .mvn/maven.config or pom property changes the file.
     dependency=$(dependency_plugin "$DEVKIT")
     # shellcheck disable=SC2086 # SELECTED is space-separated module directories
     python3 -I "$DEVKIT/scripts/java/unused_methods.py" --prepare $SELECTED
@@ -41,6 +42,10 @@ fi
 if [[ $FRONTEND_SELECTED == true ]]; then
     python3 -I "$DEVKIT/scripts/java/check_frontend_deps.py" "$FRONTEND_DIR"
 fi
+
+# Needs no classpath file, so unlike the unused-method check it runs under ONLY too, on the selected modules alone.
+# shellcheck disable=SC2086 # one argument per module directory
+python3 -I "$DEVKIT/scripts/java/tool_named_annotations.py" ${ONLY:+--only} "$JAVA_BIN" $SELECTED
 
 if [[ -z $ONLY ]]; then
     # shellcheck disable=SC2086 # one argument per module directory

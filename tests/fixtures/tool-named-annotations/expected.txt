@@ -1,0 +1,33 @@
+JaCoCo	class containers.Containers$Covered	rep.Repeatables$CoverageGenerated	rep.Repeatables$Cov
+JaCoCo	method containers.Containers#<init>(short)	rep.Repeatables$CoverageGenerated	rep.Repeatables$Cov
+JaCoCo	method containers.Containers#coveredMethod()	rep.Repeatables$CoverageGenerated	rep.Repeatables$Cov
+JaCoCo	method containers.Containers#generatedMethod()	rep.Repeatables$GeneratedBy	rep.Repeatables$Gen
+NullAway	class containers.Containers$Unmarked	rep.Repeatables$NullUnmarked	rep.Repeatables$Unmark
+NullAway	class containers.Records	rep.Repeatables$NullUnmarked	rep.Repeatables$Unmark
+NullAway	field containers.Containers#nullAwayField	rep.Repeatables$Initializer	rep.Repeatables$Init
+NullAway	method containers.Containers#<init>(long)	rep.Repeatables$Initializer	rep.Repeatables$Init
+NullAway	method containers.Containers#nullAwayMethod()	rep.Repeatables$NullUnmarked	rep.Repeatables$Unmark
+NullAway	package containers.unmarked	rep.Repeatables$NullUnmarked	rep.Repeatables$Unmark
+NullAway	parameter of method containers.Containers#parameters(int,int,int,int)	rep.Repeatables$NullUnmarked	rep.Repeatables$Unmark
+SpotBugs	class Bare	shared.SuppressWarnings	
+SpotBugs	class containers.Containers	rep.Repeatables$BulkSuppressWarnings	rep.Repeatables$Bulk
+SpotBugs	class inherit.FromClass$Nested	dep.Base$SuppressWarnings	
+SpotBugs	class inherit.FromInterface$Kind	dep.Api$SuppressWarnings	
+SpotBugs	class inherit.FromInterface$Tag	dep.Api$SuppressWarnings	
+SpotBugs	class shared.Uses	shared.SuppressWarnings	
+SpotBugs	field containers.Containers#spotField	rep.Repeatables$BulkSuppressFBWarnings	rep.Repeatables$Fb
+SpotBugs	field inherit.FromClass#field	dep.Base$SuppressWarnings	
+SpotBugs	method containers.Containers#<init>(int)	rep.Repeatables$BulkSuppressFBWarnings	rep.Repeatables$Fb
+SpotBugs	method containers.Containers#mine()	dep.MySuppressWarnings	
+SpotBugs	method containers.Containers#spotMethod()	rep.Repeatables$BulkSuppressWarnings	rep.Repeatables$Bulk
+SpotBugs	method fb.Values#scalarValue()	scalar.SuppressFBWarnings	
+SpotBugs	method inherit.Compare#compareTo(inherit.Compare)	dep.Base$SuppressWarnings	
+SpotBugs	method inherit.FromClass#<init>(int)	dep.Base$SuppressWarnings	
+SpotBugs	method inherit.FromClass#method(int[],java.util.Map$Entry,java.lang.String)	dep.Base$SuppressWarnings	
+SpotBugs	method inherit.FromInterface#method()	dep.Api$SuppressWarnings	
+SpotBugs	method shared.Uses#method()	shared.SuppressWarnings	
+SpotBugs	package containers	rep.Repeatables$BulkSuppressWarnings	rep.Repeatables$Bulk
+SpotBugs	package shared	shared.SuppressWarnings	
+SpotBugs	parameter of method containers.Containers#parameters(int,int,int,int)	rep.Repeatables$BulkSuppressFBWarnings	rep.Repeatables$Fb
+SpotBugs	parameter of method inherit.FromClass#method(int[],java.util.Map$Entry,java.lang.String)	dep.Base$SuppressWarnings	
+SpotBugs	record component containers.Records#x	rep.Repeatables$CompSuppressWarnings	rep.Repeatables$Comp

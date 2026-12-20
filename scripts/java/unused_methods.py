@@ -18,37 +18,25 @@ Every failure is an ERROR line on stderr, and listed methods and stale entries a
 (2 on wrong usage).
 """
 
-import os
 import re
-import shutil
-import signal
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
 from typing import Any
 
+# The sibling is found under -I, -P and PYTHONSAFEPATH too, which keep the script directory off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import java_program
+from java_program import Failure
 
-class Failure(Exception):
-    """A check that failed; its message is the ERROR line."""
-
-
-HERE: Path = Path(__file__).resolve().parent
-FINDER: Path = HERE / "UnusedMethods.java"
-# Upper bound for one run of the finder.
-TIMEOUT = 300
-MIN_JAVA = 24
+FINDER = "UnusedMethods.java"
+CHECK = "the unused methods check"
+FINDER_NAME = "the unused methods finder"
 # One type is a name with array brackets; a method is Class#name(types), erased, without spaces.
 TYPE = r"[^\s#(),\[\]]+(?:\[\])*"
 METHOD = re.compile(rf"[^\s#(),\[\]]+#[^\s#(),\[\]]+\((?:{TYPE}(?:,{TYPE})*)?\)")
 FORM = "pkg.Class$Nested#method(java.lang.String,int[]): erased types, separated by commas without spaces"
 ENTRY = "[[java.unused-methods.accepted]]"
-# The variables the finder's JVM must not read: a class path, an alternate VM, and the five JVM option variables
-# (jvm_option_vars of scripts/lib/forced_args.sh; tests/unused_methods_test.sh derives the list from there).
-DROPPED_ENV = {
-    "CLASSPATH", "JDK_ALTERNATE_VM",
-    "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "OPENJ9_JAVA_OPTIONS", "IBM_JAVA_OPTIONS",
-}
 
 
 def accepted_methods() -> set[str]:
@@ -91,119 +79,35 @@ def accepted_methods() -> set[str]:
     return accepted
 
 
-def check_version() -> None:
-    """Fail unless JAVA_VERSION is a major version the finder supports."""
-    version = os.environ.get("JAVA_VERSION", "")
-    # The parent's enforcer holds Maven's JVM to exactly JAVA_VERSION, which says nothing of JAVA: a mavenrc that
-    # sets JAVA_HOME makes it another java, and an older one fails in the finder. So java is not asked.
-    if not re.fullmatch(r"[0-9]+", version):
-        raise Failure(f"JAVA_VERSION must be a JDK major version such as 25, got {version!r}.")
-    if int(version) < MIN_JAVA:
-        raise Failure(
-            f"the unused methods check needs JAVA_VERSION {MIN_JAVA} or later, not {version}: "
-            "it reads class files with java.lang.classfile, which JDK 24 added."
-        )
-
-
-def classpath_file(module: str) -> Path:
-    return Path(module) / "target" / "devkit" / "classpath"
-
-
-def unreadable(exc: OSError) -> None:
-    raise Failure(f"cannot read the directory {exc.filename}: {exc.strerror}")
-
-
-def listed_modules() -> list[str]:
-    """The modules below the project root with a target/devkit/classpath file, sorted, "." for the root.
-
-    The walk skips node_modules, .git, a target directory (its classpath file is looked at directly), and a
-    directory that holds a .git entry of its own: a nested checkout or git worktree, whose files are another
-    project's. It follows no symbolic link, and passes over a directory it cannot read (a database volume, say):
-    Maven, run by the same user, could not read a module there either.
-    """
-    found = []
-    for directory, subdirs, _ in os.walk("."):
-        if "target" in subdirs and classpath_file(directory).is_file():
-            found.append(os.path.relpath(directory))
-        subdirs[:] = [name for name in subdirs if name not in {"node_modules", ".git", "target"}
-                      and not os.path.lexists(os.path.join(directory, name, ".git"))]
-    return sorted(found)
-
-
-def all_modules(given: list[str]) -> list[str]:
-    """The given modules in their order, then the other listed ones; each directory once, by real path."""
-    modules, seen = [], set()
-    for module in [*given, *listed_modules()]:
-        if (real := os.path.realpath(module)) not in seen:
-            seen.add(real)
-            modules.append(module)
-    return modules
-
-
 def prepare(modules: list[str]) -> None:
     """Delete the class path files of the modules and of every listed one."""
     accepted_methods()
-    check_version()
-    for module in all_modules(modules):
+    java_program.check_version(CHECK)
+    for module in java_program.all_modules(modules):
         try:
-            classpath_file(module).unlink(missing_ok=True)
+            java_program.classpath_file(module).unlink(missing_ok=True)
         except OSError as exc:
-            raise Failure(f"cannot delete {classpath_file(module)}: {exc.strerror}") from exc
-
-
-def has_file(directory: str, suffix: str, not_this: tuple[str, str]) -> bool:
-    """Whether a file with the suffix, other than the two named, lies under the directory."""
-    return os.path.isdir(directory) and any(
-        name.endswith(suffix) and name not in not_this for _, _, names in os.walk(directory, onerror=unreadable) for name in names
-    )
+            raise Failure(f"cannot delete {java_program.classpath_file(module)}: {exc.strerror}") from exc
 
 
 def check_inputs(java: str, modules: list[str]) -> str:
     """The absolute java command, once JAVA_VERSION and the modules' class path files pass."""
-    check_version()
+    java_program.check_version(CHECK)
     for module in modules:
-        if not classpath_file(module).is_file():
+        if not java_program.classpath_file(module).is_file():
             raise Failure(
                 f"module {module} has no target/devkit/classpath; the Maven run before this check writes it "
                 "through the execution unused-methods of maven-dependency-plugin. Maven does not build the module, "
                 "or its pom redeclares this execution or sets another build directory."
             )
-    # The finder runs elsewhere, so a path relative to this directory must be made absolute here.
-    if (found := shutil.which(java)) is None:
-        raise Failure(f"cannot find the java command {java!r}.")
-    return os.path.abspath(found)
+    return java_program.java_command(java)
 
 
 def find_unused(java: str, modules: list[str]) -> set[str]:
-    """The methods the finder lists for the modules, run in a process group of its own that a timeout kills whole."""
-    command = [java, str(FINDER), *(os.path.abspath(module) for module in modules)]
-    env = {name: value for name, value in os.environ.items() if name not in DROPPED_ENV}
-    try:
-        # cwd is devkit's scripts/java, never the project's: the launcher's default class path is the working directory.
-        process = subprocess.Popen(
-            command, cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-    except OSError as exc:
-        raise Failure(f"cannot run {java}: {exc}") from exc
-    try:
-        out, err = process.communicate(timeout=TIMEOUT)
-    except subprocess.TimeoutExpired as exc:
-        raise Failure(f"the unused methods finder did not finish within {TIMEOUT} seconds; it was killed.") from exc
-    finally:
-        if process.returncode is None:  # timed out, or interrupted
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-    if process.returncode != 0:
-        said = err.decode("utf-8", "replace").strip().replace("\n", "\n    ") or "nothing"
-        raise Failure(f"the unused methods finder failed (exit {process.returncode}). It reported:\n    {said}")
-    try:
-        text = out.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise Failure(f"the unused methods finder printed output that is not UTF-8: {exc}") from exc
-    lines = text.removesuffix("\n").split("\n") if text else []
+    """The methods the finder lists for the modules."""
+    lines = java_program.run(java, FINDER, modules, FINDER_NAME)
     if (bad := next((line for line in lines if not METHOD.fullmatch(line)), None)) is not None:  # a blank line is one
-        raise Failure(f"the unused methods finder printed a line that is not a method: {bad!r}")
+        raise Failure(f"{FINDER_NAME} printed a line that is not a method: {bad!r}")
     return set(lines)
 
 
@@ -218,13 +122,8 @@ def main() -> None:
             return
         accepted = accepted_methods()
         java = check_inputs(args[0], args[1:])
-        modules = all_modules(args[1:])
-        compiled = []
-        for module in modules:
-            if has_file(f"{module}/target/classes", ".class", ("package-info.class", "module-info.class")):
-                compiled.append(module)
-            elif has_file(f"{module}/src/main/java", ".java", ("package-info.java", "module-info.java")):
-                print(f"Not checked: module {module} has sources but no compiled class (<skipMain>?).", flush=True)
+        modules = java_program.all_modules(args[1:])
+        compiled = java_program.compiled_modules(modules, "unused methods", ("package-info", "module-info"))
         found = find_unused(java, modules)
     except Failure as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -234,7 +133,7 @@ def main() -> None:
         remedies = [f"delete each method with the tests that only call it, or accept it with a {ENTRY} entry (method, reason) "
                     'in devkit.toml; a method only listed methods call is listed too (.devkit/docs/contract.md, "Unused methods")'] if new else []
         remedies += ["remove the stale entries from devkit.toml"] if stale else []
-        print("\n".join([f"ERROR: no production code calls {method}" for method in new]
+        print("\n".join([f"ERROR: no production code calls {java_program.printable(method)}" for method in new]
                         + [f"ERROR: stale {ENTRY} entry, not an unused method: {method}" for method in stale]), file=sys.stderr)
         print(f"To fix: {'; '.join(remedies)}.", file=sys.stderr)
         sys.exit(1)

@@ -212,14 +212,17 @@
              declaration by its name. Known limits: an annotation a tool honours under a name no
              rule lists gets past them (one NullAway reads by its qualified name: #382; see the
              record of @Contract below MatchXpath.Initializer).
-             Accepted: javac writes a repeated annotation to the class file as its container, so a
-             dependency's repeatable annotation whose container is named after a tool gets past the
-             rule for that name, which reads the name the source writes (measured for NullUnmarked,
-             #375: NullAway went silent). It takes an annotation type built for it in a dependency:
-             the project's sources cannot declare one (ToolNamedAnnotation), Checkstyle reads only
-             those, and devkit does not vet the project's dependency graph (docs/contract.md). A
-             check over the compiled class files would see a container of CLASS or RUNTIME
-             retention (#372). -->
+             javac applies a repeated annotation as its container, whose name these rules do not see,
+             as they read the name the source writes. The project's sources cannot declare one named
+             after a tool (ToolNamedAnnotation); a dependency's is reported in the class files of
+             the main sources by scripts/java/ToolNamedAnnotations.java, which make lint runs.
+             Accepted: a container of SOURCE retention, which no class file holds (measured for
+             NullUnmarked and Initializer, #468: NullAway went silent), and one in test sources,
+             which that check does not read; SpotBugs and JaCoCo do not check those either, and
+             NullAway may be suppressed there. So is a dependency's package-info.class for a package
+             the project shares with it: a *SuppressWarnings or NullUnmarked on it silenced SpotBugs
+             or NullAway in the project's classes there (measured, #468). devkit does not vet the
+             project's dependency graph (docs/contract.md). -->
         <!-- PMD.UnusedImports is the name UnnecessaryImport had before PMD 7, and
              PMD.DuplicatedCode names CPD's duplication finding -->
         <module name="MatchXpath">
@@ -268,7 +271,10 @@
              bug-type names only, as string literals: an underscore in the name, and the
              categories and the abbreviation that have one excluded in any case, as SpotBugs
              compares those ignoring case. SpotBugs still matches them as prefixes, so the name
-             has to be the full type to suppress just that one. -->
+             has to be the full type to suppress just that one. A dependency's annotation of this
+             name whose value is a single String passes here, but SpotBugs, which expects an array,
+             suppresses every finding for it (measured, #468): ToolNamedAnnotations.java reports it
+             in the class file. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.SuppressFbWarningsPattern" />
             <property name="query"
@@ -282,16 +288,14 @@
              silences every detector. IllegalImport.SpotBugsSuppressWarnings bans the import; this
              rule reports the qualified use, with a comment or a line break inside the name as well,
              the suffixed names, and a source placed in edu.umd.cs.findbugs.annotations, where the
-             simple name means SpotBugs' own without an import. Known limit, tracked in #372: a
-             dependency's SuppressWarnings reached by its simple name without an import (a member
-             type inherited from a dependency's class or interface, or a class of the source's own
-             package) gets past it, as Checkstyle does not resolve types. Its value is checked for
-             its form only: SuppressWarningsLiteral reports it empty, bare or not a literal, but a
-             category or a prefix of bug types ("SECURITY", "D") silences a family of detectors. A
-             wildcard import cannot bring one in: java.lang's is imported on demand too, so the name
-             would not compile. Accepted, unmeasured: one qualified as java.lang while a
-             dependency's type named java obscures the package, which takes a type built for it in a
-             dependency, as the route the TreeWalker comment accepts does. Measured (#329): SpotBugs
+             simple name means SpotBugs' own without an import. A dependency's SuppressWarnings
+             reached by its simple name without an import (a member type inherited from a
+             dependency's class or interface, or a class of the source's own package) reads as
+             java.lang's here, as Checkstyle does not resolve types: ToolNamedAnnotations.java
+             reports it in the class file, where java.lang's, of SOURCE retention, never stands. It
+             would also report one qualified as java.lang while a dependency's type named java
+             obscures the package (unmeasured). A wildcard import cannot bring one in: java.lang's is
+             imported on demand too, so the name would not compile. Measured (#329): SpotBugs
              honoured a dependency's NoSuppressFBWarnings, MySuppressWarnings and SuppressWarnings
              with a bug type, and the SuppressWarnings also with "". -->
         <module name="MatchXpath">
@@ -317,8 +321,8 @@
              project-declared one (ToolNamedAnnotation bans declaring one), a dependency's and
              NullAway's own each silenced NullAway's field-initialization error. A method
              overriding a dependency's method that carries one is an initializer too, with no
-             annotation in the source (measured, #373): accepted with the dependency's repeatable
-             containers above, as devkit does not vet the dependency graph. -->
+             annotation in the source or the class file (measured, #373): accepted, as devkit does
+             not vet the dependency graph. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.Initializer" />
             <property name="query"
@@ -354,7 +358,8 @@
              annotation, so declaring one is banned. So is declaring NullUnmarked or Initializer,
              which NullAway reads by their simple name on the source's symbols, where javac puts a
              repeated annotation's container; measured for NullUnmarked (#375): a project-declared
-             container silenced NullAway. -->
+             container silenced NullAway. ToolNamedAnnotations.java reports the containers with
+             these names that a dependency declares: change the names in both together. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.ToolNamedAnnotation" />
             <property name="query"

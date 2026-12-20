@@ -48,7 +48,7 @@ check-java: ## Verify checkstyle-project.xml, FRONTEND_DIR, Python >= 3.11, the 
 install: check ## make check, then mvn clean install -DskipTests
 	@"$(DEVKIT)/scripts/java/install.sh"
 
-lint: ## Run lint-repo, then the quality-gate plugins, the frontend pin check and the unused-method check
+lint: ## Run lint-repo, then the quality-gate plugins, the frontend pin check, the tool-named annotation check and the unused-method check
 	@"$(DEVKIT)/scripts/java/lint.sh"
 
 format: ## Run format-md, then format Java sources with spotless

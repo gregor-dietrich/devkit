@@ -624,6 +624,30 @@ rules. With the bump:
 - A few failures take another remedy than an entry, such as two modules that
   hold a class of the same name; that section lists them.
 
+`make lint` now also reads the compiled main classes for annotations that
+SpotBugs, NullAway or JaCoCo honours by name and Checkstyle cannot see: a
+dependency's `SuppressWarnings` that the source reaches as plain
+`@SuppressWarnings`, a dependency's `SuppressFBWarnings` whose `value` is not an
+array, and a repeated annotation whose container is named after a tool. The
+contract's
+[Tool-named annotations](docs/contract.md#tool-named-annotations) section has
+the rules. With the bump:
+
+- A reported annotation is removed, or a repeated one used only once; in a
+  class an annotation processor generated, through the processor's
+  configuration. A single SpotBugs finding is suppressed with SpotBugs' own
+  `@SuppressFBWarnings` and its bug type.
+- A project that exempts a `*SuppressWarnings` annotation, or a
+  `*SuppressFBWarnings` whose `value` is not an array, from
+  `IllegalImport.SpotBugsSuppressWarnings` or
+  `MatchXpath.SpotBugsSuppressWarnings` in main sources now fails on it where
+  its retention is `CLASS` or `RUNTIME`: the exemption does not reach this
+  check.
+- A symbolic link to a directory at `target/classes` or below it now fails
+  `make lint`, which did not read the classes behind one: make it a real
+  directory. A `target` that is a link keeps working.
+- `make lint ONLY=<module>` needs a `JAVA_VERSION` of 24 or later too.
+
 The rest of this section shipped in v0.14.1 already: a project coming from that
 release skips it.
 

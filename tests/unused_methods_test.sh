@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Tests for scripts/java/unused_methods.py with a stub java (the shell part has
-# no JDK): a shell script that records the arguments, working directory and
+# Tests for scripts/java/unused_methods.py and scripts/java/tool_named_annotations.py
+# with a stub java (the shell part has no JDK): a shell script that records the arguments, working directory and
 # environment it ran with and prints what the case wants. A temp project with
 # devkit.toml written per case and three modules ("." plus a and b), each with
 # its target/devkit/classpath and a compiled class (fresh rebuilds them).
+# The tool-named annotations runner reads the same project but not devkit.toml, which its section removes.
 # Prints PASS/FAIL per case. No network.
 set -euo pipefail
 
@@ -90,6 +91,19 @@ silent() {
     printf '%s\n' "$last_out"
     fails=$((fails + 1))
   fi
+}
+# raw_free LABEL CHAR...: the last expect's output holds none of the characters
+raw_free() {
+  local label=$1 char
+  shift
+  for char in "$@"; do
+    if [[ $last_out == *"$char"* ]]; then
+      echo "FAIL $label: it holds a raw ${char@Q}"
+      fails=$((fails + 1))
+      return
+    fi
+  done
+  echo "PASS $label"
 }
 # lines LABEL N TEXT: N lines of the last expect's output hold TEXT
 lines() {
@@ -196,6 +210,9 @@ STUB_OUT="$method\n" expect "the documented entry parses and is accepted" 0 "${r
 config '[devkit]'
 STUB_OUT="$method\n" expect "a finding fails with its hint and not the stale one" 1 "${run[@]}" -- \
   "ERROR: no production code calls $method" "$delete_hint" "!$stale_remedy" "!stale"
+STUB_OUT=$'p.A#f\x1b()\n' expect "a non-printable character in a method's name is printed escaped" 1 "${run[@]}" -- \
+  'ERROR: no production code calls p.A#f\x1b()'
+raw_free "the output holds no raw escape" $'\x1b'
 config "$(accept "$method")"
 STUB_OUT="$method\n$other\n" expect "an accepted finding passes beside a new one failing" 1 "${run[@]}" -- \
   "ERROR: no production code calls $other" "$delete_hint" "!calls $method"
@@ -308,18 +325,18 @@ mkdir -p "$proj/a/src/main/java/p" "$proj/b/src/main/java/p" "$proj/s/src/main/j
 rm "$proj/a/target/classes/p/C.class" "$proj/b/target/classes/p/C.class"
 plant s && : >"$proj/s/target/classes/package-info.class"
 expect "a module with sources and no class is not checked, and not one with only package-info.java or module-info.java" 0 "$stub" . a b s -- \
-  "Not checked: module a has sources but no compiled class (<skipMain>?)." "Modules read: ." "!Not checked: module b" \
-  "!Not checked: module s" "!Not checked: module ."
-expect "a module found by the walk is checked too" 0 "$stub" . -- "Not checked: module a has" "Modules read: ."
+  "Not checked for unused methods: module a has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." "Modules read: ." "!Not checked for unused methods: module b" \
+  "!Not checked for unused methods: module s" "!Not checked for unused methods: module ."
+expect "a module found by the walk is checked too" 0 "$stub" . -- "Not checked for unused methods: module a has" "Modules read: ."
 recorded "the finder still gets the module without a class" "$root/scripts/java/UnusedMethods.java
 $proj
 $proj/a
 $proj/b
 $proj/s" args
 STUB_OUT="$method\n" expect "the line is printed beside a failure" 1 "$stub" . a -- \
-  "Not checked: module a has sources but no compiled class (<skipMain>?)." "ERROR: no production code calls $method"
+  "Not checked for unused methods: module a has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." "ERROR: no production code calls $method"
 mkdir -p "$proj/a/target/classes/p" && : >"$proj/a/target/classes/p/package-info.class"
-expect "a class file that is only package-info.class is no class" 0 "$stub" . -- "Not checked: module a has" "Modules read: ."
+expect "a class file that is only package-info.class is no class" 0 "$stub" . -- "Not checked for unused methods: module a has" "Modules read: ."
 rm "$proj/target/classes/p/C.class"
 expect "a pass with no compiled class says nothing was checked" 0 "$stub" . -- \
   "Unused methods: no module has a compiled class, so nothing was checked." "!Modules read" "!none beyond"
@@ -406,7 +423,7 @@ expect "a java without a module exits 2" 2 "$stub" -- "usage: unused_methods.py 
 expect "--prepare without a module exits 2" 2 --prepare -- "usage: unused_methods.py"
 
 # The timeout: 1 second here instead of the script's 300, set where the tests (not a user) can.
-driver=(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import unused_methods; unused_methods.TIMEOUT = 1; unused_methods.main()'
+driver=(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); import java_program, unused_methods; java_program.TIMEOUT = 1; unused_methods.main()'
   "$root/scripts/java")
 expect "a java past the timeout fails" 1 "$work/hangs" . -- "ERROR: the unused methods finder did not finish within 1 seconds; it was killed."
 driver=(python3 -I "$root/scripts/java/unused_methods.py")
@@ -423,5 +440,107 @@ else
   echo "FAIL the timeout kills java's children too: pid $(cat "$work/child") still runs"
   fails=$((fails + 1))
 fi
+
+# The tool-named annotations runner: the program's lines are TOOL TAB PLACE TAB ANNOTATION TAB REPEATED.
+driver=(python3 -I "$root/scripts/java/tool_named_annotations.py")
+fresh
+rm "$proj/devkit.toml"
+sb_direct=$'SpotBugs\tclass p.A\tdep.Base$SuppressWarnings\t'
+sb_box=$'SpotBugs\tmethod p.A#f()\tdep.BulkSuppressWarnings\tdep.Bulk'
+na_box=$'NullAway\tfield p.A#g\tdep.NullUnmarked\tdep.Unmark'
+jc_box=$'JaCoCo\tclass p.B\tdep.CoverageGenerated\tdep.Cov'
+tn_fix="To fix: remove the annotation, or use a repeated one only once; suppress a single SpotBugs finding with SpotBugs' own @SuppressFBWarnings and its bug type (.devkit/docs/contract.md, \"Tool-named annotations\")."
+run=("$stub" .)
+expect "tool-named: no finding passes, naming every module with a class" 0 "${run[@]}" -- "Tool-named annotations: none. Modules read: ., a, b."
+recorded "tool-named: java gets the program and the absolute module directories" "$root/scripts/java/ToolNamedAnnotations.java
+$proj
+$proj/a
+$proj/b" args
+# shellcheck disable=SC2016 # the messages hold a literal $
+STUB_OUT="$sb_direct\n" expect "tool-named: a direct SpotBugs finding fails" 1 "${run[@]}" -- \
+  'ERROR: class p.A carries dep.Base$SuppressWarnings: SpotBugs honours an annotation of that name as its own suppression' "$tn_fix"
+STUB_OUT="$sb_box\n" expect "tool-named: a SpotBugs container names the repeated annotation" 1 "${run[@]}" -- \
+  'ERROR: method p.A#f() carries dep.BulkSuppressWarnings, the container javac writes for the repeated @dep.Bulk: SpotBugs honours an annotation of that name as its own suppression'
+STUB_OUT="$na_box\n" expect "tool-named: a NullAway container fails" 1 "${run[@]}" -- \
+  'ERROR: field p.A#g carries dep.NullUnmarked, the container javac writes for the repeated @dep.Unmark: NullAway honours an annotation of that name'
+STUB_OUT="$jc_box\n" expect "tool-named: a JaCoCo container fails" 1 "${run[@]}" -- \
+  'ERROR: class p.B carries dep.CoverageGenerated, the container javac writes for the repeated @dep.Cov: JaCoCo leaves that code out of the coverage check'
+# shellcheck disable=SC2016 # the messages hold a literal $
+STUB_OUT="$sb_box\n$jc_box\n$sb_direct\n$na_box\n" expect "tool-named: findings keep the program's order and get one To fix line" 1 "${run[@]}" -- \
+  "$(printf '%s\n' 'ERROR: method p.A#f() carries dep.BulkSuppressWarnings, the container javac writes for the repeated @dep.Bulk: SpotBugs honours an annotation of that name as its own suppression' \
+    'ERROR: class p.B carries dep.CoverageGenerated, the container javac writes for the repeated @dep.Cov: JaCoCo leaves that code out of the coverage check' \
+    'ERROR: class p.A carries dep.Base$SuppressWarnings: SpotBugs honours an annotation of that name as its own suppression' \
+    'ERROR: field p.A#g carries dep.NullUnmarked, the container javac writes for the repeated @dep.Unmark: NullAway honours an annotation of that name')" "!Tool-named annotations: none"
+lines "tool-named: findings get one To fix line" 1 "To fix:"
+STUB_OUT=$'SpotBugs\tmethod p.A#f()\tdep.SuppressFBWarnings\t\n' expect "tool-named: a scalar SuppressFBWarnings says its value is no array" 1 "${run[@]}" -- \
+  'ERROR: method p.A#f() carries dep.SuppressFBWarnings, whose value is not an array, so that it names no bug type: SpotBugs honours an annotation of that name as its own suppression'
+STUB_OUT='SpotBugs\tclass p.A\tdep.X\rY\t\n' expect "tool-named: a carriage return in the annotation is printed escaped" 1 "${run[@]}" -- \
+  'ERROR: class p.A carries dep.X\rY: SpotBugs honours'
+raw_free "tool-named: the output holds no raw carriage return" $'\r'
+STUB_OUT="not a finding\n" expect "tool-named: a junk line fails, named" 1 "${run[@]}" -- \
+  "ERROR: the tool-named annotations program printed a line that is not a finding: 'not a finding'"
+STUB_OUT=$'Other\tclass p.A\tx.Y\t\n' expect "tool-named: an unknown tool fails" 1 "${run[@]}" -- "printed a line that is not a finding"
+STUB_OUT=$'SpotBugs\tclass p.A\tx.Y\n' expect "tool-named: too few fields fail" 1 "${run[@]}" -- "printed a line that is not a finding"
+STUB_OUT=$'SpotBugs\tclass p.A\tx.Y\t\tz\n' expect "tool-named: too many fields fail" 1 "${run[@]}" -- "printed a line that is not a finding"
+STUB_OUT=$'SpotBugs\t\tx.Y\t\n' expect "tool-named: an empty place fails" 1 "${run[@]}" -- "printed a line that is not a finding"
+STUB_OUT=$'SpotBugs\tclass p.A\t\t\n' expect "tool-named: an empty annotation fails" 1 "${run[@]}" -- "printed a line that is not a finding"
+STUB_OUT="\n" expect "tool-named: a blank line fails" 1 "${run[@]}" -- "printed a line that is not a finding: ''"
+STUB_RC=3 STUB_ERR='program broke' expect "tool-named: a failing program is reported with its stderr" 1 "${run[@]}" -- \
+  "ERROR: the tool-named annotations program failed (exit 3). It reported:
+    program broke"
+STUB_RC=3 STUB_ERR=$'broke\x1b[31m\nsecond\rline' expect "tool-named: non-printable characters of a failing program's stderr are escaped, its lines kept" 1 "${run[@]}" -- \
+  'It reported:
+    broke\x1b[31m
+    second\rline'
+raw_free "tool-named: the stderr holds no raw escape or carriage return" $'\x1b' $'\r'
+
+# Which modules: without --only the unlisted ones with a class path file too, with it exactly the given ones.
+plant c && mkdir -p "$proj/c/target/classes" && : >"$proj/c/target/classes/C.class"
+expect "tool-named: the unlisted modules are read too" 0 "$stub" a -- "Modules read: a, ., b, c."
+recorded "tool-named: the program gets the given module, then the unlisted ones" "$root/scripts/java/ToolNamedAnnotations.java
+$proj/a
+$proj
+$proj/b
+$proj/c" args
+expect "tool-named: --only reads the given modules alone" 0 --only "$stub" a -- "Modules read: a."
+recorded "tool-named: --only passes the given module alone" "$root/scripts/java/ToolNamedAnnotations.java
+$proj/a" args
+expect "tool-named: --only keeps the order of the given modules" 0 --only "$stub" b . -- "Modules read: b, ."
+fresh
+rm -r "$proj/b/target/devkit"
+expect "tool-named: a module without target/devkit/classpath is read" 0 "$stub" . b -- "Modules read: ., b, a."
+expect "tool-named: --only reads a module without target/devkit/classpath" 0 --only "$stub" b -- "Modules read: b."
+fresh
+
+# What counts as a compiled class and as sources.
+mkdir -p "$proj/a/src/main/java/p" "$proj/b/src/main/java/p" "$proj/s/target/classes" "$proj/m/src/main/java/p" "$proj/m/target/classes"
+rm "$proj/a/target/classes/p/C.class" "$proj/b/target/classes/p/C.class"
+: >"$proj/a/src/main/java/p/A.java" && : >"$proj/b/src/main/java/p/package-info.java" && : >"$proj/m/src/main/java/p/module-info.java"
+: >"$proj/s/target/classes/package-info.class" && : >"$proj/m/target/classes/module-info.class"
+plant s m
+expect "tool-named: sources without a compiled class are named, a package-info.class alone is read, a module-info.class alone is not" 0 "$stub" . a b s m -- \
+  "Not checked for tool-named annotations: module a has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." \
+  "Not checked for tool-named annotations: module b has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." "Modules read: ., s." \
+  "!Not checked for tool-named annotations: module s" "!Not checked for tool-named annotations: module m" \
+  "!Not checked for tool-named annotations: module ."
+STUB_OUT="$sb_direct\n" expect "tool-named: the Not checked line is printed beside a failure" 1 "$stub" a -- \
+  "Not checked for tool-named annotations: module a has" "ERROR: class p.A carries"
+fresh
+rm "$proj"/{,a/,b/}target/classes/p/C.class
+expect "tool-named: no compiled class says nothing was checked" 0 "${run[@]}" -- \
+  "Tool-named annotations: no module has a compiled class, so nothing was checked." "!Modules read"
+
+# JAVA_VERSION, usage, java.
+fresh
+JAVA_VERSION=23 expect "tool-named: JAVA_VERSION 23 fails naming the check" 1 "${run[@]}" -- \
+  "ERROR: the tool-named annotations check needs JAVA_VERSION 24 or later, not 23"
+java_ran "tool-named: JAVA_VERSION 23 does not run java" no
+JAVA_VERSION=24 expect "tool-named: JAVA_VERSION 24 passes" 0 "${run[@]}" -- "Tool-named annotations: none"
+expect "tool-named: a java that is not found fails" 1 "$work/nowhere/java" . -- "ERROR: cannot find the java command '$work/nowhere/java'."
+expect "tool-named: no argument exits 2" 2 -- "usage: tool_named_annotations.py [--only] JAVA MODULE..."
+expect "tool-named: a java without a module exits 2" 2 "$stub" -- "usage: tool_named_annotations.py [--only] JAVA MODULE..."
+expect "tool-named: --only alone exits 2" 2 --only -- "usage: tool_named_annotations.py"
+expect "tool-named: --only and a java without a module exits 2" 2 --only "$stub" -- "usage: tool_named_annotations.py"
+java_ran "tool-named: a usage error does not run java" no
 
 [[ $fails == 0 ]]

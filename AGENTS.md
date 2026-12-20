@@ -16,7 +16,7 @@ break a gate silently.
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh` and `check_versions.sh`, devkit's own `make audit`, `make maven-checksums` and `make check-versions`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and, in `fixtures/`, the consumer fixtures and the `unused-methods` corpus |
+| `tests/` | `run.sh`, the shell tests and Python helpers it runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and, in `fixtures/`, the consumer fixtures and the `unused-methods` and `tool-named-annotations` corpora |
 | `.gitea/` | devkit's own CI: the workflows in `workflows/`, and `apt_install.sh`, which installs the packages their jobs need |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
@@ -42,7 +42,7 @@ break a gate silently.
 - Shell scripts pass shellcheck; Python helpers run on python3 3.11 or
   later (`scripts/lib/python.sh` checks the floor before any helper, and
   `tests/run.sh floor` runs the shell part's tests and its inline Python
-  checks under 3.11). `scripts/java/UnusedMethods.java` compiles without
+  checks under 3.11). The Java programs in `scripts/java/` compile without
   warnings for JDK 24.
 - Markdown is hard-wrapped at 80 columns (`markdown/markdownlint.jsonc`).
 - Security-relevant paths, which take a full `/agent-kit:ai-review`
@@ -106,6 +106,11 @@ break a gate silently.
   `scripts/java/UnusedMethods.java` and `scripts/java/unused_methods.py`, which
   decide which unused methods of a consumer's production code fail `make lint`
   and which `devkit.toml` entries accept one;
+  `scripts/java/ToolNamedAnnotations.java` and
+  `scripts/java/tool_named_annotations.py`, which decide which annotations in a
+  consumer's class files fail it, and `scripts/java/ClassFiles.java` and
+  `scripts/java/java_program.py`, which read the class files and run the JVM for
+  both checks;
   the git hooks and the record that lets `pre-push` skip
   (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
   the tagging snippet in the README's "Releasing" section, which signs and
