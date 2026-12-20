@@ -108,15 +108,20 @@ include .devkit/make/java-maven.mk
 - `./devkitw path` (also the default with no argument) prints the absolute
   path of the pinned devkit checkout, fetching it on first use into
   `${XDG_CACHE_HOME:-$HOME/.cache}/devkit/<commit>/`, and points the
-  project's `./.devkit` symlink at it. No network when cached. The cached
-  checkout is read-only, and the pinned `version` is recorded with it. The
-  fetch starts no automatic git maintenance or gc, whatever git's configuration
-  says.
+  project's `./.devkit` symlink at it. No network when cached. A changed pin
+  renames a new link, made in a temporary `.devkit.XXXXXX/` beside it, over the
+  old one, so a parallel `make` always finds one; where `mv` has neither `-T`
+  nor `-h`, `ln -sfn` replaces it, which on some systems leaves a moment
+  without a link. The cached checkout is read-only, and the pinned `version` is
+  recorded with it. The fetch starts no automatic git maintenance or gc,
+  whatever git's configuration says.
 - `devkitw` carries a `# devkitw revision N` line; devkit raises N, once
   per release, whenever the file changes, and `lint-devkitw` fails while a
   project's copy is older than the pinned commit's.
 - It fails closed, with one line naming the cause, on: missing or malformed
-  `devkit.toml`, fetched commit ≠ `commit`, a `commit` that is not an
+  `devkit.toml`, a `version` that is not a release tag's form (`X.Y.Z`,
+  optionally prefixed `v` and followed by `rcN` or `-rcN`, without leading
+  zeros), fetched commit ≠ `commit`, a `commit` that is not an
   ancestor of the same remote's `main`, a tag that is not an annotated tag
   of `commit`, named `version` and signed by devkit's release key, a cache
   hit whose recorded version ≠ `version`, a reachable `url` that serves no
@@ -147,12 +152,18 @@ include .devkit/make/java-maven.mk
   A cache miss needs the running UID to have a passwd entry, which
   `ssh-keygen` requires (a container run with an arbitrary `-u` UID); a hit
   does not.
-- It never prompts, and runs no credential helper or askpass program: an
+- git never prompts, and runs no credential helper or askpass program: an
   HTTPS remote's credentials come from git configuration such as
   `http.<url>.extraHeader`, or from `~/.netrc`, and a remote that rejects
   them counts as unreachable. ssh runs in batch mode unless the
-  environment sets `GIT_SSH_COMMAND`, which then brings its own prompting
-  and timeouts, within the 300 seconds below.
+  environment sets `GIT_SSH_COMMAND` or `GIT_SSH`, or the user's or system's
+  git configuration sets `core.sshCommand`. The one git picks then brings its
+  own prompting and timeouts, within the 300 seconds below. An empty variable
+  counts as unset, and with an empty `core.sshCommand` the default stands. The
+  fetch runs in a repository under the cache, so it does not read a
+  `core.sshCommand` in the project's own `.git/config` or one included for the
+  project's directory (`includeIf "gitdir:…"`). It also drops git configuration
+  passed through the environment (`GIT_CONFIG_COUNT`, `git -c`).
 - A dead connection does not hang a fetch: HTTPS aborts below 1000
   bytes/s for 20 seconds, and the default ssh command gives up on a connect
   after 10 seconds and on a server that stops answering its keepalives
@@ -160,7 +171,7 @@ include .devkit/make/java-maven.mk
   stalls, or keeps sending at 1000 bytes/s or more, is bounded only where
   `PATH` holds a `timeout` command (GNU coreutils, uutils, busybox) no later
   than the directory `git` comes from: `devkitw` then stops each git command
-  of the fetch after 300 seconds, whatever `GIT_SSH_COMMAND` says and the
+  of the fetch after 300 seconds, whatever ssh command runs and the
   time at its prompt included. A miss whose `url` and `mirror` both stall
   then fails within about 15 minutes: a fetch and an `ls-remote` from `url`,
   then a fetch from `mirror`. The stop ends git alone: a process git started
@@ -183,9 +194,10 @@ include .devkit/make/java-maven.mk
   of `devkitw` predating the signature check accepts any tag on `main`, and
   one predating the `main` check accepts any tagged commit; a signature does
   not stop a tag's deletion; the tools `devkitw` runs (`git`, `ssh-keygen`,
-  `timeout`, `sed`, `grep`, `head`, `tail`, `cut`, …) come from `PATH`; and a
-  pin chosen to evade `lint-devkitw` brings its own gates, so only the
-  wrapper's own checks hold against it.
+  `timeout`, `sed`, `grep`, `head`, `tail`, `cut`, …) come from `PATH`; the
+  user's own ssh command runs against the host `devkit.toml` names; and a pin
+  chosen to evade `lint-devkitw` brings its own gates, so only the wrapper's own
+  checks hold against it.
 - Every cache devkit fills under `${XDG_CACHE_HOME:-$HOME/.cache}/devkit/`
   (the checkout, and the tools below) is read-only, its directories
   included, so that an edit through `.devkit` or the cache fails instead of
@@ -200,12 +212,15 @@ include .devkit/make/java-maven.mk
   u+w` it before removing it. An entry cached by an older devkit keeps writable
   directories until it is removed. Nothing removes an entry a bump supersedes,
   nor the `.tmp.*` stage a fetch leaves when it is killed outright (SIGKILL, an
-  OOM kill, a power loss). To reclaim the space, remove the whole cache with
-  the recipe above, applied to `${XDG_CACHE_HOME:-$HOME/.cache}/devkit`, while
-  no devkit run on the machine is in progress; each project's next run fetches
-  what it pins again, the checkout needing the network and `ssh-keygen`.
-  Removing a single entry is safe on the same terms, but "not pinned here" is
-  not "unused": another project on the machine may pin it. A backslash in the
+  OOM kill, a power loss); such a kill, or a signal `devkitw` does not catch
+  (SIGQUIT), can also leave a `.devkit.XXXXXX/` in the project, which `/.devkit`
+  does not ignore and which can be deleted. To reclaim the space, remove the
+  whole cache with the recipe above, applied to
+  `${XDG_CACHE_HOME:-$HOME/.cache}/devkit`, while no devkit run on the machine is
+  in progress; each project's next run fetches what it pins again, the checkout
+  needing the network and `ssh-keygen`. Removing a single entry is safe on the
+  same terms, but "not pinned here" is not "unused": another project on the
+  machine may pin it. A backslash in the
   cache's path fails `make lint` and `make format`, as Node refuses it in the
   markdownlint closure's module path; one that `/bin/sh`'s `echo` reads as an
   escape (dash's `\c`, `\t`, …) also fails every Maven run, as the pinned

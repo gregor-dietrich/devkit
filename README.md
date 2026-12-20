@@ -559,6 +559,23 @@ the merged `main`, this route means the release commit:
 
 ### Upgrading from v0.14.x
 
+`devkitw` is now revision 6. Copy it with the bump
+(`cp .devkit/devkitw devkitw`) and commit it; `make lint` fails until then
+(`lint-devkitw`). What changes once it is copied:
+
+- Its fetch over ssh now uses the ssh command set in `GIT_SSH` or in the user's
+  or system's git configuration (`core.sshCommand`), as it already did
+  `GIT_SSH_COMMAND`. One in the project's own `.git/config` is still not read.
+  Such a command no longer gets the wrapper's batch mode and timeouts: where
+  nobody can answer a prompt, as in CI, set `BatchMode yes`,
+  `ConnectTimeout 10`, `ServerAliveInterval 10` and `ServerAliveCountMax 2` in
+  its ssh configuration.
+- It refuses a `version` in `devkit.toml` that is not a release tag's form,
+  before it fetches anything. Every devkit release tag has that form.
+- It replaces the `.devkit` link in one step, so a parallel `make` no longer
+  finds none during a bump where `ln -sfn` removes the old link first, as
+  busybox's does.
+
 The Vaadin parent has a new property, `vaadin.react.enable`, which reaches the
 production build, the Quarkus build step, dev mode and the tests' JVMs. It
 defaults to `true`, which is what Vaadin does on its own unless the module's

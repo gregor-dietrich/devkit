@@ -2,6 +2,7 @@
 
 # Sourced by tag.sh and untag.sh: what a release tag looks like, and the latest one.
 # A release tag is X.Y.Z, optionally prefixed v and followed by rcN or -rcN, without leading zeros.
+# devkitw (which cannot source anything) and the README's bump snippet (v-prefixed tags only) hold their own copies: keep them in step.
 # TAG_RE groups: 1 prefix, 2-4 version components, 5 the rc part, 6 its spelling, 7 its number.
 
 num='(0|[1-9][0-9]*)'
