@@ -29,7 +29,11 @@ break a gate silently.
 - `docs/contract.md` is the interface. A change to what a consumer
   commits, runs or may override updates the contract in the same change;
   one that makes a consumer act also adds upgrade steps to the README for
-  the next release (`### Upgrading from vX.Y.x`).
+  the next release (`### Upgrading from vX.Y.x`). Where a gate can tell
+  that a step was skipped, the same change makes that gate (`make check`,
+  `make lint` or the target the step concerns) fail until it is done, so
+  whoever fixes a bump's pull request is led to every step; a step no gate
+  can detect, such as the `make clean` below, stays prose only.
 - A change to the parent's compiler arguments tells consumers in its
   upgrade note to run `make clean` once after the bump:
   maven-compiler-plugin does not recompile up-to-date classes for a changed
