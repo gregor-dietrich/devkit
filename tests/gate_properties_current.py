@@ -2,6 +2,7 @@
 """Check that gate_properties.txt is the user properties the gate plugins' goals read, as their descriptors list them.
 
 Usage: gate_properties_current.py [--write] CHECKSUMS REPOSITORY SNAPSHOT
+       gate_properties_current.py --audit CHECKSUMS REPOSITORY
   CHECKSUMS  the trusted checksums file (java/checksums/checksums.sha256): it must list exactly one jar of each
              plugin in PLUGINS
   REPOSITORY a local Maven repository root, holding those jars
@@ -17,8 +18,19 @@ classified: a literal in java/parent/pom.xml, a forced -D in scripts/lib/forced_
 docs/contract.md, Parent POM, gives, and get its line, with that class, in tests/gate_properties_classified.txt (the
 shell part fails without it). Parameters the descriptor marks not
 editable and the bindings whose root (the text before the first dot) names one of Maven's own objects (project,
-session, settings, ...) are not user properties and are left out. dependency-check-maven is not covered: the contract
-accepts its properties wholesale.
+session, settings, ...) are not user properties and are left out. dependency-check-maven is not in the snapshot: the
+contract accepts its properties wholesale, except the ones make audit forces and judges.
+cyclonedx-maven-plugin is in it, as make audit reads its SBOM: the rows scripts/java/audit.sh forces are classified force.
+
+--audit holds those to the descriptor of dependency-check-maven's aggregate goal instead: each of the eight settings of
+scripts/java/audit.py's SETTINGS, and skip, must be a parameter of that name bound to ${property} with the default
+audit.py assumes (the descriptor gives none for a Boolean the plugin treats as true when unset), and the read-only
+parameters it refuses to see configured must exist. A plugin bump that renames or re-defaults one fails it, naming the
+parameter, until audit.py and scripts/java/audit.sh follow. It also holds each key of audit.py's INTERNAL, which
+dependency-check reads as a system property past its parameters and audit.sh forces, to the value of
+dependencycheck.properties in the listed dependency-check-core jar (the key's fallback key's, where the file has none):
+a bump that changes one fails it, naming the key. The plugin's own mojo.properties is merged over the core file, so one that
+names a key of INTERNAL fails too.
 
 The check verifies each jar's SHA-256 against the listing, reads the descriptor from the verified bytes and fails
 unless SNAPSHOT holds, line for line, the rows they give, naming the rows each side lacks and the command that
@@ -37,6 +49,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I drops the script's directory
+sys.path.insert(0, str(HERE.parent / "scripts" / "java"))
 from vaadin_node_version import fail, lines, listed, verified
 
 # artifactId -> (group path in the repository, goals whose properties the gates read)
@@ -52,11 +65,17 @@ PLUGINS = {
     "license-maven-plugin": ("org/codehaus/mojo", ["add-third-party"]),
     "maven-enforcer-plugin": ("org/apache/maven/plugins", ["enforce"]),
     "maven-dependency-plugin": ("org/apache/maven/plugins", ["build-classpath"]),
+    "cyclonedx-maven-plugin": ("org/cyclonedx", ["makeAggregateBom"]),
 }
 DESCRIPTOR = "META-INF/maven/plugin.xml"
 BINDING = re.compile(r"\$\{([^${}]+)\}")
 # the roots of Maven's own objects (a binding's text before its first dot), which a user property does not set
 OWN = {"project", "session", "mojoExecution", "plugin", "settings", "reactorProjects", "basedir", "localRepository", "mojo"}
+AUDIT_PLUGIN = ("org/owasp", "dependency-check-maven", "aggregate")
+AUDIT_CORE = ("org/owasp", "dependency-check-core", "dependencycheck.properties")
+AUDIT_MOJO = "mojo.properties"  # in the plugin jar
+# the default-value a descriptor holds where it differs from the default audit.py assumes: none, for a Boolean the plugin reads as true when unset
+DESCRIPTOR_DEFAULT = {"jarAnalyzerEnabled": ""}
 REGENERATE = "python3 -I tests/gate_properties_current.py --write java/checksums/checksums.sha256 ~/.m2/repository tests/gate_properties.txt"
 
 
@@ -95,7 +114,89 @@ def rows(artifact: str, data: bytes, label: str) -> set[str]:
     return result
 
 
+def audit_problems(data: bytes, label: str) -> list[str]:
+    """What the aggregate goal's descriptor in the jar bytes DATA holds other than audit.py expects, one line each."""
+    import audit  # scripts/java/audit.py, which holds the settings it judges and audit.sh forces
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            root = ET.fromstring(archive.read(DESCRIPTOR))
+    except (KeyError, zipfile.BadZipFile, ET.ParseError) as error:
+        fail(f"{label} holds no readable {DESCRIPTOR}: {error!r}")
+    goal = AUDIT_PLUGIN[2]
+    mojo = next((m for m in root.iterfind("mojos/mojo") if m.findtext("goal") == goal), None)
+    configuration = None if mojo is None else mojo.find("configuration")
+    configuration is not None or fail(f"{label} has no <configuration> for goal {goal}")
+    parameters = {child.tag: child for child in configuration}
+    problems = []
+    wanted = [(s.name, s.prop, DESCRIPTOR_DEFAULT.get(s.name, s.default)) for s in audit.SETTINGS] + [("skip", audit.PROPERTY, "false")]
+    for name, prop, default in wanted:
+        found = parameters.get(name)
+        if found is None:
+            problems.append(f"{name} is no parameter of {goal}")
+            continue
+        text, actual = (found.text or "").strip(), found.get("default-value") or ""
+        if text != f"${{{prop}}}" or actual != default:
+            problems.append(f"{name} is bound to {text!r} with default {actual!r}, audit.py expects ${{{prop}}} with default {default!r}")
+    problems += [f"{name} is no parameter of {goal}" for name in sorted(audit.READ_ONLY - parameters.keys())]
+    return problems
+
+
+def properties(data: bytes, name: str, label: str) -> dict[str, str]:
+    """The keys and values of the properties file NAME in the jar bytes DATA (=, : or a blank between them; comments and blank
+    lines dropped)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            content = archive.read(name).decode("iso-8859-1")
+    except (KeyError, zipfile.BadZipFile) as error:
+        fail(f"{label} holds no readable {name}: {error!r}")
+    held = {}
+    for line in content.splitlines():
+        if (line := line.strip()) and line[0] not in "#!" and (split := re.match(r"([^=:\s]+)\s*[=:]?\s*(.*)", line)):
+            held[split[1]] = split[2].strip()
+    return held
+
+
+def internal_problems(core: bytes, plugin: bytes, label: str) -> list[str]:
+    """What the properties of dependency-check-core in the jar bytes CORE hold other than audit.py's INTERNAL expects, and
+    the keys of INTERNAL the plugin's mojo.properties, which is merged over them, names."""
+    import audit  # scripts/java/audit.py
+
+    held = properties(core, AUDIT_CORE[2], label)
+    problems = []
+    for key, value, fallback in audit.INTERNAL:
+        actual = held.get(key, held.get(fallback) if fallback else None)
+        if actual != value:
+            problems.append(f"{key} is {actual!r} in {AUDIT_CORE[2]}, audit.py expects {value!r}")
+    keys = {i.key for i in audit.INTERNAL}
+    problems += [f"{AUDIT_MOJO} of the plugin names {key}, which overrides {AUDIT_CORE[2]} and audit.py reads there"
+                 for key in sorted(properties(plugin, AUDIT_MOJO, label).keys() & keys)]
+    return problems
+
+
+def audit_main(checksums: Path, repo: Path) -> int:
+    paths = listed(checksums)
+
+    def one(group: str, artifact: str) -> str:
+        pattern = re.compile(re.escape(f"{group}/{artifact}/") + rf"([^/\s]+)/{re.escape(artifact)}-\1\.jar")
+        found = sorted(path for path in paths if pattern.fullmatch(path))
+        return found[0] if len(found) == 1 else fail(f"{checksums} must list exactly one {artifact} jar, found: {', '.join(found) or 'none'}")
+
+    plugin, core = one(*AUDIT_PLUGIN[:2]), one(*AUDIT_CORE[:2])
+    plugin_jar = verified(paths, plugin, repo, checksums)
+    problems = audit_problems(plugin_jar, str(repo / plugin))
+    problems += internal_problems(verified(paths, core, repo, checksums), plugin_jar, str(repo / core))
+    if problems:
+        fail("\n".join([f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal and {AUDIT_CORE[1]} are not what make audit forces and judges:",
+                        *(f"  {p}" for p in problems), "follow the plugin in SETTINGS and INTERNAL of scripts/java/audit.py and in scripts/java/audit.sh"]))
+    print(f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal binds the settings make audit forces and judges as audit.py expects, "
+          f"and {AUDIT_CORE[1]} holds the values of its internal keys")
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--audit"]:
+        return audit_main(Path(argv[1]), Path(argv[2])) if len(argv) == 3 else (print(__doc__, file=sys.stderr) or 2)
     write = argv[:1] == ["--write"]
     args = argv[1:] if write else argv
     if len(args) != 3:

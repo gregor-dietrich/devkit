@@ -18,7 +18,7 @@ devkit is written against this page; change it here first.
 | `spotbugs-exclude.xml` | Maven: the project's SpotBugs exclusions, in every module with classes; required (an empty `<FindBugsFilter/>` when none) |
 | `pmd-ruleset.xml` | Maven, optional: a module's own PMD ruleset that drops a rule of devkit's, beside the module's pom (see Parent POM) |
 | `checkstyle-xpath-suppressions.xml` | Maven, optional: the project's Checkstyle XPath exemptions, in any module, read from that module's directory (see Parent POM) |
-| `dependency-check-suppression.xml` | Maven, optional: the project's dependency-check suppressions, at the root; `make audit` passes it to the plugin when it exists (see Scripts) |
+| `dependency-check-suppression.xml` | Maven, optional: the project's dependency-check suppressions, at the root, for findings only dependency-check reports; `make audit` passes it on when it exists (see Scripts) |
 | `pyproject.toml` | uv: the package, or a virtual workspace root (no `[project]` table) whose members are the packages; its `dev` dependency group lists ruff, pytest, pytest-cov, vulture, pip-audit and uv, and `[tool.vulture]` sets `paths` (see uv projects) |
 | `.python-version` | uv: the CPython version, `major.minor` or `major.minor.patch`, 3.11 or later |
 | `uv.lock` | uv: committed; `make install` syncs `.venv` from it and never rewrites it |
@@ -46,6 +46,17 @@ commit = "<40-hex commit the tag resolves to>"
 [[java.unused-methods.accepted]]
 method = "com.example.Clock#fixedForTests(java.time.Instant)"   # as the error line prints it
 reason = "tests set the clock through it"
+
+# Optional, one per module of a Maven project that make audit leaves out.
+[[java.audit.skipped]]
+module = "com.example:test-fixtures"   # groupId:artifactId, as the error line prints it
+reason = "test data only, never shipped"
+
+# Optional, one per advisory a Maven project accepts on a package.
+[[java.audit.accepted]]
+package = "com.example:lib"            # groupId:artifactId
+id = "GHSA-xxxx-xxxx-xxxx"             # or the CVE id, as make audit prints them
+reason = "why it does not apply"
 
 # Optional: the image namespaces the project publishes, and further YAML
 # files lint-pins reads as workflows (Repository gates).
@@ -216,11 +227,11 @@ include .devkit/make/java-maven.mk
   (SIGQUIT), can also leave a `.devkit.XXXXXX/` in the project, which `/.devkit`
   does not ignore and which can be deleted. To reclaim the space, remove the
   whole cache with the recipe above, applied to
-  `${XDG_CACHE_HOME:-$HOME/.cache}/devkit`, while no devkit run on the machine is
-  in progress; each project's next run fetches what it pins again, the checkout
-  needing the network and `ssh-keygen`. Removing a single entry is safe on the
-  same terms, but "not pinned here" is not "unused": another project on the
-  machine may pin it. A backslash in the
+  `${XDG_CACHE_HOME:-$HOME/.cache}/devkit`, while no devkit run on the machine
+  is in progress; each project's next run fetches what it pins again, the
+  checkout needing the network and `ssh-keygen`. Removing a single entry is safe
+  on the same terms, but "not pinned here" is not "unused": another project on
+  the machine may pin it. A backslash in the
   cache's path fails `make lint` and `make format`, as Node refuses it in the
   markdownlint closure's module path; one that `/bin/sh`'s `echo` reads as an
   escape (dash's `\c`, `\t`, …) also fails every Maven run, as the pinned
@@ -513,22 +524,106 @@ include .devkit/make/python-uv.mk
   reached fails the target, naming it; the target also fails when none wrote
   one. When Maven failed, it still reports the modules Maven reached, says so,
   and exits with Maven's status.
-- A Maven project's `make audit` runs OWASP dependency-check's `aggregate`
+- A Maven project's `make audit` checks the dependencies against two sources, as
+  each misses advisories the other has: the OSV database, by Maven coordinates,
+  and the NVD, by matching names. Both look at the build one set of Maven
+  arguments gives. OSV comes first; when it reports a finding, dependency-check
+  still runs and the target fails at the end. Accepted: `make audit` is for
+  mistakes, not for a project that sets out to deceive it, for example with a
+  parent published under other coordinates than its pom holds.
+  - For OSV, cyclonedx-maven-plugin's `makeAggregateBom` writes a list of every
+    module's dependencies (an SBOM) to a temporary directory, and a pinned
+    osv-scanner compares it, without a network, with the database of Maven
+    advisories that `make audit` downloads each time from
+    `osv-vulnerabilities.storage.googleapis.com`. It prints the date of that
+    database. The list of dependencies does not leave the machine.
+  - A finding with a score at or above the root pom's
+    `dependency-check.failBuildOnCVSS` fails, and so does one without a score.
+    Above `10` none does.
+  - A `[[java.audit.accepted]]` entry in `devkit.toml` accepts one advisory on
+    one `package` (`groupId:artifactId`), by its GHSA or CVE id, with a
+    non-blank `reason`. It covers both sources: devkit writes the matching
+    suppressions for dependency-check to a temporary file, beside those of the
+    project's own `dependency-check-suppression.xml`. They are base rules, so
+    dependency-check's report does not list what they suppress; `make audit`
+    prints each accepted advisory with its reason instead. An entry that
+    matches no OSV finding fails, and so does a finding two entries accept. A
+    finding only dependency-check reports is suppressed in
+    `dependency-check-suppression.xml`; so is an advisory it reports on another
+    package too, as an entry covers its own package only, in every version. An
+    `osv-scanner.toml` in the project is not read.
+  - A check that cannot be made stops the target before dependency-check runs,
+    for example when the scanner or the database cannot be downloaded, or when
+    the SBOM lacks a module or some of its dependencies because Maven could not
+    resolve them. A module that declares a relocated dependency beside its new
+    coordinates fails the same way, as both resolve to one artifact; the
+    redundant declaration has to go.
+  - A module that `[[java.audit.skipped]]` accepts (below) is left out of the
+    SBOM too. The plugin leaves modules out by artifactId, so another module
+    with the same artifactId fails.
+  - Dependencies in test scope are left out, as for dependency-check. So is one
+    with a scope of its own that is not Maven's; dependency-check sees that one.
+- For the NVD, `make audit` runs OWASP dependency-check's `aggregate`
   goal once over the whole project, writing one report, by default
   `target/dependency-check-report.html` at the root. The goal runs at the
   root, with the root pom's dependency-check configuration: a module's own
-  `dependency-check.failBuildOnCVSS` is not read. A module whose pom sets
-  `dependency-check.skip` or the plugin's `<skip>` to `true` is left out of the
-  audit, and the target passes without it. `make audit` first removes the
+  `dependency-check.failBuildOnCVSS` is not read. `make audit` first removes the
   reports of earlier runs from `target/`, and counts only a report this run
   writes there under one of dependency-check's names:
   `dependency-check-report.<ext>` (HTML, XML, JSON, CSV or SARIF),
   `dependency-check-jenkins.html`, `dependency-check-junit.xml` or
   `dependency-check-gitlab.json`. It fails when it finds none, naming the
-  causes: the root's `dependency-check.skip` or `<skip>`, an
-  `outputDirectory` (`odc.outputDirectory`) other than `target`, or a report
-  template. A project that moves the output keeps the report under `target/`
-  and collects it from there.
+  causes: a `-Ddependency-check.skip`, an `outputDirectory`
+  (`odc.outputDirectory`) other than `target`, or a report template. A project
+  that moves the output keeps the report under `target/` and collects it from
+  there.
+  - dependency-check leaves a module out when its pom sets
+    `dependency-check.skip` or the plugin's `<skip>` to `true`, itself, through
+    a parent or in an active profile. `make audit` reads Maven's effective POM
+    of every module the build holds and fails on each such module, unless a
+    `[[java.audit.skipped]]` entry in `devkit.toml` accepts it with its `module`
+    and a non-blank `reason`. An entry whose module does not skip fails, and so
+    does another key or a repeated module. A passing run prints the accepted
+    modules. It judges the effective POM twice: before the analysis, and again
+    as the Maven run that analyses wrote it, so that nothing can differ between
+    the build it judged and the one it audited. Two modules with one
+    `groupId:artifactId` fail, as the entries tell modules apart by it. Each
+    module must match exactly one pom of the project by its groupId and
+    artifactId, which gives the check the module's directory. A `${...}` in
+    either stands for any text, and so does a groupId inherited from a parent
+    that is not in the project, so such a pom fails `make audit` where it could
+    stand for another module too: write the names literally. The poms of
+    profiles that are not active count as well, so two alternative poms of one
+    module need different names.
+  - dependency-check audits a module that does not skip only when its parent is
+    the root or another audited module, or when one of those lists it in
+    `<modules>` by its directory (not by its pom file or through a symbolic
+    link). `make audit` fails on any other module, and no entry accepts it: list
+    it by its directory in the root, or set the skip in the modules that need it
+    rather than in a pom that leads to others. The root cannot be accepted
+    either, as nothing would be audited.
+  - `make audit` overrides the settings that leave a project's Maven
+    dependencies unchecked while a report is still written, or that let a failed
+    analysis pass. After `MAVEN_ARGS` it passes the plugin's defaults, which
+    beat `MAVEN_ARGS`, `.mvn/maven.config` and a pom's `<properties>`:
+    `-DfailOnError=true`, `-DskipRuntimeScope=false`,
+    `-DskipProvidedScope=false`, `-DskipSystemScope=false`,
+    `-DskipArtifactType=`, `-DjarAnalyzerEnabled=true`,
+    `-Dodc.dependencies.scan=true` and `-Dodc.excludes=`. With them go the
+    defaults of the internal keys dependency-check reads as system properties
+    and that would leave jars unmatched: `analyzer.jar.enabled`,
+    `analyzer.nvdcve.enabled`, `analyzer.cpe.enabled`,
+    `ecosystem.skip.cpeanalyzer`, `cve.cpe.startswith.filter` and
+    `odc.ecosystem.maxquerylimit` (`.default` and `.java`). The plugin's
+    `<configuration>` can override the eight settings, so `make audit` fails
+    when the root pom's, or that of its execution `default-cli`, sets one of
+    them to anything but its default as plain text (there
+    `odc.dependencies.scan` is `<scanDependencies>` and `odc.excludes`
+    `<excludes>`), or sets `<project>`, `<reactorProjects>` or `<session>`,
+    which decide what the plugin audits. No entry accepts one: a finding that
+    does not matter gets a suppression. Not checked: `<dependencies>` a project
+    gives dependency-check-maven, which can replace the engine these defaults
+    belong to.
   - The key: `NVD_API_KEY` in the environment, else `.env.build` at the root;
     without one the target fails before Maven runs. With the key in the
     environment the file is neither read nor checked.
@@ -556,23 +651,34 @@ include .devkit/make/python-uv.mk
     `exec` in it replaces that message and the failure, so the target can end
     with success and no audit, and what such a trap writes to stderr can be
     shown. Once the file has run through, its trap is dropped.
-  - When `dependency-check-suppression.xml` exists at the root, `make audit`
-    passes it as `-DsuppressionFile`. The plugin adds it to the
-    `<suppressionFiles>` the project configures and to a `-DsuppressionFiles`
-    on the command line. It replaces a `-DsuppressionFile` in `MAVEN_ARGS`,
-    and a project's own top-level `<suppressionFile>` replaces it: such a
-    project lists its files in `<suppressionFiles>` instead.
+  - `make audit` passes one suppression file as `-DsuppressionFile`: the rules
+    of `dependency-check-suppression.xml`, when it exists at the root, and those
+    of the accepted OSV findings. The plugin adds it to the `<suppressionFiles>`
+    the project configures and to a `-DsuppressionFiles` on the command line. It
+    would replace a `-DsuppressionFile` in `MAVEN_ARGS` or `.mvn/maven.config`,
+    so the target fails on one, and a project's own top-level
+    `<suppressionFile>` replaces it: such a project lists its files in
+    `<suppressionFiles>` instead.
+  - Not detected: a `-DsuppressionFile` that Maven reads in a form this check
+    does not: quoted, written as `-D suppressionFile=` or `--define`, or in a
+    `.mvn/maven.config` outside the project directory, which Maven finds in a
+    directory above it or in `MAVEN_BASEDIR`. Its rules are then dropped, and
+    the findings they suppressed come back.
   - It passes `-DfailBuildOnCVSS=0`, the plugin's fallback for an emptied
     `dependency-check.failBuildOnCVSS`, which would otherwise fail on no
     finding; a value the project sets still counts.
-  - Accepted: dependency-check-maven has many user properties (analyzers,
-    data sources and mirrors, scope skips, suppression sources, `failOnError`)
-    that operators legitimately set, and `make audit` needs the network and the
-    NVD key, so no pin could be tested. The parent pins only
+  - Accepted: dependency-check leaves dependencies in test scope out by default
+    (`skipTestScope`), and `make audit` keeps that.
+  - Not detected: a profile that is active in every build but this one, for
+    example on `!env.NVD_API_KEY`, and adds modules or dependencies. Both
+    judgements and the analysis then see the build without them.
+  - Accepted: dependency-check-maven has many more user properties (the other
+    analyzers, data sources and mirrors, suppression sources) that operators
+    legitimately set, and `make audit` needs the network and the NVD key, so no
+    pin could be tested. The parent pins only
     `nvdApiKeyEnvironmentVariable`, to `NVD_API_KEY` literally, which keeps the
     key out of the Maven model. A value set in a pom, `.mvn/maven.config` or a
-    CI job's `MAVEN_ARGS` is left to whoever reviews that file or job. #331
-    tracks a run that analyses nothing.
+    CI job's `MAVEN_ARGS` is left to whoever reviews that file or job.
   - Accepted: dependency-check skips a Yarn v1 (Classic) `yarn.lock` with a
     log message, so such a project's JavaScript dependencies pass `make audit`
     unaudited. The release before failed on one, so no project passing
@@ -773,8 +879,8 @@ changes instead.
     itself come on top; with curl before 7.71 only a timeout, a refused
     connect or a transient HTTP error, not a dropped connection); the
     download is capped at 100M on any curl, like the pinned Maven's; the
-    binary lands, read-only, in
-    `${XDG_CACHE_HOME:-$HOME/.cache}/devkit/tools/gitleaks-<version>-<platform>/`.
+    binary lands, read-only, in `gitleaks-<version>-<platform>/` under
+    `${XDG_CACHE_HOME:-$HOME/.cache}/devkit/tools/`.
   - The history scan runs `git log` with `--text` (a file `.gitattributes` marks
     `-diff` or `binary` is read as text), `--diff-merges=remerge` (it reads what
     a merge commit changes against git's own re-merge of its parents: a conflict
@@ -790,9 +896,10 @@ changes instead.
     a change to a file git treats as binary, or one a textconv driver
     rewrites, is scanned only once committed; gitleaks may still skip content
     it detects as binary (a NUL byte alone does not make it); untracked files
-    are not scanned until they are staged; an octopus merge's (three or more parents)
-    own lines are not read, as git skips it with a warning on stdout that the
-    gate does not see; commit messages are not scanned, only the changes (#187).
+    are not scanned until they are staged; an octopus merge's (three or more
+    parents) own lines are not read, as git skips it with a warning on stdout
+    that the gate does not see; commit messages are not scanned, only the
+    changes (#187).
   - A finding is either a secret, which is removed and rotated, or a false
     positive. History keeps a committed secret: once it is rotated, or for a
     false positive, copy the finding's `Fingerprint` from the gate's output into
@@ -1688,6 +1795,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     the versions, but fails at `validate`: the enforcer executions
     `devkit-pmd-ruleset` and `devkit-spotbugs-filters`, see below);
   - the root pom's `<parent>` is none of devkit's parents;
+  - a project pom, in a profile too, gives maven-help-plugin a `<configuration>`
+    or `<dependencies>`, or cyclonedx-maven-plugin one of these or a
+    `<version>`: `make audit` judges the effective POM and the SBOM those
+    plugins write. Declaring either without them stays allowed;
   - a project pom whose `<parent>` is one of devkit's parents lies in or below
     a symlinked directory inside the project from which no `<relativePath>`
     reaches that parent: Maven reads the path from where it reaches the pom,
@@ -1784,11 +1895,11 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   a failed rule.
   `install`, `lint`, `test` and `coverage` enforce it at `validate`; `clean`,
   `format`, `audit` and a bare goal do not. `devkit.jdk.range` is no override
-  point: the command line beats the POM. Nor do `enforcer.skip`, `enforcer.fail`,
-  `enforcer.skipRules` or `enforcer.rules` reach the execution, whatever a
-  project set them to for its own executions. A project that declares the
-  plugin itself keeps its own executions beside this one, which merges by id.
-  A second execution, `coverage-data`, runs at `verify` (see JaCoCo below).
+  point: the command line beats the POM. Nor do `enforcer.skip`,
+  `enforcer.fail`, `enforcer.skipRules` or `enforcer.rules` reach the execution,
+  whatever a project set them to for its own executions. A project that declares
+  the plugin itself keeps its own executions beside this one, which merges by
+  id. A second execution, `coverage-data`, runs at `verify` (see JaCoCo below).
   A third, `cpd-tokens` (goal `enforce`, at `validate`), fails the build
   unless `pmd-cpd.minTokens` is a whole number: a blank one (an unset shell
   variable behind a `-D` in `MAVEN_ARGS`, an empty `-D` in `.mvn/maven.config`,
@@ -1824,8 +1935,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `enforcer.fail`, `enforcer.skipRules` and `enforcer.rules` do not reach them.
   A sixth, `devkit-pmd-assert-names` (goal `enforce`, at `validate`, one
   `requireProperty` rule with the regex `[\w$,\s]*`), fails the build when
-  `pmd.extraAssertMethodNames` holds anything but ASCII letters, digits, `_`, `$`,
-  commas and white space, from any route (`-D`, `.mvn/maven.config`, pom
+  `pmd.extraAssertMethodNames` holds anything but ASCII letters, digits, `_`,
+  `$`, commas and white space, from any route (`-D`, `.mvn/maven.config`, pom
   property): the value goes unescaped into an attribute of devkit's PMD
   ruleset, where a quote or an angle bracket would rewrite the ruleset. Its
   literals are the two hook executions' (`enforcer.skip`, `enforcer.fail`,
@@ -1838,8 +1949,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   maven-dependency-plugin's, maven-enforcer-plugin's and
   maven-resources-plugin's, as a property (`checkstyle.version`,
   `checkstyle-plugin.version`, `compiler-plugin.version`,
-  `dependency-check-plugin.version`, `dependency-plugin.version`,
-  `eclipse-formatter.version`, `enforcer-plugin.version`,
+  `cyclonedx-plugin.version`, `dependency-check-plugin.version`,
+  `dependency-plugin.version`, `eclipse-formatter.version`,
+  `enforcer-plugin.version`,
   `error-prone.version`, `findsecbugs.version`, `flatten-plugin.version`,
   `jacoco-plugin.version`, `license-plugin.version`, `nullaway.version`,
   `pmd-plugin.version`, `pmd.version`, `resources-plugin.version`,
@@ -1860,8 +1972,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   without a `<version>` or `<scope>`; a literal version or scope, or one
   behind a property of another name, overrides the parent's (a project
   property named `spotbugs.version` fails `parent_check`, as every parent
-  version property does). The managed version and scope also apply to a declaration
-  that keeps its `<version>` but has no `<scope>`, and where another
+  version property does). The managed version and scope also apply to a
+  declaration that keeps its `<version>` but has no `<scope>`, and where another
   dependency brings the annotations in. The annotations and their `jsr305`
   leave the runtime classpath and the packaged artifacts with no edit, but
   `provided` is not transitive: a module (or a downstream user) that got the
@@ -1929,9 +2041,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     would switch that off too; a module that relocates JaCoCo's data file
     switches the execution off the same way.
 
-  dependency-check is configured but not activated; `make audit` runs it by its
-  coordinates (see [Scripts](#scripts)). It reads the NVD key from the
-  environment variable `NVD_API_KEY` (`nvdApiKeyEnvironmentVariable`), so the
+  dependency-check and cyclonedx-maven-plugin are configured but not activated;
+  `make audit` runs them by their coordinates (see [Scripts](#scripts)).
+  dependency-check reads the NVD key from the environment variable
+  `NVD_API_KEY` (`nvdApiKeyEnvironmentVariable`), so the
   parent puts no key into the Maven model that `help:effective-pom` and debug
   output print; a project's own `<nvdApiKey>` takes precedence over the
   variable and puts it back. It fails on a finding scored at or above the root
@@ -2027,7 +2140,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `jacoco.check.branchMinimum` | `0.80` |
   | `jacoco.check.skip` | `false`; also switches off the enforcer execution `coverage-data` |
   | `pmd-cpd.minTokens` | `65`; must be a whole number; a blank or non-numeric value fails the build (enforcer execution `cpd-tokens`) |
-  | `dependency-check.failBuildOnCVSS` | `0`; read from the root pom only, where `make audit` runs dependency-check; `make audit` fails on a finding whose CVSS score is at or above it; `0` fails on every finding, scored or not, and above `0` one with neither score nor severity passes; `11` fails on none; like any property, a `-D` in `MAVEN_ARGS` or `.mvn/maven.config` sets it too |
+  | `dependency-check.failBuildOnCVSS` | `0`; read from the root pom only, where `make audit` runs dependency-check; `make audit` fails on a finding whose CVSS score is at or above it; `0` fails on every finding, scored or not, and above `0` a dependency-check finding with neither score nor severity passes, while an OSV finding without a score fails; `11` fails on none; like any property, a `-D` in `MAVEN_ARGS` or `.mvn/maven.config` sets it too |
   | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs`; a value holding any character but ASCII letters, digits, `_`, `$`, commas and white space fails the build at `validate` (enforcer execution `devkit-pmd-assert-names`) |
   | `skipITs` | `true`; a module that opts its integration tests in sets `<skipITs>false</skipITs>` in its own maven-failsafe-plugin `<configuration>`, which a `-DskipITs=true` in `MAVEN_ARGS` or `.mvn/maven.config` does not beat, as it beats a property |
   | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build and dev mode require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
@@ -2123,6 +2236,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `-Dit.test`, `-Dgroups` and the includes, excludes and engine selectors no
   longer narrow `make test` or `make coverage` (see the forcing below). A bare
   `mvn -Dtest=… test` still narrows, and `ONLY=` narrows by module.
+  What `make audit` forces is listed with that target.
   The resolver keys of [Plugin checksums](#plugin-checksums) override its
   own.
 
@@ -2586,15 +2700,16 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `tests/gate_properties_classified.txt`.
   `tests/gate_properties.txt` records every user property of the gate goals
   (compiler, surefire, failsafe, JaCoCo, Checkstyle, SpotBugs, PMD, Spotless,
-  license, enforcer and dependency) with each parameter's name, and the java
-  part of `tests/run.sh` fails when a plugin bump adds, removes, renames or
-  re-defaults one, until the snapshot is regenerated; the failure names the
-  rows and asks that each be classified, with a line of its class in
+  license, enforcer, dependency and CycloneDX) with each parameter's name, and
+  the java part of `tests/run.sh` fails when a plugin bump adds, removes,
+  renames or re-defaults one, until the snapshot is regenerated; the failure
+  names the rows and asks that each be classified, with a line of its class in
   `tests/gate_properties_classified.txt` (the shell part fails without it).
   That file holds one line per snapshot row, with its class and the evidence
   it rests on: `pin` or `force` (pinned in `java/parent/pom.xml` or forced in
-  `scripts/lib/forced_args.sh`, or `scripts/java/test.sh` for
-  `maven.test.failure.ignore`, each with a case in `tests/run.sh`), `closed`
+  `scripts/lib/forced_args.sh`, in `scripts/java/test.sh` for
+  `maven.test.failure.ignore` or in `scripts/java/audit.sh` for
+  cyclonedx-maven-plugin, each with a case in `tests/run.sh`), `closed`
   (a measured record with the plugin version, or a case that shows the value
   fails), `inert` (a reading of the plugin's descriptor or code, the parent
   POM or devkit's configuration, or `while` a named pin or force holds),
@@ -2889,10 +3004,12 @@ parent's BOM, `vaadin-quarkus-extension` with its deployment modules, and
 plus the closure of
 dependency-check's goals (recorded without an NVD key through the plugin's
 `help` goal; the closure its analysis downloads at run time, not through Maven,
-is not) and of the help and dependency plugins that `check_frontend_deps.py`
+is not), of cyclonedx-maven-plugin's `makeAggregateBom`, which `make audit`
+runs, and of the help and dependency plugins that `check_frontend_deps.py`
 runs (`make lint` runs the dependency plugin too, for
-[Unused methods](#unused-methods)), and the other supported platforms'
-per-platform natives (below). Each line is `<sha256>  <repository path>`.
+[Unused methods](#unused-methods), and `make audit` the help plugin), and the
+other supported platforms' per-platform natives (below).
+Each line is `<sha256>  <repository path>`.
 Maven's resolver checks every artifact it resolves against the file, from a
 download or from the local repository, and fails the build on a mismatch, so a
 repository or mirror that serves other bytes for a listed coordinate, or a jar
@@ -2992,6 +3109,8 @@ altered in the local repository, fails the build with
   path already in the file.
 - A plain `mvn` outside the targets is not checked, and neither is anything
   downloaded outside Maven (dependency-check's vulnerability data,
+  `make audit`'s osv-scanner, which has a sha256 pin of its own, and its OSV
+  database, which changes daily and has none,
   `-Dnative`'s native-image toolchain or builder image, and a Vaadin module's
   Node at `vaadin.node.version`, the pnpm that Vaadin runs through npx, at a
   version of its own choice, and the npm packages its frontend build
@@ -3003,16 +3122,17 @@ altered in the local repository, fails the build with
   formatter version. `make maven-checksums` refuses a version without an
   embedded lockfile, whose formatter Spotless would provision from P2,
   outside Maven and so outside the trusted checksums.
-- Under `-q`, which `check`, `install`, `lint`, `format`, `test`, `coverage`
-  and `clean` pass (`audit` does not, and prints the error whichever way it
-  names its plugin), a mismatch on an artifact of a lifecycle plugin, a plugin
-  dependency or an annotation processor shows as that error. devkit invokes its
-  gate plugins by `groupId:artifactId:goal`, without a version, so that the
-  parent's pin applies and a mismatch shows as that error (only `make lint`'s
-  maven-dependency-plugin is called with one, so that a project's own version of
-  it is not used): invoked by prefix
-  (`spotless:check`), a mismatch would show only as `No plugin found for
-  prefix`. A consumer's own script that does the latter sees that message.
+- Under `-q`, which `check`, `install`, `lint`, `format`, `test`, `coverage` and
+  `clean` pass (`audit` does only when it first writes the effective POM, and
+  its analysis prints the error whichever way it names its plugin), a mismatch
+  on an artifact of a lifecycle plugin, a plugin dependency or an annotation
+  processor shows as that error. devkit invokes its gate plugins by
+  `groupId:artifactId:goal`, without a version, so that the parent's pin applies
+  and a mismatch shows as that error (only `make lint`'s maven-dependency-plugin
+  and `make audit`'s maven-help-plugin are called with one, so that a project's
+  own version is not used): invoked by prefix (`spotless:check`), a mismatch
+  would show only as `No plugin found for prefix`. A consumer's own script that
+  does the latter sees that message.
 - The file also lists the pinned Maven's distribution
   (`org/apache/maven/apache-maven/<version>/apache-maven-<version>-bin.tar.gz`)
   and is recorded under that Maven, so the default lifecycle plugins it

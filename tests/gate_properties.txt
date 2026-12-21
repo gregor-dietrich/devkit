@@ -1,3 +1,27 @@
+cyclonedx-maven-plugin	analyzer	analyzer	default
+cyclonedx-maven-plugin	cyclonedx.classifier	classifier	cyclonedx
+cyclonedx-maven-plugin	cyclonedx.skip	skip	false
+cyclonedx-maven-plugin	cyclonedx.skipAttach	skipAttach	false
+cyclonedx-maven-plugin	cyclonedx.skipNotDeployed	skipNotDeployed	true
+cyclonedx-maven-plugin	cyclonedx.verbose	verbose	false
+cyclonedx-maven-plugin	detectUnusedForOptionalScope	detectUnusedForOptionalScope	false
+cyclonedx-maven-plugin	excludeArtifactId	excludeArtifactId	
+cyclonedx-maven-plugin	excludeGroupId	excludeGroupId	
+cyclonedx-maven-plugin	excludeTestProject	excludeTestProject	false
+cyclonedx-maven-plugin	excludeTypes	excludeTypes	
+cyclonedx-maven-plugin	includeBomSerialNumber	includeBomSerialNumber	true
+cyclonedx-maven-plugin	includeCompileScope	includeCompileScope	true
+cyclonedx-maven-plugin	includeLicenseText	includeLicenseText	false
+cyclonedx-maven-plugin	includeProvidedScope	includeProvidedScope	true
+cyclonedx-maven-plugin	includeRuntimeScope	includeRuntimeScope	true
+cyclonedx-maven-plugin	includeSystemScope	includeSystemScope	true
+cyclonedx-maven-plugin	includeTestScope	includeTestScope	false
+cyclonedx-maven-plugin	outputDirectory	outputDirectory	${project.build.directory}
+cyclonedx-maven-plugin	outputFormat	outputFormat	all
+cyclonedx-maven-plugin	outputName	outputName	bom
+cyclonedx-maven-plugin	outputReactorProjects	outputReactorProjects	true
+cyclonedx-maven-plugin	projectType	projectType	library
+cyclonedx-maven-plugin	schemaVersion	schemaVersion	1.6
 jacoco-maven-plugin	jacoco.address	address	
 jacoco-maven-plugin	jacoco.append	append	
 jacoco-maven-plugin	jacoco.classDumpDir	classDumpDir	

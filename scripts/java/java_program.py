@@ -1,5 +1,6 @@
 """What the checks that run a Java program of this directory over a project's modules share: the JDK floor, the
-module walk, the java command and the isolated run."""
+module walk, the java command and the isolated run. Failure and printable are shared with the checks that run no Java
+program (audit.py, java_config.py)."""
 
 import os
 import re

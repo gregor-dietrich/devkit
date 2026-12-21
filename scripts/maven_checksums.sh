@@ -6,11 +6,12 @@
 # against it). Each java-* fixture of tests/fixtures is copied, .devkit linked to this tree,
 # and put through the Maven goals of lint, test, coverage, install and format against a fresh,
 # empty local repository (no read-through), with the resolver recording what it resolves; so is the
-# dependency-check plugin's help goal, which resolves its closure without an NVD key, and so are
-# the help and dependency plugins check_frontend_deps.py pins (read from it), and so is the Vaadin
-# parent's vaadin-maven-plugin (its version read from java/vaadin/pom.xml), which only the
-# production profile declares and no fixture target runs. Then, once, record.mk's byname target
-# resolves by name, through check_frontend_deps.py's pinned dependency:get, the two Vaadin jars it
+# dependency-check plugin's help goal, which resolves its closure without an NVD key, and so is the
+# CycloneDX plugin's makeAggregateBom, which make audit runs and which has no help goal (its SBOM
+# goes to a scratch directory), and so are the help and dependency plugins check_frontend_deps.py
+# pins (read from it), and so is the Vaadin parent's vaadin-maven-plugin (its version read from
+# java/vaadin/pom.xml), which only the production profile declares and no fixture target runs.
+# Then, once, record.mk's byname target resolves by name, through check_frontend_deps.py's pinned dependency:get, the two Vaadin jars it
 # reads and verifies (vaadin-core-internal and vaadin-dev-bundle at the Vaadin parent's
 # vaadin.version), which otherwise reach the file only through other artifacts' dependencies, and
 # every per-platform native the recording lacks for a platform devkit supports (native_gaps of
@@ -101,7 +102,8 @@ cat >"$tmp/record.mk" <<'MK'
 record:
 	@set -e; for t in lint test coverage install format; do "$(DEVKIT)/scripts/java/$$t.sh"; done; \
 		for p in org.owasp:dependency-check-maven $(FRONTEND) $(VAADIN); do \
-			"$(DEVKIT)/scripts/lib/mvn_checked.sh" -B -q -N "$$p:help"; done
+			"$(DEVKIT)/scripts/lib/mvn_checked.sh" -B -q -N "$$p:help"; done; \
+		"$(DEVKIT)/scripts/lib/mvn_checked.sh" -B -q -N org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom -DoutputDirectory="$(SBOM)"
 
 byname:
 	@set -e; for a in $(ARTIFACTS); do "$(DEVKIT)/scripts/lib/mvn_checked.sh" -B -q -N $(GET) -Dartifact=$$a -Dtransitive=false; done
@@ -129,7 +131,7 @@ for fixture in "$root"/tests/fixtures/java-*/; do
     # The fixture's own devkit.toml, if any, follows the pin (tests/run.sh's setup).
     [[ ! -f $fixture/devkit.toml ]] || printf '\n%s\n' "$(<"$fixture/devkit.toml")" >>"$proj/devkit.toml"
     echo "Recording $name..."
-    record_make "$proj" FRONTEND="${frontend//$'\n'/ }" VAADIN="$vaadin" record
+    record_make "$proj" FRONTEND="${frontend//$'\n'/ }" VAADIN="$vaadin" SBOM="$tmp/sbom" record
 done
 
 [[ -s $tmp/basedir/checksums.sha256 ]] || {

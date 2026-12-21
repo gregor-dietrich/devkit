@@ -146,7 +146,10 @@ project on a machine, which fetches and verifies the pinned Maven the same
 way (`DEVKIT_MAVEN_MIRROR`: [Parent POM](docs/contract.md#parent-pom));
 every Java target runs that Maven, never `mvn` on `PATH`. `make audit` also
 needs pnpm in a Maven project that commits a `pnpm-lock.yaml`, as one on the
-Vaadin parent does by default. Windows is not targeted.
+Vaadin parent does by default, and, in every Maven project, curl and access to
+`github.com` (once, for the pinned osv-scanner) and
+`osv-vulnerabilities.storage.googleapis.com` (on every run). Windows is not
+targeted.
 
 On a fresh clone, run any `make` target once: a bare `mvn`, an optional
 `./mvnw` or an IDE's Maven import fails until the wrapper has created
@@ -253,10 +256,10 @@ likelier to be caught and withdrawn before it ships: a plugin or tool version in
 `java/quarkus/pom.xml`, `vaadin.version`, `vaadin.node.version` and
 `jackson3.version` in `java/vaadin/pom.xml`, maven-help-plugin and
 maven-dependency-plugin in `scripts/java/check_frontend_deps.py`, the Maven
-`scripts/lib/pinned_maven.sh` pins, gitleaks in `scripts/secrets.sh`, a closure
-in `markdown/`, `jscpd/` or `tests/pnpm-yaml/`, an action's commit in
-`.gitea/workflows/`, and a fixture's `junit.version`, `assertj.version` or
-`uv.lock` in `tests/fixtures/`.
+`scripts/lib/pinned_maven.sh` pins, gitleaks in `scripts/secrets.sh`,
+osv-scanner in `scripts/java/osv.sh`, a closure in `markdown/`, `jscpd/` or
+`tests/pnpm-yaml/`, an action's commit in `.gitea/workflows/`, and a fixture's
+`junit.version`, `assertj.version` or `uv.lock` in `tests/fixtures/`.
 A release staged and voted on before it reaches Maven Central, as Apache's are,
 is published when it reaches Central, not when its files were uploaded for the
 vote or when the vote passed: Central's `maven-metadata.xml` `lastUpdated` gives
@@ -704,6 +707,64 @@ an old Node.js. A project that names its pnpm in the plugin's `pathToPnpm`,
 switches the pnpm analyzer off, or has the file beside a pom Maven does not
 build now needs one on `PATH` too.
 
+`make audit` (Maven) no longer passes while part of the project goes unaudited.
+With the bump:
+
+- A module that sets `dependency-check.skip` or the plugin's `<skip>` to `true`,
+  or inherits it, now fails the target, which names it. Remove the setting and
+  deal with what the audit then finds, or accept the module with a
+  `[[java.audit.skipped]]` entry in `devkit.toml` that gives its `module`
+  (`groupId:artifactId`) and a `reason`.
+- A module that does not skip but that dependency-check leaves out fails too:
+  one whose parent is neither the root nor an audited module, and that neither
+  lists in `<modules>` by its directory. List it in the root, or move the skip
+  into the modules that need it.
+- `failOnError`, `skipRuntimeScope`, `skipProvidedScope`, `skipSystemScope`,
+  `skipArtifactType`, `jarAnalyzerEnabled`, `odc.dependencies.scan` and
+  `odc.excludes` no longer have an effect as properties or in `MAVEN_ARGS`. In
+  the root pom's dependency-check `<configuration>`, where the last two are
+  `<scanDependencies>` and `<excludes>`, anything but the plain default fails
+  the target, and so do `<project>`, `<reactorProjects>` and `<session>`.
+  Remove them. A project that left out its provided dependencies this way now
+  sees their findings: fix them, or suppress them in
+  `dependency-check-suppression.xml`. The contract lists the internal keys
+  (`analyzer.cpe.enabled` and others) that `MAVEN_ARGS` no longer changes
+  either.
+- A project pom that gives maven-help-plugin a `<configuration>` or
+  `<dependencies>` fails every Maven target, as `make audit` relies on what that
+  plugin writes. Pass such settings on the command line instead.
+- Two modules with the same `groupId:artifactId` fail `make audit`, even when
+  no build holds both, as with two profiles that each list one. Give one another
+  artifactId. A `${...}` in a module's groupId or artifactId, or a groupId
+  inherited from a parent that is not in the project, fails it too where it
+  could stand for another module: write the names literally.
+
+`make audit` (Maven) now also checks the dependencies against the OSV database,
+which has advisories dependency-check does not find. With the bump:
+
+- Let the machines that run `make audit`, CI included, reach `github.com` and
+  `osv-vulnerabilities.storage.googleapis.com`. The target fails without them.
+- Run `make audit` once. Upgrade a package it newly reports, or accept the
+  advisory with a `[[java.audit.accepted]]` entry in `devkit.toml` (`package`,
+  `id`, `reason`). The entry also suppresses the advisory in dependency-check,
+  on that package; its report does not list the advisory as suppressed, and
+  `make audit` prints it with its reason instead. An OSV finding without a
+  score fails whatever `dependency-check.failBuildOnCVSS` is, up to `10`. A
+  module that declares a relocated dependency beside its new coordinates fails
+  too, as both resolve to one artifact: remove the redundant declaration.
+- An advisory that both sources report and `dependency-check-suppression.xml`
+  already suppresses needs such an entry too. The suppression can then go,
+  unless dependency-check reports the advisory on another package as well. That
+  file stays for findings only dependency-check reports.
+- `-DsuppressionFile` in `MAVEN_ARGS` or `.mvn/maven.config` no longer has an
+  effect, and `make audit` fails until it is gone. Move its rules into
+  `dependency-check-suppression.xml` at the root.
+- A project pom that gives `org.cyclonedx:cyclonedx-maven-plugin` a `<version>`,
+  `<configuration>` or `<dependencies>` fails every Maven target, as the parent
+  now pins that plugin. Remove them, and a property `cyclonedx-plugin.version`.
+  A project that publishes an SBOM of its own passes the output settings on the
+  command line of that build; the scopes (all but test) are fixed.
+
 The shared Checkstyle config has three new rules against code that silences
 NullAway through a type it knows by its qualified name, so `make lint` can fail
 on it:
@@ -824,10 +885,11 @@ and a build that installs the frontend's packages deletes that file and fails.
 
 A frontend module that does not inherit the Vaadin parent and turns pnpm on
 itself (`vaadin.build.pnpm-enable`, or `<pnpmEnable>` in its
-vaadin-maven-plugin) also defines `<vaadin.pnpm.enable>true</vaadin.pnpm.enable>`
-in its `<properties>`: without it the check takes the module for an npm one and
-fails on its `pnpm-lock.yaml`. It passes the property to the tests' JVMs as the
-Vaadin parent does, or a `@QuarkusTest` can delete that lockfile.
+vaadin-maven-plugin) also defines
+`<vaadin.pnpm.enable>true</vaadin.pnpm.enable>` in its `<properties>`: without
+it the check takes the module for an npm one and fails on its `pnpm-lock.yaml`.
+It passes the property to the tests' JVMs as the Vaadin parent does, or a
+`@QuarkusTest` can delete that lockfile.
 
 A project already on pnpm removes from `pnpm-workspace.yaml` the settings the
 check now refuses; the [contract](docs/contract.md) ("Scripts") lists them,
@@ -1451,9 +1513,9 @@ sibling. Repoint whatever collects the per-module reports, such as a CI
 artifact path. The goal runs at the root with the root pom's
 dependency-check configuration: a module's own
 `dependency-check.failBuildOnCVSS` is no longer read, so move what a module sets
-for the plugin to the root where it has a root equivalent. Leave a
-`dependency-check.skip` where it is: in a module it still leaves that module out
-of the audit, and at the root it now fails `make audit` (below).
+for the plugin to the root where it has a root equivalent. At the root,
+`dependency-check.skip` now fails `make audit` (below); "Upgrading from v0.14.x"
+covers it in a module.
 
 `pmd-cpd.minTokens` must now be a whole number: a blank one fails `make lint`,
 `test`, `coverage` and `install` at `validate`, naming the property.
@@ -2018,8 +2080,8 @@ Removing a project's own JaCoCo-excluding annotation (`*Generated*`) that
 coverage check, so `make coverage` may fail next. `jakarta.annotation.Nullable`
 has no `@Target`, so it sits on declarations only: a type-use `@Nullable`, such
 as `List<@Nullable String>`, has no equivalent. Drop it, and annotate a
-declaration only where the declaration itself may be null. A main class that must
-print (a command-mode or CLI entry point) takes a per-file `ConsoleOutput`
+declaration only where the declaration itself may be null. A main class that
+must print (a command-mode or CLI entry point) takes a per-file `ConsoleOutput`
 suppression. A project whose tests print, or capture log output through a log
 manager, may exempt its test sources from the console-output rule or from
 `IllegalImport.LogManager` in its `checkstyle-suppressions.xml` (each module's,

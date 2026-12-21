@@ -20,12 +20,11 @@ Every failure is an ERROR line on stderr, and listed methods and stale entries a
 
 import re
 import sys
-import tomllib
 from pathlib import Path
-from typing import Any
 
 # The sibling is found under -I, -P and PYTHONSAFEPATH too, which keep the script directory off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import java_config
 import java_program
 from java_program import Failure
 
@@ -41,33 +40,16 @@ ENTRY = "[[java.unused-methods.accepted]]"
 
 def accepted_methods() -> set[str]:
     """The methods devkit.toml accepts; none when it has no [java.unused-methods] accepted entries."""
-    try:
-        with Path("devkit.toml").open("rb") as handle:
-            java: Any = tomllib.load(handle).get("java")
-    except FileNotFoundError as exc:
-        raise Failure("no devkit.toml in the project root.") from exc
-    except (OSError, ValueError) as exc:  # TOMLDecodeError subclasses ValueError
-        raise Failure(f"cannot read devkit.toml: {exc}") from exc
-    if java is None:
-        return set()
-    if not isinstance(java, dict):
-        raise Failure("[java] in devkit.toml must be a table.")
-    if stray := sorted(java.keys() - {"unused-methods"}):
-        raise Failure(f"[java] in devkit.toml sets unknown key(s) {', '.join(stray)}; it reads only unused-methods.")
-    table = java.get("unused-methods")
-    if table is None:
-        return set()
-    if not isinstance(table, dict):
-        raise Failure("[java.unused-methods] in devkit.toml must be a table.")
+    table = java_config.java_table("unused-methods")
     if stray := sorted(table.keys() - {"accepted"}):
-        raise Failure(f"[java.unused-methods] in devkit.toml sets unknown key(s) {', '.join(stray)}; it reads only accepted.")
+        raise Failure(f"[java.unused-methods] in devkit.toml sets unknown key(s) {', '.join(map(java_program.printable, stray))}; it reads only accepted.")
     entries = table.get("accepted", [])
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise Failure(f"{ENTRY} in devkit.toml must be an array of tables, each with a method and a reason.")
     accepted: set[str] = set()
     for number, entry in enumerate(entries, 1):
         if stray := sorted(entry.keys() - {"method", "reason"}):
-            raise Failure(f"{ENTRY} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only method and reason.")
+            raise Failure(f"{ENTRY} entry {number} sets unknown key(s) {', '.join(map(java_program.printable, stray))}; it reads only method and reason.")
         method, reason = entry.get("method"), entry.get("reason")
         if not isinstance(method, str) or not METHOD.fullmatch(method):
             raise Failure(f"{ENTRY} entry {number} needs a method in the form {FORM}, not {method!r}.")

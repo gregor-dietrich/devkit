@@ -41,11 +41,13 @@
 #          tests/vaadin_dev_keys_test.sh, tests/jboss_sinks_current_test.sh,
 #          tests/gate_properties_current_test.sh,
 #          tests/gate_properties_classified_test.sh, tests/sealed_dir_test.sh,
+#          tests/fetch_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
 #          tests/python_audit_judge_test.sh,
 #          tests/java_clean_test.sh, tests/java_audit_test.sh,
+#          tests/java_audit_judge_test.sh,
 #          tests/unused_methods_test.sh,
 #          tests/duplication_test.sh, tests/anchored_match_test.sh,
 #          tests/markdown_isolation_test.sh, tests/closure_audit_test.sh,
@@ -485,9 +487,34 @@
 #          Expect tests/gate_properties.txt to be what
 #          tests/gate_properties_current.py reads from the descriptors of
 #          the gate plugins the committed checksums list (in ~/.m2 after the
-#          fixtures ran, their SHA-256 verified): every user property of the
+#          fixtures ran, and for cyclonedx-maven-plugin, which only make
+#          audit runs, after dependency:get through mvn_checked.sh resolves
+#          it, their SHA-256 verified): every user property of the
 #          gate goals with its parameter and default, and the check to fail
 #          on a copy without a row, naming it and the regeneration command.
+#          Expect the make audit judge (scripts/java/audit.py check-poms)
+#          over the effective POMs of java-multimodule copies to pass as they
+#          are, and to fail on a module's own dependency-check.skip, one
+#          inherited from the root, one in an active profile, a plugin <skip>
+#          and a root <skipArtifactType> in pluginManagement, passing once an
+#          entry accepts the module, and on a module whose parent module
+#          skips, which the root lists; make audit itself, with a dummy NVD
+#          key, to refuse a skipping module, one whose profile an
+#          environment variable activates, a configuration of the help plugin
+#          in the root pom, a root setting with an attribute and a root
+#          <reactorProjects>, before dependency-check runs; and
+#          dependency-check-maven's aggregate descriptor to bind the settings
+#          audit.py judges and audit.sh forces as audit.py expects, and
+#          dependency-check-core's dependencycheck.properties to hold the
+#          values of the internal keys audit.sh forces (the jars the committed
+#          checksums list). Expect make audit's OSV step (scripts/java/osv.sh,
+#          with a dummy NVD key and dependency-check's update off, which needs
+#          the network for the scanner and the OSV database): no finding in
+#          java-multimodule; commons-collections 3.2.1 in a module named and
+#          failing the target, no longer once devkit.toml accepts its
+#          advisories, and still named in a module with maven.deploy.skip;
+#          narrowing -D of cyclonedx-maven-plugin in MAVEN_ARGS, and its
+#          output and exclusion settings set there, changing nothing.
 #          Expect help:evaluate with -Dnative on java-quarkus' api to show the
 #          Quarkus parent's native profile (skipITs false,
 #          quarkus.native.enabled true) and a module's own skipITs to win over
@@ -566,7 +593,8 @@
 #          and ssh-keygen (OpenSSH 8.1 or later), to sign and verify the tag,
 #          curl, tar, sha256sum or shasum, node with npm and the network (the
 #          default DEVKIT_MAVEN_MIRROR list, of which Maven Central alone
-#          suffices, github.com, the npm registry);
+#          suffices, github.com, osv-vulnerabilities.storage.googleapis.com,
+#          the npm registry);
 #          ~/.m2 is used as is, and never installed into (the fixture builds
 #          resolve into it, and the Vaadin plugin check resolves
 #          vaadin-maven-plugin's jar, which no build does); the ui dev start
@@ -843,6 +871,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "mvn_checked tests" "$root/tests/mvn_checked_test.sh"
   check "native_gaps tests" "$root/tests/native_gaps_test.sh"
   check "sealed_dir tests" "$root/tests/sealed_dir_test.sh"
+  check "fetch tests" "$root/tests/fetch_test.sh"
   check "coverage_floor tests" "$root/tests/coverage_floor_test.sh"
   check "coverage tests" "$root/tests/coverage_test.sh"
   check "version_check tests" "$root/tests/version_check_test.sh"
@@ -852,6 +881,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "python audit judge tests" "$root/tests/python_audit_judge_test.sh"
   check "java clean tests" "$root/tests/java_clean_test.sh"
   check "java audit tests" "$root/tests/java_audit_test.sh"
+  check "java audit judge tests" "$root/tests/java_audit_judge_test.sh"
   check "unused_methods tests" "$root/tests/unused_methods_test.sh"
   check "duplication tests" "$root/tests/duplication_test.sh"
   check "anchored_match tests" "$root/tests/anchored_match_test.sh"
@@ -4204,6 +4234,7 @@ negatives() {
   sed_into "$work/frontend-module/Makefile" 's/^FRONTEND_DIR .*/FRONTEND_DIR := app/'
   check "java-multimodule: make check passes with FRONTEND_DIR := app" \
     make_says pass "$work/frontend-module" check
+  audit_checks
   # jacoco:check skips itself without execution data: the parent's coverage-data execution fails a module with
   # classes and no jacoco.exec at verify, except under package-info alone or a switch that turns the check off.
   local notests=$work/no-tests rule="Module core has classes but no target/jacoco.exec" arg
@@ -4899,7 +4930,7 @@ parent_encodings() {
 # run by the pinned Maven in DIR, its output into the file OUT.
 help_goal() {
   local mvn help
-  mvn=$("$root/scripts/lib/pinned_maven.sh") && help=$(frontend_plugins "$root" | grep ':maven-help-plugin:') &&
+  mvn=$("$root/scripts/lib/pinned_maven.sh") && help=$(help_plugin "$root") &&
     (cd "$1" && "$mvn" -B -q "$help:$3" "${@:4}" -Doutput="$2")
 }
 
@@ -4912,6 +4943,162 @@ nvd_key_by_name() {
   grep -qF '<nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>' "$1.effective.xml" &&
     grep -qF '<failBuildOnCVSS>0</failBuildOnCVSS>' "$1.effective.xml" &&
     ! grep -qE 'sentinel-4711|<nvdApiKey>|<suppressionFiles?>' "$1.effective.xml" && [[ $out != *sentinel-4711* ]]
+}
+
+# audit_says pass|fail DIR TEXT...: DIR's effective POM (help:effective-pom with -Dartifact= alone, not make audit's whole argument list), judged by
+# scripts/java/audit.py check-poms in DIR, ends so, saying each TEXT
+audit_says() {
+  local out ended=pass text
+  make_out "$2" help >/dev/null || return # makes the copy's .devkit link, which the parent POM's relativePath names
+  out=$(help_goal "$2" "$2.effective.xml" effective-pom -Dartifact= 2>&1 && cd "$2" && python3 -I "$root/scripts/java/audit.py" check-poms "$2.effective.xml" 2>&1) || ended=fail
+  for text in "${@:3}"; do [[ $out == *"$text"* ]] || ended="$ended, without '$text'"; done
+  [[ $ended == "$1" ]] || {
+    printf '%s\n' "$out"
+    return 1
+  }
+}
+
+# audit_refused DIR TEXT: make audit in DIR, with a dummy NVD_API_KEY, fails saying TEXT and without reaching dependency-check
+audit_refused() {
+  local out
+  if out=$(NVD_API_KEY=dummy-key-not-for-the-nvd make_out "$1" audit); then
+    printf '%s\n' "$out"
+    return 1
+  fi
+  [[ $out == *"$2"* && $out != *"Running OWASP dependency-check..."* ]] || { printf '%s\n' "$out"; return 1; }
+}
+
+# audit_descriptor: dependency-check-maven's aggregate descriptor binds the settings audit.py judges as it expects. No
+# fixture build resolves that plugin, so its help goal does first, checked against the checksums and without an NVD key.
+audit_descriptor() {
+  local mvn
+  mvn=$("$root/scripts/lib/pinned_maven.sh") && make_out "$work/java-multimodule" help >/dev/null &&
+    (cd "$work/java-multimodule" && "$mvn" -B -q -N org.owasp:dependency-check-maven:help >/dev/null) || return
+  python3 -I -X pycache_prefix="$work/pycache" "$root/tests/gate_properties_current.py" --audit "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository"
+}
+
+# audit_checks: the audit judge over the real effective POMs of java-multimodule copies, whose pluginManagement,
+# profiles and inheritance the poms' text would not show
+audit_checks() {
+  local module=devkit.fixture:core dc='<groupId>org.owasp</groupId><artifactId>dependency-check-maven</artifactId>'
+  local skip='<dependency-check.skip>true</dependency-check.skip>'
+  check "java-multimodule: the audit judge passes the effective POM of the build as it is" \
+    audit_says pass "$work/java-multimodule" "Audit setup: no setting or module leaves dependencies unaudited beyond the 0 accepted."
+  # audit_copy NAME FILE SED: a copy of java-multimodule in $work/audit-NAME, FILE run through SED
+  audit_copy() {
+    setup "$root/tests/fixtures/java-multimodule" "$work/audit-$1" && sed_into "$work/audit-$1/$2" "$3"
+  }
+  audit_copy property core/pom.xml "s|</project>|  <properties>$skip</properties>\n&|"
+  check "java-multimodule: a module's own dependency-check.skip fails the judge, naming the module" \
+    audit_says fail "$work/audit-property" "ERROR: module $module skips dependency-check"
+  printf '\n[[java.audit.skipped]]\nmodule = "%s"\nreason = "test data only"\n' "$module" >>"$work/audit-property/devkit.toml"
+  check "java-multimodule: the same, once an entry accepts it, passes the judge, printing the reason" \
+    audit_says pass "$work/audit-property" "$module: test data only" "beyond the 1 accepted"
+  audit_copy inherited pom.xml "s|<properties>|&\n    $skip|"
+  check "java-multimodule: dependency-check.skip in the root, inherited by every module, fails the judge, naming the root and each module" \
+    audit_says fail "$work/audit-inherited" "ERROR: the root module devkit.fixture:java-multimodule sets the property dependency-check.skip" \
+    "ERROR: module $module skips" "ERROR: module devkit.fixture:app skips"
+  audit_copy profile core/pom.xml "s|</project>|  <profiles><profile><id>audit-off</id><activation><activeByDefault>true</activeByDefault></activation><properties>$skip</properties></profile></profiles>\n&|"
+  check "java-multimodule: dependency-check.skip in an active profile of a module fails the judge, naming the module" \
+    audit_says fail "$work/audit-profile" "ERROR: module $module skips"
+  audit_copy plugin core/pom.xml "s|</project>|  <build><plugins><plugin>$dc<configuration><skip>true</skip></configuration></plugin></plugins></build>\n&|"
+  check "java-multimodule: a plugin <skip> in a module fails the judge, naming the module" \
+    audit_says fail "$work/audit-plugin" "ERROR: module $module skips"
+  # flat: the root lists group, a skipping pom module, core and app; app has group as its parent and resets the property, so
+  # the plugin still audits app, which only the root's <modules>, read with the module directories, tell from a module left out with its parent
+  audit_copy flat pom.xml "s|<module>core</module>|<module>group</module>\n    &|"
+  mkdir "$work/audit-flat/group"
+  # shellcheck disable=SC2016 # the literal ${revision} Maven reads
+  printf '<project xmlns="%s"><modelVersion>4.0.0</modelVersion><parent><groupId>devkit.fixture</groupId><artifactId>java-multimodule</artifactId><version>${revision}</version></parent><artifactId>group</artifactId><packaging>pom</packaging><properties>%s</properties></project>\n' \
+    http://maven.apache.org/POM/4.0.0 "$skip" >"$work/audit-flat/group/pom.xml"
+  sed_into "$work/audit-flat/app/pom.xml" "0,/<version>\${revision}<\/version>/s||&<relativePath>../group/pom.xml</relativePath>|; s|<artifactId>java-multimodule</artifactId>|<artifactId>group</artifactId>|; s|</project>|  <properties><dependency-check.skip>false</dependency-check.skip></properties>\n&|"
+  printf '\n[[java.audit.skipped]]\nmodule = "devkit.fixture:group"\nreason = "test data only"\n' >>"$work/audit-flat/devkit.toml"
+  check "java-multimodule: a module whose parent module skips, listed by the root, passes the judge once the parent is accepted" \
+    audit_says pass "$work/audit-flat" "beyond the 1 accepted"
+  # a module's names written again in a pom of a profile that is never active: the module matches two poms, so no pom's directory can
+  # be claimed for it by <scriptSourceDirectory> or a pom standing for its name
+  audit_copy alias pom.xml "s|</project>|  <profiles><profile><id>never</id><activation><property><name>never.set</name></property></activation><modules><module>alias</module></modules></profile></profiles>\n&|"
+  mkdir "$work/audit-alias/alias" && cp "$work/audit-alias/core/pom.xml" "$work/audit-alias/alias/pom.xml"
+  check "java-multimodule: make audit refuses a module whose names a second pom of the project also holds, before dependency-check runs" \
+    audit_refused "$work/audit-alias" "ERROR: module $module matches several poms of the project"
+  # make audit itself, with a dummy key: the first Maven run's effective POM is judged before dependency-check starts, so no
+  # NVD access happens. A profile an environment variable activates is in that POM because the run has the key.
+  audit_copy refused core/pom.xml "s|</project>|  <properties>$skip</properties>\n&|"
+  check "java-multimodule: make audit refuses a module that skips, before dependency-check runs" \
+    audit_refused "$work/audit-refused" "ERROR: module $module skips dependency-check"
+  audit_copy envprofile core/pom.xml "s|</project>|  <profiles><profile><id>audit-off</id><activation><property><name>env.NVD_API_KEY</name></property></activation><properties>$skip</properties></profile></profiles>\n&|"
+  check "java-multimodule: make audit refuses a module whose profile the environment's NVD_API_KEY activates, before dependency-check runs" \
+    audit_refused "$work/audit-envprofile" "ERROR: module $module skips dependency-check"
+  audit_copy managed pom.xml "/<pluginManagement>/{n;s|<plugins>|&<plugin>$dc<configuration><skipArtifactType>jar</skipArtifactType></configuration></plugin>|}"
+  check "java-multimodule: a root <skipArtifactType> in pluginManagement fails the judge, naming the setting" \
+    audit_says fail "$work/audit-managed" "ERROR: the root module devkit.fixture:java-multimodule sets skipArtifactType to 'jar'"
+  # make audit itself, as above, for what a pom can do to the effective POM or a setting the judge only reads there
+  # managed_config CONFIG: the sed script that gives the root's pluginManagement a dependency-check-maven entry with the configuration CONFIG
+  managed_config() { printf '/<pluginManagement>/{n;s|<plugins>|&<plugin>%s<configuration>%s</configuration></plugin>|}' "$dc" "$1"; }
+  audit_copy helpcfg pom.xml "/<pluginManagement>/{n;s|<plugins>|&<plugin><artifactId>maven-help-plugin</artifactId><configuration><projects>\${project.filters}</projects></configuration></plugin>|}"
+  check "java-multimodule: make audit refuses a configuration of the help plugin in the root pom, before dependency-check runs" \
+    audit_refused "$work/audit-helpcfg" "sets the <configuration> of org.apache.maven.plugins:maven-help-plugin"
+  audit_copy attribute pom.xml "$(managed_config '<scanDependencies combine.self="override">true</scanDependencies>')"
+  check "java-multimodule: make audit refuses a setting of the root with an attribute, before dependency-check runs" \
+    audit_refused "$work/audit-attribute" "sets scanDependencies to 'true' (it has attributes or child elements)"
+  audit_copy reactorprojects pom.xml "$(managed_config '<reactorProjects>x</reactorProjects>')"
+  check "java-multimodule: make audit refuses <reactorProjects> in the root's configuration, before dependency-check runs" \
+    audit_refused "$work/audit-reactorprojects" "sets reactorProjects in the configuration of dependency-check-maven"
+  # OSV, the second source (scripts/java/osv.sh): make audit itself, with a dummy key and dependency-check's own update off, so that it
+  # stops at its missing database without a request to the NVD; each case reads what OSV said before that. The scanner and the
+  # database come from the network.
+  local commons='<dependencies><dependency><groupId>commons-collections</groupId><artifactId>commons-collections</artifactId><version>3.2.1</version></dependency></dependencies>'
+  audit_copy osvclean pom.xml 's|^$||'
+  check "java-multimodule: make audit's OSV scan finds nothing in the unchanged build" \
+    audit_osv clean "$work/audit-osvclean" "Running OWASP dependency-check..." "OSV database: Maven/all.zip, Last-Modified: "
+  audit_copy osvfinding core/pom.xml "s|</project>|  $commons\n&|"
+  check "java-multimodule: make audit's OSV scan names a vulnerable dependency of a module, which fails make audit" \
+    audit_osv findings "$work/audit-osvfinding" "commons-collections:commons-collections 3.2.1: " "CVE-2015-7501" "not accepted in devkit.toml"
+  audit_copy osvaccepted core/pom.xml "s|</project>|  $commons\n&|"
+  check "java-multimodule: an accepted OSV advisory no longer fails make audit, and is printed with its reason" \
+    audit_osv_accepted "$work/audit-osvaccepted" commons-collections:commons-collections 3.2.1
+  audit_copy osvdeployskip core/pom.xml "s|</project>|  <properties><maven.deploy.skip>true</maven.deploy.skip></properties>\n  $commons\n&|"
+  check "java-multimodule: a module with maven.deploy.skip stays covered by OSV" \
+    audit_osv findings "$work/audit-osvdeployskip" "commons-collections:commons-collections 3.2.1: "
+  # Properties that narrow what cyclonedx-maven-plugin writes, or turn it off, in MAVEN_ARGS: the build's arguments beat them
+  MAVEN_ARGS="-Dcyclonedx.skipNotDeployed=true -DexcludeTestProject=true -DincludeCompileScope=false -DincludeRuntimeScope=false -DincludeProvidedScope=false -DincludeSystemScope=false -DincludeTestScope=true" \
+    check "java-multimodule: make audit with narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM: the finding stays" \
+    audit_osv findings "$work/audit-osvdeployskip" "commons-collections:commons-collections 3.2.1: "
+  MAVEN_ARGS="-DoutputDirectory=/nonexistent -DoutputFormat=xml -DoutputName=other -DoutputReactorProjects=true -Dcyclonedx.skip=true -Dcyclonedx.skipAttach=false -DexcludeTypes=jar -DexcludeGroupId=commons-collections -DexcludeArtifactId=core,app" \
+    check "java-multimodule: make audit with cyclonedx-maven-plugin's output and exclusion settings are forced: the finding stays" \
+    audit_osv findings "$work/audit-osvdeployskip" "commons-collections:commons-collections 3.2.1: "
+}
+
+# audit_osv clean|findings DIR TEXT...: make audit in DIR, with a dummy NVD_API_KEY and dependency-check's update off (MAVEN_ARGS the
+# caller set follows), says each TEXT and, for clean, that OSV judged no finding and failed nothing, for findings, that it listed some
+# and the target failed
+audit_osv() {
+  local out rc=0 text
+  out=$(NVD_API_KEY=dummy-key-not-for-the-nvd MAVEN_ARGS="-DautoUpdate=false ${MAVEN_ARGS-}" make_out "$2" audit) || rc=$?
+  for text in "${@:3}"; do
+    [[ $out == *"$text"* ]] || { printf "no '%s' in:\n%s\n" "$text" "$out"; return 1; }
+  done
+  if [[ $1 == clean && $out == *"no finding at or above failBuildOnCVSS 0 beyond the "* && $out != *"The OSV check failed"* ||
+    $1 == findings && $rc != 0 && $out == *"The OSV check failed (above)"* ]]; then return 0; fi
+  printf 'OSV did not say %s (make exited %s):\n%s\n' "$1" "$rc" "$out"
+  return 1
+}
+
+# audit_osv_accepted DIR PACKAGE VERSION: after DIR's devkit.toml accepts what OSV reports for the package, make audit's OSV step fails nothing
+audit_osv_accepted() {
+  audit_accept "$@" && audit_osv clean "$1" "Accepted OSV advisories (devkit.toml):" "accepted by the test"
+}
+
+# audit_accept DIR PACKAGE VERSION: DIR's devkit.toml accepts each advisory OSV reports for the package, as the ids of one
+# make audit run name them
+audit_accept() {
+  local ids id
+  ids=$(NVD_API_KEY=dummy-key-not-for-the-nvd MAVEN_ARGS=-DautoUpdate=false make_out "$1" audit 2>&1 |
+    sed -n "s|^ERROR: $2 $3: \([^ ,]*\).*|\1|p" | sort -u) || : # make audit fails on the findings it lists
+  [[ -n $ids ]] || return
+  for id in $ids; do
+    printf '\n[[java.audit.accepted]]\npackage = "%s"\nid = "%s"\nreason = "accepted by the test"\n' "$2" "$id" >>"$1/devkit.toml"
+  done
 }
 
 # source_encoding DIR: the parent's UTF-8 source and report encoding reach DIR, whose pom sets neither
@@ -5895,10 +6082,14 @@ java_part() {
     sink_file_current
   check "parent: the sink file check rejects a stale copy, naming the missing line and the regeneration command" \
     sink_file_stale
+  check "parent: cyclonedx-maven-plugin's jar at cyclonedx-plugin.version is resolved into ~/.m2 through the checked launcher, for the gate properties check" \
+    cyclonedx_plugin_resolve
   check "parent: tests/gate_properties.txt is every user property of the gate goals the pinned plugins' descriptors list, with its default, their SHA-256 verified" \
     gate_properties_current
   check "parent: the gate properties check rejects a stale copy, naming the missing row and the regeneration command" \
     gate_properties_stale
+  check "java audit: dependency-check-maven's aggregate descriptor binds the eight settings and skip as scripts/java/audit.py expects, and dependency-check-core holds the values of the internal keys it forces, their SHA-256 verified" \
+    audit_descriptor
   check "unused methods and tool-named annotations: javac -Xlint:all -Werror accepts every scripts/java/*.java" \
     unused_methods_compiles
   check "unused methods: on a corpus of two modules and a stub jar, the program lists exactly the unused methods of expected.txt, in UTF-8 under a C locale, with a project class winning over a jar's, and unused_methods.py accepts every line" \
@@ -6412,17 +6603,26 @@ vaadin_plugin_rel() {
   echo "com/vaadin/vaadin-maven-plugin/$version/vaadin-maven-plugin-$version.jar"
 }
 
-# vaadin_plugin_resolve: the jar of vaadin-maven-plugin at the Vaadin parent's vaadin.version is in ~/.m2, resolved by
-# dependency:get through mvn_checked.sh (its checksums on): help:effective-pom does not fetch plugin jars, so nothing
-# else in this part does.
-vaadin_plugin_resolve() {
-  local dep rel version
-  dep=$(dependency_plugin "$root") &&
-    rel=$(vaadin_plugin_rel "$root/java/vaadin/pom.xml") || return
-  version=${rel#*/vaadin-maven-plugin/} version=${version%%/*}
-  mvn_checked_in "$work" "$work/java-quarkus" -B -q "$dep:get" \
-    -Dartifact="com.vaadin:vaadin-maven-plugin:$version" -Dtransitive=false
+# plugin_resolve GROUP:ARTIFACT:VERSION: the jar of that plugin is in ~/.m2, resolved by dependency:get through
+# mvn_checked.sh (its checksums on), for a plugin the parent configures but no fixture build runs: help:effective-pom
+# does not fetch plugin jars, so nothing else in this part does.
+plugin_resolve() {
+  local dep
+  dep=$(dependency_plugin "$root") || return
+  mvn_checked_in "$work" "$work/java-quarkus" -B -q "$dep:get" -Dartifact="$1" -Dtransitive=false
 }
+
+# vaadin_plugin_resolve: the jar of vaadin-maven-plugin at the Vaadin parent's vaadin.version is in ~/.m2
+vaadin_plugin_resolve() {
+  local rel version
+  rel=$(vaadin_plugin_rel "$root/java/vaadin/pom.xml") || return
+  version=${rel#*/vaadin-maven-plugin/} version=${version%%/*}
+  plugin_resolve "com.vaadin:vaadin-maven-plugin:$version"
+}
+
+# cyclonedx_plugin_resolve: the jar of cyclonedx-maven-plugin at the parent's cyclonedx-plugin.version, which only
+# make audit runs, is in ~/.m2 before the gate properties check reads its descriptor
+cyclonedx_plugin_resolve() { plugin_resolve "org.cyclonedx:cyclonedx-maven-plugin:$(parent_property cyclonedx-plugin.version)"; }
 
 # plugin_parameters [POM CHECKSUMS REPO]: POM (default java/vaadin/pom.xml) defines vaadin.node.version,
 # vaadin.ci.build, vaadin.require.home.node, vaadin.pnpm.enable and vaadin.react.enable, and in the descriptor of

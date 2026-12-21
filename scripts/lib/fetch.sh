@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Sourced by scripts that install a pinned release tarball into the tools cache.
+# Sourced by scripts that install a pinned release tarball or file into the tools cache.
 
 # Relative to this file, not $DEVKIT: maven_checksums.sh and the tests run it without DEVKIT.
 # shellcheck source=SCRIPTDIR/sha256.sh
@@ -18,15 +18,35 @@
 # (`cap` below), or over a lower file-size limit the caller set, fails like any failed download. A
 # subshell, so its traps stay its own.
 fetch_sealed() {
+  _fetch_sealed tar "$@"
+}
+
+# fetch_sealed_file LABEL URLS SHA256 DIR NAME: as fetch_sealed, for a release published as a bare
+# file: the download is placed as DIR/NAME, executable, only when its sha256 is SHA256, and DIR is
+# sealed. The file is never under NAME, nor executable, before its hash matched. NAME is a plain
+# file name.
+fetch_sealed_file() {
+  _fetch_sealed file "$@"
+}
+
+# _fetch_sealed KIND LABEL URLS SHA256 DIR ARG...: what fetch_sealed (KIND tar, ARG... the members)
+# and fetch_sealed_file (KIND file, ARG the name) share.
+_fetch_sealed() {
   (
-    label=$1 pin=$3 place=$4
-    read -ra urls <<<"$2"
-    shift 4
+    kind=$1 label=$2 pin=$4 place=$5
+    read -ra urls <<<"$3"
+    shift 5
     fail() {
       echo "ERROR: $label: $*" >&2
       exit 1
     }
     # No `set -e` here: the caller's `||` would switch it off anyway.
+    if [[ $kind == file ]]; then
+      [[ $# == 1 && $1 =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || fail "not a plain file name: ${1-}"
+      asset=.download
+    else
+      asset=asset.tar.gz
+    fi
     mkdir -p "${place%/*}" || fail "cannot create ${place%/*}"
     tmp=$(mktemp -d "${place%/*}/.tmp.XXXXXX") || fail "cannot create a stage beside $place"
     trap 'sealed_remove "$tmp"' EXIT
@@ -58,7 +78,7 @@ fetch_sealed() {
     last=$((${#urls[@]} - 1))
     for i in "${!urls[@]}"; do
       url=${urls[i]}
-      rm -f "$tmp/asset.tar.gz"
+      rm -f "$tmp/$asset"
       (
         set +o posix
         trap '' XFSZ
@@ -68,16 +88,23 @@ fetch_sealed() {
         fi
         exec curl -fsSL --globoff --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 300 \
           --max-filesize "${cap}M" --retry $((i == last ? 3 : 0)) "$retry" --retry-max-time 300 \
-          -o "$tmp/asset.tar.gz" "$url"
+          -o "$tmp/$asset" "$url"
       ) && break
       ((i < last)) || fail "cannot download $url"
       echo "$label: cannot download $url; trying ${urls[i + 1]}" >&2
     done
-    got=$(sha256_of "$tmp/asset.tar.gz") || fail "cannot hash the download of $url"
-    [[ $got == "$pin" ]] ||
-      fail "sha256 mismatch for $url: got $got, devkit pins $pin; nothing was unpacked"
-    tar -xzf "$tmp/asset.tar.gz" -C "$tmp" "$@" || fail "cannot unpack $url"
-    rm "$tmp/asset.tar.gz" || fail "cannot remove the download of $url"
+    got=$(sha256_of "$tmp/$asset") || fail "cannot hash the download of $url"
+    if [[ $kind == file ]]; then
+      [[ $got == "$pin" ]] ||
+        fail "sha256 mismatch for $url: got $got, devkit pins $pin; nothing was placed"
+      chmod 755 "$tmp/$asset" || fail "cannot make the download of $url executable"
+      mv "$tmp/$asset" "$tmp/$1" || fail "cannot place the download of $url"
+    else
+      [[ $got == "$pin" ]] ||
+        fail "sha256 mismatch for $url: got $got, devkit pins $pin; nothing was unpacked"
+      tar -xzf "$tmp/$asset" -C "$tmp" "$@" || fail "cannot unpack $url"
+      rm "$tmp/$asset" || fail "cannot remove the download of $url"
+    fi
     # Read-only, directories too, like the devkit checkout.
     sealed_place "$tmp" "$place" || fail "cannot move the downloaded ${*:-archive} into $place"
   )

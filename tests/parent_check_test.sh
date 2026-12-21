@@ -1034,6 +1034,60 @@ expect "a module on the Quarkus parent through an unlisted in-project parent def
 project "$(parent)$own$hook"
 expect "a root on the base parent setting devkit.pmd.ruleset fails" 14 \
   "<devkit.pmd.ruleset> in pom.xml is a hook of devkit's derived parents, not an override point; remove it." "$dk"
+ssd='<build><scriptSourceDirectory>x</scriptSourceDirectory></build>'
+project "$(parent)$own$ssd"
+expect "a root setting build/scriptSourceDirectory passes: make audit takes a module's directory from its pom, never from this" 0 "$passed" "$dk"
+# hp_plugin BODY [GROUPID [ARTIFACTID]]: a plugin element, the help plugin by default
+hp_plugin() { printf '<plugin><groupId>%s</groupId><artifactId>%s</artifactId>%s</plugin>' "${2-org.apache.maven.plugins}" "${3-maven-help-plugin}" "$1"; }
+# hp_in WHERE PLUGIN: PLUGIN in WHERE, one of build, pluginManagement or a profile's of either
+hp_in() {
+  case $1 in
+    build) printf '<build><plugins>%s</plugins></build>' "$2" ;;
+    managed) printf '<build><pluginManagement><plugins>%s</plugins></pluginManagement></build>' "$2" ;;
+    profile) printf '<profiles><profile><id>p</id><build><plugins>%s</plugins></build></profile></profiles>' "$2" ;;
+    profile_managed) printf '<profiles><profile><id>p</id><build><pluginManagement><plugins>%s</plugins></pluginManagement></build></profile></profiles>' "$2" ;;
+  esac
+}
+hp="org.apache.maven.plugins:maven-help-plugin"
+hp_tail="make audit reads the effective POM this plugin writes, and a project's"
+project "$(parent)$own$(hp_in build "$(hp_plugin '')")"
+expect "a bare declaration of the help plugin passes" 0 "$passed" "$dk"
+project "$(parent)$own$(hp_in build "$(hp_plugin '<version>1</version><executions><execution><id>x</id><goals><goal>effective-pom</goal></goals></execution></executions>')")"
+expect "a version and an execution of the help plugin without configuration pass" 0 "$passed" "$dk"
+for where in build managed profile profile_managed; do
+  project "$(parent)$own$(hp_in $where "$(hp_plugin '<configuration><projects>x</projects></configuration>')")"
+  expect "a configuration of the help plugin ($where) fails" 14 "pom.xml sets the <configuration> of $hp: $hp_tail <configuration> for it would change what it writes; remove the <configuration>" "$dk"
+  project "$(parent)$own$(hp_in $where "$(hp_plugin '<executions><execution><configuration><artifact>x</artifact></configuration></execution></executions>')")"
+  expect "an execution's configuration of the help plugin ($where) fails" 14 "pom.xml sets the <configuration> of $hp" "$dk"
+  project "$(parent)$own$(hp_in $where "$(hp_plugin '<dependencies><dependency><groupId>g</groupId><artifactId>a</artifactId><version>1</version></dependency></dependencies>')")"
+  expect "dependencies of the help plugin ($where) fail" 14 "pom.xml sets the <dependencies> of $hp: $hp_tail <dependencies> for it would change what it writes; remove the <dependencies>" "$dk"
+done
+project "$(parent)$own$(hp_in build "$(hp_plugin '<configuration/>' ' org.apache.maven.plugins ' ' maven-help-plugin ')")"
+expect "a help plugin with padded coordinates fails" 14 "pom.xml sets the <configuration> of $hp" "$dk"
+project "$(parent)$own$(hp_in build '<plugin><artifactId>maven-help-plugin</artifactId><configuration/></plugin>')"
+expect "a help plugin of the default group, written without it, fails" 14 "pom.xml sets the <configuration> of $hp" "$dk"
+project "$(parent)$own$(hp_in build "$(hp_plugin '<configuration/>' org.other)")"
+expect "another group's maven-help-plugin is another plugin" 0 "$passed" "$dk"
+project "$(parent)$own$(hp_in build "$(hp_plugin '<configuration/>' "\${g}")")"
+expect "a groupId written with a property may be the help plugin" 14 "pom.xml sets the <configuration> of $hp" "$dk"
+project "$(parent)$own$(hp_in build "$(hp_plugin '<configuration/>' "\${g}" maven-compiler-plugin)")"
+expect "a groupId written with a property does not make another artifact the help plugin" 0 "$passed" "$dk"
+project "$(parent)$own$(hp_in build "$(hp_plugin '<configuration/>' org.apache.maven.plugins "\${a}")")"
+expect "an artifactId written with a property may be the help plugin" 14 "pom.xml sets the <configuration> of $hp" "$dk"
+project "$(parent)$own$(hp_in build "$(hp_plugin '<configuration/>' "\${g}" "\${a}")")"
+expect "a plugin written with a property in both coordinates may be the help plugin" 14 "pom.xml sets the <configuration> of $hp" "$dk"
+project "$(parent)$own$(hp_in build "$(hp_plugin '<configuration/>' '' maven-help-plugin)")"
+expect "an empty groupId is no help plugin, as Maven reads it" 0 "$passed" "$dk"
+cdx_plugin() { hp_plugin "$1" org.cyclonedx cyclonedx-maven-plugin; }
+project "$(parent)$own$(hp_in build "$(cdx_plugin '<executions><execution><id>x</id><goals><goal>makeAggregateBom</goal></goals></execution></executions>')")"
+expect "a CycloneDX plugin without a version or configuration passes" 0 "$passed" "$dk"
+for kind in version configuration dependencies; do
+  project "$(parent)$own$(hp_in profile_managed "$(cdx_plugin "<$kind/>")")"
+  expect "a <$kind> of the CycloneDX plugin fails" 14 "pom.xml sets the <$kind> of org.cyclonedx:cyclonedx-maven-plugin: make audit reads the SBOM this plugin writes" "$dk"
+done
+project "$(parent)$own"
+module "$(parent "$version" "../$vpath" $v)$own$(hp_in managed "$(hp_plugin '<configuration/>')")"
+expect "a module configuring the help plugin fails" 14 "app-api/pom.xml sets the <configuration> of $hp" "$dk"
 project "$(parent)$own"
 module "$(parent "$version" "../$vpath" $v)$own<properties><devkit.spotbugs.filters>,x.xml</devkit.spotbugs.filters></properties>"
 expect "a module on the Vaadin parent setting devkit.spotbugs.filters fails" 14 \

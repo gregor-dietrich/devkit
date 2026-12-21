@@ -3,6 +3,30 @@
 # (pin, force, tuning, accepted, closed or inert) and the basis (case TEXT, measured RECORD, read REASON or
 # while PROPERTY). The classes, the evidence each takes and the check that holds this file to the snapshot,
 # tests/run.sh and the contract are in docs/contract.md, Parent POM; tests/gate_properties_classified.py checks it.
+cyclonedx-maven-plugin	analyzer	analyzer	default	inert	read the unused-dependency analyzer: with -Danalyzer=none the components are the same (measured cyclonedx@2.9.3 2026-12-20: java-multimodule scratch copy, components identical to the default run)
+cyclonedx-maven-plugin	cyclonedx.classifier	classifier	cyclonedx	inert	while cyclonedx.skipAttach
+cyclonedx-maven-plugin	cyclonedx.skip	skip	false	force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	cyclonedx.skipAttach	skipAttach	false	force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	cyclonedx.skipNotDeployed	skipNotDeployed	true	pin	case narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM
+cyclonedx-maven-plugin	cyclonedx.verbose	verbose	false	inert	read logging: with it on the components are the same (measured cyclonedx@2.9.3 2026-12-20: java-multimodule scratch copy, components identical to the default run)
+cyclonedx-maven-plugin	detectUnusedForOptionalScope	detectUnusedForOptionalScope	false	inert	read with -DdetectUnusedForOptionalScope=true the components are the same (measured cyclonedx@2.9.3 2026-12-20: java-multimodule scratch copy, components identical to the default run)
+cyclonedx-maven-plugin	excludeArtifactId	excludeArtifactId		force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	excludeGroupId	excludeGroupId		force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	excludeTestProject	excludeTestProject	false	pin	case narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM
+cyclonedx-maven-plugin	excludeTypes	excludeTypes		force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	includeBomSerialNumber	includeBomSerialNumber	true	inert	read the SBOM's serial number: with it off the components are the same (measured cyclonedx@2.9.3 2026-12-20: java-multimodule scratch copy, components identical to the default run)
+cyclonedx-maven-plugin	includeCompileScope	includeCompileScope	true	pin	case narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM
+cyclonedx-maven-plugin	includeLicenseText	includeLicenseText	false	inert	read the licence text of a component: with it on the components are the same (measured cyclonedx@2.9.3 2026-12-20: java-multimodule scratch copy, components identical to the default run)
+cyclonedx-maven-plugin	includeProvidedScope	includeProvidedScope	true	pin	case narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM
+cyclonedx-maven-plugin	includeRuntimeScope	includeRuntimeScope	true	pin	case narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM
+cyclonedx-maven-plugin	includeSystemScope	includeSystemScope	true	pin	case narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM
+cyclonedx-maven-plugin	includeTestScope	includeTestScope	false	pin	case narrowing -D of cyclonedx-maven-plugin change nothing in the SBOM
+cyclonedx-maven-plugin	outputDirectory	outputDirectory	${project.build.directory}	force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	outputFormat	outputFormat	all	force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	outputName	outputName	bom	force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	outputReactorProjects	outputReactorProjects	true	force	case cyclonedx-maven-plugin's output and exclusion settings are forced
+cyclonedx-maven-plugin	projectType	projectType	library	inert	read the type of the metadata component: with application the components are the same (measured cyclonedx@2.9.3 2026-12-20: java-multimodule scratch copy, components identical to the default run)
+cyclonedx-maven-plugin	schemaVersion	schemaVersion	1.6	inert	read the SBOM's format version: 1.2 to 1.6 give the same components, and 1.0 fails its build (measured cyclonedx@2.9.3 2026-12-20: java-multimodule scratch copy, components identical to the default run)
 jacoco-maven-plugin	jacoco.address	address		inert	read agent option read only with output=tcpserver or tcpclient, which per the descriptor write no exec file, so coverage-data fails, as in the jacoco.output=none run (jacoco.output record: no exec written)
 jacoco-maven-plugin	jacoco.append	append		inert	read the effective default is true, which the parent relies on (failsafe appends to the exec file); that is the agent's runtime default, the descriptor gives none for prepare-agent; false only discards earlier data
 jacoco-maven-plugin	jacoco.classDumpDir	classDumpDir		inert	read writes the instrumented class files for debugging to a directory no gate reads by default (descriptor); aiming it at a file a gate reads is unmeasured (docs/contract.md, Parent POM), and the accepted jacoco.check.lineMinimum dominates any dilution

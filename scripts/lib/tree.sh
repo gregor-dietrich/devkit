@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Sourced by devkit's own Makefile, scripts and tests, and by scripts/java/lint.sh for one plugin version.
+# Sourced by devkit's own Makefile, scripts and tests, and by scripts/java/lint.sh and scripts/java/audit.sh for one plugin version.
 
 # listed SRC DEST: copy to DEST what git lists in SRC, tracked or untracked but not ignored
 listed() {
@@ -23,24 +23,28 @@ sys.exit("java/parent/pom.xml declares no <version>") if not version else print(
 parent_property() { sed -n "s|^ *<$1>\\(.*\\)</$1>.*|\\1|p" "${2:-$root/java/parent/pom.xml}"; }
 
 # frontend_plugins ROOT: the plugins check_frontend_deps.py of the devkit tree at ROOT runs through
-# MVN_CMD (HELP_EVALUATE, DEPENDENCY_GET), as groupId:artifactId:version, one per line; dependency_plugin takes the
-# dependency plugin's from it
+# MVN_CMD (HELP_EVALUATE, DEPENDENCY_GET), as groupId:artifactId:version, one per line; dependency_plugin and
+# help_plugin take the dependency plugin's and the help plugin's from it
 frontend_plugins() {
   sed -nE 's/^(HELP_EVALUATE|DEPENDENCY_GET) = "([^:"]*:[^:"]*:[^:"]*):[^:"]*"$/\2/p' \
     "$1/scripts/java/check_frontend_deps.py"
 }
 
-# dependency_plugin ROOT: the maven-dependency-plugin of frontend_plugins ROOT, as groupId:artifactId:version; prints
+# pinned_plugin NAME ROOT: the plugin NAME (its artifactId) of frontend_plugins ROOT, as groupId:artifactId:version; prints
 # one ERROR line and fails unless there is exactly one, in that form
-dependency_plugin() {
+pinned_plugin() {
   local plugin
-  plugin=$(frontend_plugins "$1" | grep ':maven-dependency-plugin:' || true)
-  [[ $plugin =~ ^[A-Za-z0-9_.-]+:maven-dependency-plugin:[0-9][0-9A-Za-z.-]*$ ]] || {
-    echo "ERROR: check_frontend_deps.py does not pin exactly one maven-dependency-plugin." >&2
+  plugin=$(frontend_plugins "$2" | grep ":$1:" || true)
+  [[ $plugin =~ ^[A-Za-z0-9_.-]+:$1:[0-9][0-9A-Za-z.-]*$ ]] || {
+    echo "ERROR: check_frontend_deps.py does not pin exactly one $1." >&2
     return 1
   }
   echo "$plugin"
 }
+
+# dependency_plugin ROOT, help_plugin ROOT: the maven-dependency-plugin and the maven-help-plugin of frontend_plugins ROOT
+dependency_plugin() { pinned_plugin maven-dependency-plugin "$1"; }
+help_plugin() { pinned_plugin maven-help-plugin "$1"; }
 
 # maven_version ROOT: the Maven version scripts/lib/pinned_maven.sh of the devkit tree at ROOT pins
 maven_version() { sed -n 's/^version=//p' "$1/scripts/lib/pinned_maven.sh"; }

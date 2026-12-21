@@ -67,7 +67,7 @@ expect() {
 
 reset
 expect "an equal snapshot passes" 0 "is what the descriptors"
-if [[ $(grep -c . "$work/snap") == 11 && $(grep -c 'maven-pmd-plugin	maven-pmd-plugin.a	checkA	1$' "$work/snap") == 1 ]]; then
+if [[ $(grep -c . "$work/snap") == 12 && $(grep -c 'maven-pmd-plugin	maven-pmd-plugin.a	checkA	1$' "$work/snap") == 1 ]]; then
   echo "PASS the snapshot holds one deduplicated row per binding, not the skipped, literal, own and mixed ones, with the parameter name"
 else
   echo "FAIL the snapshot rows: $(cat "$work/snap")"
@@ -76,7 +76,7 @@ fi
 
 reset
 tail -n +2 "$work/snap" >"$work/snap.new" && mv "$work/snap.new" "$work/snap"
-expect "a removed row fails naming it" 1 "+ jacoco-maven-plugin | jacoco-maven-plugin.a | checkA | 1"
+expect "a removed row fails naming it" 1 "+ cyclonedx-maven-plugin | cyclonedx-maven-plugin.a | checkA | 1"
 
 reset
 printf 'maven-pmd-plugin\textra.row\tparam\t\n' >>"$work/snap"
@@ -193,5 +193,81 @@ expect "a malformed checksums line fails naming its line number" 1 "line $(($(wc
 
 reset
 expect "wrong arity exits 2" 2 "Usage:" "$work/sums" "$repo"
+
+# audit_jar [SED [PROPERTIES-SED [MOJO-LINES]]]: $work/audit.sums and $work/audit-repo hold a dependency-check-maven jar whose aggregate goal binds
+# each setting of audit.py's SETTINGS (and skip, project, reactorProjects, session) as the real descriptor does, the descriptor run
+# through SED, and a dependency-check-core jar whose dependencycheck.properties holds the value of each key of audit.py's INTERNAL
+# (none for a key with a fallback, as the real file has none for odc.ecosystem.maxquerylimit.java), run through PROPERTIES-SED, and a mojo.properties of the plugin with the lines MOJO-LINES beside its own
+audit_jar() {
+  python3 -I - "$root" "$work" "${1-}" "${2-}" "${3-}" <<'PY'
+import hashlib, subprocess, sys, zipfile
+from pathlib import Path
+root, work, sed, props_sed, mojo = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+sys.path.insert(0, str(root / "scripts" / "java"))
+import audit
+rows = [f'<{s.name} implementation="x"' + (f' default-value="{s.default}"' if s.default and s.name != "jarAnalyzerEnabled" else "") + f">${{{s.prop}}}</{s.name}>" for s in audit.SETTINGS]
+rows += ['<skip default-value="false">${dependency-check.skip}</skip>', "<project>${project}</project>", "<reactorProjects>${reactorProjects}</reactorProjects>", "<session/>"]
+xml = "<plugin><mojos><mojo><goal>aggregate</goal><configuration>" + "".join(rows) + "</configuration></mojo></mojos></plugin>"
+xml = subprocess.run(["sed", sed], input=xml, capture_output=True, text=True, check=True).stdout if sed else xml
+rel = "org/owasp/dependency-check-maven/1.0/dependency-check-maven-1.0.jar"
+jar = work / "audit-repo" / rel
+jar.parent.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(jar, "w") as z:
+    z.writestr("META-INF/maven/plugin.xml", xml)
+    z.writestr("mojo.properties", "# the plugin's own\ndata.directory=x\n" + mojo)
+props = "# the keys make audit forces\n" + "".join(f"{i.key}={i.value}\n" for i in audit.INTERNAL if not i.fallback) + "other.key : x\n"
+props = subprocess.run(["sed", props_sed], input=props, capture_output=True, text=True, check=True).stdout if props_sed else props
+core_rel = "org/owasp/dependency-check-core/2.0/dependency-check-core-2.0.jar"
+core = work / "audit-repo" / core_rel
+core.parent.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(core, "w") as z:
+    z.writestr("dependencycheck.properties", props)
+(work / "audit.sums").write_text("".join(f"{hashlib.sha256((work / 'audit-repo' / r).read_bytes()).hexdigest()}  {r}\n" for r in (rel, core_rel)))
+PY
+}
+audit_expect() { # LABEL WANT-STATUS WANT-TEXT...: the --audit check on the jar audit_jar wrote
+  local out rc=0 text ok=true
+  out=$(python3 -I "$check" --audit "$work/audit.sums" "$work/audit-repo" 2>&1) || rc=$?
+  for text in "${@:3}"; do [[ $out == *"$text"* ]] || ok=false; done
+  if [[ $rc == "$2" && $ok == true && $out != *Traceback* ]]; then echo "PASS $1"; else echo "FAIL $1 (exit $rc): $out"; fails=$((fails + 1)); fi
+}
+audit_jar
+audit_expect "--audit passes on a descriptor that binds the settings as audit.py expects" 0 "binds the settings make audit forces and judges as audit.py expects, and dependency-check-core holds the values of its internal keys"
+audit_jar 's/odc.excludes/odc.exclude/'
+audit_expect "--audit fails on a renamed property, naming the parameter" 1 "excludes is bound to '\${odc.exclude}' with default '', audit.py expects \${odc.excludes}"
+audit_jar 's/failOnError implementation="x" default-value="true"/failOnError implementation="x" default-value="false"/'
+audit_expect "--audit fails on a re-defaulted parameter, naming it" 1 "failOnError is bound to '\${failOnError}' with default 'false'"
+audit_jar 's/<jarAnalyzerEnabled implementation="x">/<jarAnalyzerEnabled implementation="x" default-value="false">/'
+audit_expect "--audit fails on a default where the descriptor gave none" 1 "jarAnalyzerEnabled is bound to '\${jarAnalyzerEnabled}' with default 'false'"
+audit_jar 's/<skipSystemScope /<skipSystemScopes /; s/<\/skipSystemScope>/<\/skipSystemScopes>/'
+audit_expect "--audit fails on a parameter the descriptor lacks, naming it" 1 "skipSystemScope is no parameter of aggregate"
+audit_jar 's/<session\/>//'
+audit_expect "--audit fails when a read-only parameter audit.py refuses is gone" 1 "session is no parameter of aggregate"
+audit_jar 's/dependency-check.skip/dependency-check.skipp/'
+audit_expect "--audit fails on a renamed skip property" 1 "skip is bound to '\${dependency-check.skipp}'"
+audit_jar '' 's/^analyzer.cpe.enabled=true/analyzer.cpe.enabled=false/'
+audit_expect "--audit fails on a changed internal key, naming it" 1 "analyzer.cpe.enabled is 'false' in dependencycheck.properties, audit.py expects 'true'"
+audit_jar '' 's/^ecosystem.skip.cpeanalyzer=npm/ecosystem.skip.cpeanalyzer=npm,java/'
+audit_expect "--audit fails on a changed list value" 1 "ecosystem.skip.cpeanalyzer is 'npm,java'"
+audit_jar '' '' $'analyzer.cpe.enabled=false\n'
+audit_expect "--audit fails on a key of INTERNAL the plugin's mojo.properties names" 1 "mojo.properties of the plugin names analyzer.cpe.enabled"
+audit_jar '' 's/^analyzer.nvdcve.enabled=true//'
+audit_expect "--audit fails on an internal key the file no longer has" 1 "analyzer.nvdcve.enabled is None in dependencycheck.properties"
+audit_jar '' 's/^odc.ecosystem.maxquerylimit.default=100/odc.ecosystem.maxquerylimit.default=50/'
+audit_expect "--audit fails on the default limit, and on the key that falls back to it" 1 "odc.ecosystem.maxquerylimit.default is '50'" "odc.ecosystem.maxquerylimit.java is '50'"
+audit_jar '' 's/^other.key : x/odc.ecosystem.maxquerylimit.java=7/'
+audit_expect "--audit fails when a key with a fallback is set in the file" 1 "odc.ecosystem.maxquerylimit.java is '7'"
+echo tampered >>"$work/audit-repo/org/owasp/dependency-check-maven/1.0/dependency-check-maven-1.0.jar"
+audit_expect "--audit fails on a jar whose bytes differ from the listed hash" 1 "SHA-256"
+audit_jar
+echo tampered >>"$work/audit-repo/org/owasp/dependency-check-core/2.0/dependency-check-core-2.0.jar"
+audit_expect "--audit fails on a core jar whose bytes differ from the listed hash" 1 "SHA-256"
+printf 'garbage\n' >"$work/audit.sums"
+audit_expect "--audit fails on a malformed listing" 1 "is not"
+audit_jar
+: >"$work/audit.sums"
+audit_expect "--audit fails on a listing without the jar" 1 "exactly one dependency-check-maven jar, found: none"
+audit_jar
+expect "--audit with a wrong arity exits 2" 2 "Usage:" --audit "$work/audit.sums"
 
 [[ $fails == 0 ]]

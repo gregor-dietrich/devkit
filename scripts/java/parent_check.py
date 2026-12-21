@@ -80,6 +80,29 @@ XML_SPACE = " \t\n\r"
 # The elements holding a pom's modules and properties: its own and its profiles', not those of a plugin's configuration.
 MODULES = ("modules/module", "profiles/profile/modules/module")
 PROPERTIES = ("properties/*", "profiles/profile/properties/*")
+PLUGIN_LISTS = tuple(f"{p}build/{q}plugins/plugin" for p in ("", "profiles/profile/") for q in ("", "pluginManagement/"))
+# make audit reads what these plugins write, so a project pom sets none of the elements listed for one (what a parent sets
+# stays): the plugin's groupId and artifactId, what make audit reads of it, and each kind of element refused with the paths
+# below the <plugin> where it is found. A bare declaration stays allowed.
+READ_BY_AUDIT = (
+    (
+        ("org.apache.maven.plugins", "maven-help-plugin"),
+        "the effective POM this plugin writes",
+        (
+            ("configuration", ("configuration", "executions/execution/configuration")),
+            ("dependencies", ("dependencies",)),
+        ),
+    ),
+    (
+        ("org.cyclonedx", "cyclonedx-maven-plugin"),
+        "the SBOM this plugin writes",
+        (
+            ("version", ("version",)),
+            ("configuration", ("configuration", "executions/execution/configuration")),
+            ("dependencies", ("dependencies",)),
+        ),
+    ),
+)
 # The HTML entities Maven's reader (plexus-utils' MXParser) resolves besides the five XML predefines, which expat has:
 # declared to expat as a foreign DTD, each as the character reference it stands for.
 HTML_ENTITIES = "".join(
@@ -535,6 +558,27 @@ def holds(pom: ET.Element, group: str | None, artifact: str | None) -> bool:
     return (own_artifact == artifact or "${" in own_artifact) and group_matches
 
 
+def is_plugin(plugin: ET.Element, wanted: tuple[str, str]) -> bool:
+    """Whether the <plugin> is the wanted (groupId, artifactId) as Maven reads it: its groupId, org.apache.maven.plugins when
+    absent, and its artifactId, trimmed. A coordinate written with ${ may stand for the wanted one, and counts as it."""
+    group = raw(plugin, "groupId")
+    group = "org.apache.maven.plugins" if group is None else group
+    artifact = raw(plugin, "artifactId") or ""
+    return all(expected == found or "${" in found for expected, found in zip(wanted, (group, artifact)))
+
+
+def check_plugins(path: Path, pom: ET.Element) -> None:
+    """Refuse an element of READ_BY_AUDIT's plugins in the project pom, its profiles and pluginManagement included."""
+    for wanted, what, refused in READ_BY_AUDIT:
+        for kind, tags in refused:
+            for plugin in elements(pom, PLUGIN_LISTS):
+                if is_plugin(plugin, wanted) and any(plugin.find(tag) is not None for tag in tags):
+                    raise Failure(
+                        f"{shown(path)} sets the <{kind}> of {':'.join(wanted)}: make audit reads {what}, and a "
+                        f"project's <{kind}> for it would change what it writes; remove the <{kind}> (a bare declaration stays allowed)."
+                    )
+
+
 def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -> None:
     """Refuse a pom walked, project or chain, whose non-devkit <parent> Maven may look up in a repository.
 
@@ -941,6 +985,7 @@ def check() -> str:
                     f"<{prop.tag}> in {shown(path)} is a hook of devkit's derived parents, "
                     "not an override point; remove it."
                 )
+        check_plugins(path, pom)
         check_lists(path, pom, sinks)
     for entry in shipped[1:]:
         try:

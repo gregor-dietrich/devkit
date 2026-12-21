@@ -162,7 +162,11 @@ expect "a devkit.toml that is not TOML fails" 1 "${run[@]}" -- "ERROR: cannot re
 config 'java = 1'
 expect "java not a table fails" 1 "${run[@]}" -- "ERROR: [java] in devkit.toml must be a table."
 config '[java]' 'other = 1'
-expect "an unknown key in [java] fails" 1 "${run[@]}" -- "unknown key(s) other; it reads only unused-methods."
+expect "an unknown key in [java] fails" 1 "${run[@]}" -- "unknown key(s) other; it reads only audit and unused-methods."
+config '[java]' '"x\ty" = 1'
+expect "an unknown key in [java] is printed with its control characters escaped" 1 "${run[@]}" -- 'unknown key(s) x\ty; it reads only audit and unused-methods.'
+config '[java.unused-methods]' '"x\ty" = 1'
+expect "an unknown key in [java.unused-methods] is printed with its control characters escaped" 1 "${run[@]}" -- 'unknown key(s) x\ty; it reads only accepted.'
 config '[java]' 'unused-methods = 1'
 expect "unused-methods not a table fails" 1 "${run[@]}" -- "ERROR: [java.unused-methods] in devkit.toml must be a table."
 config '[java.unused-methods]' 'other = 1'
@@ -198,6 +202,8 @@ config '[devkit]' 'version = "v0.0.0"'
 expect "no [java] table and no finding passes" 0 "${run[@]}" -- "Unused methods: none beyond the 0 accepted in devkit.toml."
 config '[java]'
 expect "an empty [java] passes" 0 "${run[@]}" -- "Unused methods: none beyond the 0 accepted in devkit.toml."
+config '[java.audit]' 'skipped = []'
+expect "a [java.audit] table beside is not this check's concern" 0 "${run[@]}" -- "Unused methods: none beyond the 0 accepted in devkit.toml."
 config '[java.unused-methods]'
 expect "no accepted passes" 0 "${run[@]}" -- "Unused methods: none beyond the 0 accepted in devkit.toml."
 config '[java.unused-methods]' 'accepted = []'

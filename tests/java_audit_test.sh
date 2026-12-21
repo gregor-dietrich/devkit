@@ -11,8 +11,23 @@
 # answer (dubious ownership, no git) refuses the file while its trace output on
 # stderr changes nothing, that CRLF files, failing commands and an exit in the
 # file are handled, that a malformed line leaves the key in no output, and the
-# goal, the -DfailBuildOnCVSS=0 fallback and the suppression file argument. The
-# fake Maven writes a report
+# goal, the -DfailBuildOnCVSS=0 fallback and the suppression file argument, and that a
+# -DsuppressionFile in MAVEN_ARGS or .mvn/maven.config is refused before Maven runs. The
+# fake Maven is called twice, with the same arguments after the goals and the same environment: first for
+# the help plugin's effective-pom (the plugin at the version check_frontend_deps.py pins) and
+# cyclonedx-maven-plugin's makeAggregateBom, whose file is judged before dependency-check runs, then for the
+# help plugin's goal and dependency-check together, whose file is judged again after it; the arguments are the
+# forced ones, the settings and internal keys of audit.py in order, then the SBOM's, and the suppression file
+# the OSV step writes, which does not exist yet in the first call.
+# Between them osv.sh scans the SBOM: a scanner stub sits in the seeded tools cache (logging its arguments,
+# directory, environment and the number of Maven runs before it), a curl stub serves a small zip. Checks: the
+# scan comes after check-poms and before dependency-check; a finding fails the target but dependency-check
+# still runs and gets the rules of what devkit.toml accepts, with the project's own; a failing download, a
+# damaged zip, a scanner that exits 127 or 3, a missing SBOM and a scanner that cannot be installed stop with
+# 2 before dependency-check; the key reaches neither curl nor the scanner; an osv-scanner.toml in the project
+# has no effect; every temporary directory is gone. A refusal (a skipped module nothing
+# accepts, an invalid devkit.toml entry, a failing effective-pom) comes before dependency-check, and
+# the temporary directory is gone after a pass and after a refusal. The fake writes a report
 # under target/ (dependency-check-report.html unless a case sets MVN_REPORT, or
 # MVN_REPORT_FILE for a whole name such as dependency-check-junit.xml, or
 # MVN_NO_REPORT for none): the report cases check that a run writing none fails
@@ -26,14 +41,14 @@
 # Maven with what it printed, and one that starts runs once, at the root, before
 # Maven. With the file only below a module, in target/, in node_modules or in a
 # nested checkout, pnpm is not run. A find that does not run is refused. A
-# curl stub that fails sits first on PATH, so no case can reach the network.
+# curl stub sits first on PATH, so no case can reach the network.
 # Prints PASS/FAIL per check. No Maven, no network.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
 . "$root/scripts/lib/tree.sh"
-work=$(mktemp -d)
+work=$(cd "$(mktemp -d)" && pwd -P) # the real path: audit.py compares directories
 # No -- for chmod: macOS's rejects it; || : keeps set -e from ending the trap before rm.
 trap 'chmod -R u+w "${work:?}" 2>/dev/null || :; rm -rf -- "${work:?}"' EXIT # the pinned Maven's cache is read-only
 version=$(parent_version "$root")
@@ -53,20 +68,111 @@ mkdir -p "$HOME"
 maven=$(maven_version "$root")
 mvn_bin=$XDG_CACHE_HOME/devkit/tools/maven-$maven/apache-maven-$maven/bin
 mkdir -p "$work/bin" "$mvn_bin"
-# It writes the report the plugin would, named dependency-check-report.$MVN_REPORT (html by default) or,
-# when MVN_REPORT_FILE is set, that file name, unless MVN_NO_REPORT is set.
-# shellcheck disable=SC2016 # expands when the fake runs
-printf '%s\n' '#!/bin/bash' \
-  'printf "%s\n" "$@" >>"$MVN_LOG"' \
-  'printf "key=%s\n" "${NVD_API_KEY-unset}" >>"$MVN_LOG"' \
-  '[[ -n ${MVN_NO_REPORT-} ]] || { mkdir -p target && : >"target/${MVN_REPORT_FILE:-dependency-check-report.${MVN_REPORT:-html}}"; }' >"$mvn_bin/mvn"
+# Called twice by audit.sh, the second time for both goals. A call with the help plugin's effective-pom goal writes the
+# effective POM to its -Doutput file (the file MVN_EFFECTIVE names, the second time MVN_EFFECTIVE2 if set, else a minimal
+# one of the working directory), logs the key it sees as effective-key, whether an old report was there as report-before
+# and the output path as output=, and fails when MVN_EFFECTIVE_FAIL is set. A call with the dependency-check goal writes the
+# report the plugin would, named dependency-check-report.$MVN_REPORT (html by default) or, when MVN_REPORT_FILE is set,
+# that file name, unless MVN_NO_REPORT is set.
+cat >"$mvn_bin/mvn" <<'MVN'
+#!/bin/bash
+printf "%s\n" "$@" >>"$MVN_LOG"
+printf "key=%s\n" "${NVD_API_KEY-unset}" >>"$MVN_LOG"
+n=$(($(cat "$MVN_LOG.n" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$MVN_LOG.n"
+if [[ " $* " == *:effective-pom\ * ]]; then
+  printf "effective-key=%s\n" "${NVD_API_KEY-unset}" >>"$MVN_LOG"
+  printf "report-before=%s\n" "$([[ -e target/dependency-check-report.html ]] && echo yes || echo no)" >>"$MVN_LOG"
+  for arg; do [[ $arg != -Doutput=* ]] || out=${arg#-Doutput=}; done
+  printf "output=%s\n" "$out" >>"$MVN_LOG"
+  printf "output-before=%s\n" "$([[ -e $out ]] && echo yes || echo no)" >>"$MVN_LOG"
+  [[ -z ${MVN_EFFECTIVE_FAIL-} ]] || { echo "maven could not describe the build" >&2; exit 1; }
+  source=${MVN_EFFECTIVE-}
+  [[ $n == 1 || -z ${MVN_EFFECTIVE2-} ]] || source=$MVN_EFFECTIVE2
+  if [[ -n $source ]]; then cp "$source" "$out"; else
+    printf '<project><groupId>my.app</groupId><artifactId>my-app</artifactId></project>' >"$out"
+  fi
+fi
+for arg; do
+  case $arg in
+    -DsuppressionFile=*) supp=${arg#-DsuppressionFile=} ;;
+    -DoutputDirectory=*) sbomdir=${arg#-DoutputDirectory=} ;;
+    -DoutputName=*) sbomname=${arg#-DoutputName=} ;;
+  esac
+done
+# the suppression file as this call finds it, if it exists
+[[ -z ${supp-} || ! -f $supp ]] || cp "$supp" "$MVN_LOG.supp$n"
+# cyclonedx-maven-plugin's makeAggregateBom writes the SBOM MVN_SBOM names, else the default one, as DIR/NAME.json
+if [[ " $* " == *:makeAggregateBom\ * && -z ${MVN_NO_SBOM-} ]]; then
+  mkdir -p "$sbomdir" && cp "${MVN_SBOM:-$SBOM_DEFAULT}" "$sbomdir/$sbomname.json"
+fi
+[[ " $* " == *:aggregate\ * ]] || exit 0
+[[ -z ${MVN_AGG_FAIL-} ]] || { echo "dependency-check failed" >&2; exit 3; }
+[[ -n ${MVN_NO_REPORT-} ]] || { mkdir -p target && : >"target/${MVN_REPORT_FILE:-dependency-check-report.${MVN_REPORT:-html}}"; }
+MVN
 cat >"$work/bin/mvn" <<'MVN'
 #!/bin/bash
 echo decoy >>"$MVN_LOG"
 exit 1
 MVN
-printf '#!/bin/sh\nexit 22\n' >"$work/bin/curl"
+# the curl stub: logs its arguments and the key it sees to $CURL_LOG; fails when CURL_FAIL is set; for `--help all` prints
+# nothing; for a download writes the response header (-D) and serves the zip CURL_ZIP, else the default one
+cat >"$work/bin/curl" <<'CURL'
+#!/bin/bash
+printf 'args=%s\nkey=%s\n' "$*" "${NVD_API_KEY-unset}" >>"${CURL_LOG:-/dev/null}"
+prev=
+for arg; do
+  case $prev in -o) target=$arg ;; -D) headers=$arg ;; esac
+  prev=$arg
+done
+[[ -z ${CURL_FAIL-} ]] || exit 22
+[[ -n ${target-} ]] || exit 0
+[[ -z ${headers-} ]] || printf 'HTTP/2 200\r\nlast-modified: Fri, 18 Dec 2026 23:48:30 GMT\r\n\r\n' >"$headers"
+cp "${CURL_ZIP:-$DB_ZIP}" "$target"
+CURL
 chmod +x "$mvn_bin/mvn" "$work/bin/mvn" "$work/bin/curl"
+
+# osv.sh's pinned scanner, seeded into the tools cache under its version and platform: a stub that logs to $SCAN_LOG what it
+# sees (arguments, working directory, the key, the database directory, the size of its --config file, how many Maven runs
+# came before it), exits 127 when its SBOM is missing, else writes the report REPORT_FILE names (default: no finding)
+# and exits SCAN_RC
+osv_version=$(sed -n 's/^version=//p' "$root/scripts/java/osv.sh")
+case $(uname -m) in x86_64) osv_arch=amd64 ;; aarch64 | arm64) osv_arch=arm64 ;; *) osv_arch=$(uname -m) ;; esac
+scanner=$XDG_CACHE_HOME/devkit/tools/osv-scanner-$osv_version-$(uname -s | tr '[:upper:]' '[:lower:]')_$osv_arch/osv-scanner
+mkdir -p "${scanner%/*}"
+cat >"$scanner" <<'SCANNER'
+#!/bin/bash
+prev=
+for arg; do
+  case $prev in --output-file) report=$arg ;; --config) config=$arg ;; esac
+  prev=$arg
+done
+{
+  printf 'args=%s\ncwd=%s\nkey=%s\ndb=%s\n' "$*" "$PWD" "${NVD_API_KEY-unset}" "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY-}"
+  printf 'config-size=%s\nmaven-runs=%s\n' "$(wc -c <"$config" | tr -d ' ')" "$(cat "$MVN_LOG.n")"
+  printf 'database=%s\n' "$([[ -f $OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/Maven/all.zip ]] && echo present || echo absent)"
+} >>"$SCAN_LOG"
+[[ -f ${*: -1} ]] || exit 127
+cp "${REPORT_FILE:-$REPORT_CLEAN}" "$report"
+exit "${SCAN_RC:-0}"
+SCANNER
+chmod +x "$scanner"
+# fixtures: the database (a zip with one entry), an SBOM of the default effective POM's project with one dependency, osv-scanner's
+# report for it without and with a finding (scored 7.5, above the default threshold 0)
+export DB_ZIP=$work/db.zip SBOM_DEFAULT=$work/sbom.json REPORT_CLEAN=$work/report-clean.json REPORT_FINDING=$work/report-finding.json
+python3 -I - "$work" <<'PY'
+import json, sys, zipfile
+w = sys.argv[1]
+with zipfile.ZipFile(f"{w}/db.zip", "w") as z:
+    z.writestr("GHSA-aaaa-bbbb-cccc.json", "{}")
+json.dump({"bomFormat": "CycloneDX", "metadata": {"component": {"group": "my.app", "name": "my-app", "version": "1", "purl": "pkg:maven/my.app/my-app@1?type=pom"}},
+           "components": [{"type": "library", "group": "lib", "name": "x", "version": "1.0", "purl": "pkg:maven/lib/x@1.0?type=jar"}]}, open(f"{w}/sbom.json", "w"))
+package = {"package": {"name": "lib:x", "version": "1.0", "ecosystem": "Maven", "purl": "pkg:maven/lib/x@1.0?type=jar"}}
+for name, extra in (("clean", {}), ("finding", {"vulnerabilities": [{"id": "GHSA-aaaa-bbbb-cccc", "aliases": ["CVE-2026-1"]}],
+                    "groups": [{"ids": ["GHSA-aaaa-bbbb-cccc"], "aliases": ["GHSA-aaaa-bbbb-cccc", "CVE-2026-1"], "max_severity": "7.5"}]})):
+    json.dump({"results": [{"source": {"path": "bom.json", "type": "sbom"}, "packages": [{**package, **extra}]}]}, open(f"{w}/report-{name}.json", "w"))
+PY
+printf 'not a zip' >"$work/notzip"
 
 # check LABEL COND...: PASS when the command COND... succeeds
 check() {
@@ -91,8 +197,9 @@ new_project() {
 
 # run_audit NAME [ENV=VALUE...]: audit.sh run in project NAME (or in the
 # directory $SUB names below it); leaves the exit status in $rc,
-# stderr in $err, stdout in $out (a file) and the fake Maven's log in $log (empty
-# when it did not run).
+# stderr in $err, stdout in $out (a file), the fake Maven's log in $log (empty
+# when it did not run), the curl stub's in $curl_log and the scanner stub's in $scan_log; every temporary directory
+# is made in $work/tmp, which is empty again after a run that cleaned up.
 # NVD_API_KEY comes only from the arguments; a PATH=... argument replaces the
 # default PATH, which holds the decoy mvn and the curl stub first (the stub
 # cases pass their stub's directory before those).
@@ -101,9 +208,16 @@ run_audit() {
   shift
   log=$work/$name.mvn.log
   out=$work/$name.stdout
+  curl_log=$work/$name.curl.log
+  scan_log=$work/$name.scan.log
   : >"$log"
+  : >"$curl_log"
+  : >"$scan_log"
+  rm -f "$log.n" "$log".supp*
+  rm -rf "$work/tmp"
+  mkdir "$work/tmp"
   rc=0
-  err=$(cd "$work/$name" && env -u NVD_API_KEY PATH="$work/bin:$PATH" JAVA_VERSION=25 MVN_LOG="$log" \
+  err=$(cd "$work/$name" && env -u NVD_API_KEY PATH="$work/bin:$PATH" JAVA_VERSION=25 MVN_LOG="$log" CURL_LOG="$curl_log" SCAN_LOG="$scan_log" TMPDIR="$work/tmp" \
     DEVKIT="$root" PROJECT_ROOT="$work/$name${SUB:+/$SUB}" "$@" "$root/scripts/java/audit.sh" 2>&1 >"$out") || rc=$?
 }
 
@@ -111,7 +225,9 @@ refusal='ERROR: .env.build holds the NVD API key, but git does not ignore it; ad
 log_has() { grep -qxF -- "$1" "$log"; }
 maven_not_run() { [[ ! -s $log ]]; }
 no_decoy() { ! grep -qxF decoy "$log"; }
-no_suppression() { ! grep -q '^-DsuppressionFile' "$log"; }
+# not_project_suppression DIR: both calls name one -DsuppressionFile, that of a file outside DIR
+not_project_suppression() { [[ $(grep -c '^-DsuppressionFile=' "$log") == 2 && $(grep '^-DsuppressionFile=' "$log" | sort -u | wc -l) == 1 && $(grep -m1 '^-DsuppressionFile=' "$log") != "-DsuppressionFile=$1/"* ]]; }
+not_grep() { ! grep -qF -- "$1" "$2"; }
 refused() { [[ $rc == 1 && $err == "$refusal" ]] && maven_not_run; }
 tracked_msg='ERROR: git tracks .env.build, which holds the NVD API key; run git rm --cached .env.build, add .env.build to .gitignore, and treat the key as exposed: request a new one.'
 refused_tracked() { [[ $rc == 1 && $err == "$tracked_msg" ]] && maven_not_run; }
@@ -242,17 +358,23 @@ check "no key and no file: exits 1" exited 1
 check "no key and no file: says NVD_API_KEY not set" says_unset
 check "no key and no file: Maven not run" maven_not_run
 
-# 11, 12: the goal and the suppression file
+# 11, 12: the goal and the suppression file: dependency-check gets the file OSV's judgement writes, in a temporary directory, the
+# project's rules and, for an accepted finding, one more; the project's own file goes to the judge
+supp_rule='<suppress><notes>mine</notes><cve>CVE-9999-1</cve></suppress>'
 new_project suppressed
-touch "$work/suppressed/dependency-check-suppression.xml"
+printf '<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">%s</suppressions>\n' "$supp_rule" \
+  >"$work/suppressed/dependency-check-suppression.xml"
 run_audit suppressed NVD_API_KEY=from-env
 check "the goal is aggregate" log_has org.owasp:dependency-check-maven:aggregate
 check "the empty-property fallback -DfailBuildOnCVSS=0 is passed" log_has -DfailBuildOnCVSS=0
-check "a suppression file at the project root is passed by absolute path" \
-  log_has "-DsuppressionFile=$work/suppressed/dependency-check-suppression.xml"
+check "a suppression file at the project root: the argument names another file, not the project's" \
+  not_project_suppression "$work/suppressed"
+check "a suppression file at the project root: the dependency-check run reads its rules" grep -qF "$supp_rule" "$log.supp2"
+check "a suppression file at the project root: no file existed in the first run" test ! -e "$log.supp1"
 run_audit env NVD_API_KEY=from-env
 check "no suppression file: the goal is in the log" log_has org.owasp:dependency-check-maven:aggregate
-check "no suppression file: no -DsuppressionFile argument" no_suppression
+check "no suppression file: dependency-check still gets an empty file in its argument" grep -qF '<suppressions' "$log.supp2"
+check "no suppression file: it holds no rule" not_grep '<suppress ' "$log.supp2"
 
 # 13: ignored only through .git/info/exclude
 new_project infoexclude git
@@ -406,5 +528,309 @@ check "pnpm-lock.yaml in a module, pnpm starts: Maven runs, with the key" log_ha
 mv "$work/pnpm/ui/pnpm-lock.yaml" "$work/pnpm/"
 run_pnpm badpnpm MODULES="api ui"
 check "pnpm-lock.yaml at the root, pnpm fails: refused with its output, Maven not run" refused_pnpm .
+
+# 33-: the effective POM is read and judged before dependency-check runs, and again after it
+help=$(help_plugin "$root")
+plugin=org.owasp:dependency-check-maven
+# call_args GOAL: the log's lines after the first line GOAL ends (the arguments after it) up to the arguments the
+# wrapper (scripts/lib/mvn_checked.sh) appends, which begin at the line "-Ddevkit.args.end" in quotes
+cdx=org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
+call_args() { awk -v goal="$1" 'found && /^"-Ddevkit.args.end"$/ {exit} found {print} $0 ~ goal"$" {found = 1}' "$log"; }
+line_of() { grep -nxF -- "$1" "$log" | head -n1 | cut -d: -f1; }
+helped_first() { local h a; h=$(line_of "$help:effective-pom") a=$(line_of "$plugin:aggregate") && [[ -n $h && -n $a ]] && ((h < a)); }
+# forced_args [EXCLUDED]: what both calls get after their goals, from audit.py's SETTINGS and INTERNAL: -DfailBuildOnCVSS=0, each
+# setting at its default, each internal key at its value, -Dartifact=, the output and the suppression file (their paths replaced),
+# then the SBOM's arguments, -DexcludeArtifactId= with EXCLUDED
+forced_args() {
+  python3 -I - "$root/scripts/java" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import audit
+print("-DfailBuildOnCVSS=0")
+for s in audit.SETTINGS:
+    print(f"-D{s.prop}={s.default}")
+for i in audit.INTERNAL:
+    print(f"-D{i.key}={i.value}")
+print("-Dartifact=\n-Doutput=\n-DsuppressionFile=")
+print("-DoutputFormat=json\n-DoutputName=bom\n-DoutputDirectory=\n-DoutputReactorProjects=false")
+print("-Dcyclonedx.skip=false\n-Dcyclonedx.skipAttach=true\n-DexcludeTypes=\n-DexcludeGroupId=")
+PY
+  echo "-DexcludeArtifactId=${1-}"
+}
+# args_of GOAL: the arguments after GOAL, the paths of the output, the suppression file and the SBOM's directory replaced
+args_of() { call_args "$1" | sed 's|^-Doutput=.*|-Doutput=|; s|^-DsuppressionFile=.*|-DsuppressionFile=|; s|^-DoutputDirectory=.*|-DoutputDirectory=|'; }
+forced_after() { [[ $(args_of "$1") == "$(forced_args "${2-}")" ]]; }
+# the first call's arguments after the SBOM goal, with the second's after dependency-check's, the paths included
+same_arguments() { [[ $(call_args "$cdx") == "$(call_args "$plugin:aggregate")" && -n $(call_args "$cdx") ]]; }
+# the first call has the help plugin's goal and the SBOM's, in that order, the second the help plugin's and dependency-check's,
+# and no other call has either of the last two
+one_run_two_goals() {
+  [[ $(grep -c -xF -- "$help:effective-pom" "$log") == 2 && $(grep -c -xF -- "$plugin:aggregate" "$log") == 1 &&
+    $(grep -c -xF -- "$cdx" "$log") == 1 &&
+    $(grep -B1 -xF -- "$plugin:aggregate" "$log" | head -n1) == "$help:effective-pom" &&
+    $(grep -B1 -xF -- "$cdx" "$log" | head -n1) == "$help:effective-pom" ]]
+}
+same_environment() { [[ $(grep -c -xF 'effective-key=from-env' "$log") == 2 && $(grep -c -xF 'key=from-env' "$log") == 2 ]]; }
+# the file of the first call is gone, after its judgement, before the second call writes its own
+no_file_between() { [[ $(grep -c -xF 'output-before=no' "$log") == 2 ]]; }
+first_run_without_old_report() { [[ $(grep -m1 '^report-before=' "$log") == report-before=no ]]; }
+# refused_before_audit TEXT...: exit 1, stderr says each TEXT, and dependency-check did not run
+refused_before_audit() {
+  local text
+  [[ $rc == 1 ]] || return
+  for text in "$@"; do [[ $err == *"$text"* ]] || return; done
+  [[ $err != *Traceback* ]] && ! log_has "$plugin:aggregate"
+}
+# refused_after_audit TEXT...: the same, but dependency-check ran, and the run does not say it completed
+refused_after_audit() {
+  local text
+  [[ $rc == 1 ]] || return
+  for text in "$@"; do [[ $err == *"$text"* ]] || return; done
+  [[ $err != *Traceback* && $(<"$out") != *"Dependency-check completed"* ]] && log_has "$plugin:aggregate"
+}
+# in_no_output TEXT: TEXT is in neither stderr nor stdout
+in_no_output() { [[ $err != *"$1"* ]] && ! grep -qF -- "$1" "$out"; }
+ran_audit() { [[ $rc == 0 ]] && log_has "$plugin:aggregate"; }
+refused_saying_before_maven() { [[ $rc == 1 && $err == *"ERROR: [[java.audit.skipped]] in devkit.toml entry 2"* ]] && maven_not_run; }
+# no_leftover: the directory of the effective POM's output is gone
+no_leftover() { local out; out=$(sed -n 's/^output=//p' "$log" | tail -n1); [[ -n $out && ! -e ${out%/*} ]]; }
+# pom_file NAME XML: $work/NAME.xml
+pom_file() { printf '%s\n' "$2" >"$work/$1.xml"; }
+# project G:A [PARENT [BUILD [BODY]]]: a <project> element of the effective POM
+project() {
+  printf '<project><groupId>%s</groupId><artifactId>%s</artifactId>%s<build>%s</build>%s</project>' \
+    "${1%%:*}" "${1#*:}" "${2:+<parent><groupId>${2%%:*}</groupId><artifactId>${2#*:}</artifactId></parent>}" "${3-}" "${4-}"
+}
+dir=$work/effective
+pom_file clean "$(project my.app:my-app)"
+new_project effective
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/clean.xml"
+check "effective-pom: a clean build passes" exited 0
+check "effective-pom: the help plugin's effective-pom runs before dependency-check" helped_first
+check "effective-pom: the first call's arguments after its goals are the forced ones, in audit.py's order" forced_after "$cdx"
+check "effective-pom: the second call's arguments after the goals are the forced ones, in audit.py's order" forced_after "$plugin:aggregate"
+check "effective-pom: both calls have the very same arguments after their goals, the SBOM's and the suppression file among them" same_arguments
+check "effective-pom: the help plugin's goal comes first in each call, the SBOM's goal in the first, dependency-check's in the second" one_run_two_goals
+check "effective-pom: both calls have the NVD key in their environment" same_environment
+check "effective-pom: the first call's file is removed after its judgement, before the second call" no_file_between
+check "effective-pom: its temporary directory is gone after a pass" no_leftover
+mkdir -p "$dir/target"
+touch "$dir/target/dependency-check-report.html"
+run_audit effective NVD_API_KEY=from-env
+check "an old report is gone before the first Maven call" first_run_without_old_report
+pom_file foreign "$(project my.app:foreign)"
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/foreign.xml"
+check "an effective POM with a project that is no pom of the build fails before dependency-check runs" \
+  refused_before_audit "ERROR: module my.app:foreign matches no pom of the project"
+pom_file twins "<projects>$(project my.app:my-app)$(project my.app:my-app)</projects>"
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/twins.xml"
+check "two projects of one groupId:artifactId fail before dependency-check runs" \
+  refused_before_audit "ERROR: the effective POM holds two projects named my.app:my-app"
+root_skip='<plugins><plugin><groupId>org.owasp</groupId><artifactId>dependency-check-maven</artifactId><configuration><skipArtifactType>jar</skipArtifactType><nvdApiKey>sentinel-secret</nvdApiKey></configuration></plugin></plugins>'
+pom_file refused "$(project my.app:my-app '' "$root_skip")"
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/refused.xml"
+check "a setting of the root fails before dependency-check runs: exit 1, the ERROR line, no aggregate goal" \
+  refused_before_audit "ERROR: the root module my.app:my-app sets skipArtifactType"
+check "a setting of the root fails: the project's own NVD key is in no output" in_no_output sentinel-secret
+check "a setting of the root fails: the temporary directory is gone" no_leftover
+
+# a reactor: the root lists the module, whose pom is on disk
+mkdir -p "$dir/mod"
+printf '<project><groupId>my.app</groupId><artifactId>mod</artifactId></project>\n' >"$dir/mod/pom.xml"
+sed -i 's|</project>|<modules><module>mod</module></modules></project>|' "$dir/pom.xml"
+skip_property='<properties><dependency-check.skip>true</dependency-check.skip></properties>'
+pom_file skipmod "<projects>$(project my.app:my-app '' '' '<modules><module>mod</module></modules>')$(project my.app:mod my.app:my-app '' "$skip_property")</projects>"
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/skipmod.xml"
+check "a skipped module nothing accepts fails before dependency-check runs" \
+  refused_before_audit "ERROR: module my.app:mod skips dependency-check"
+# the second call's effective POM differs from the first's, as a model that changes with what dependency-check sees would
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/clean.xml" MVN_EFFECTIVE2="$work/skipmod.xml"
+check "a second effective POM that skips a module fails after dependency-check ran, saying so, with no completion line" \
+  refused_after_audit "ERROR: module my.app:mod skips dependency-check"
+check "a second effective POM that fails: the temporary directory is gone" no_leftover
+
+printf '[[java.audit.skipped]]\nmodule = "my.app:mod"\nreason = "test data only"\n' >>"$work/effective/devkit.toml"
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/skipmod.xml"
+check "a skipped module an entry accepts passes, and dependency-check runs" ran_audit
+check "a skipped module an entry accepts passes: its reason is printed" grep -qF 'my.app:mod: test data only' "$out"
+printf '[[java.audit.skipped]]\nmodule = "my.app:mod"\nreason = " "\n' >>"$work/effective/devkit.toml"
+run_audit effective NVD_API_KEY=from-env MVN_EFFECTIVE="$work/skipmod.xml"
+check "an invalid entry is refused before any Maven run" refused_saying_before_maven
+
+new_project effectivefail
+run_audit effectivefail NVD_API_KEY=from-env MVN_EFFECTIVE_FAIL=1
+check "a failing effective-pom fails the target with Maven's output visible, dependency-check not run" \
+  refused_before_audit "maven could not describe the build" "ERROR: Maven could not write the effective POM"
+check "a failing effective-pom: the temporary directory is gone" no_leftover
+printf 'not xml' >"$work/garbage.xml"
+run_audit effectivefail NVD_API_KEY=from-env MVN_EFFECTIVE="$work/garbage.xml"
+check "an effective POM that is not XML fails with an ERROR line, no traceback, dependency-check not run" \
+  refused_before_audit "ERROR: devkit cannot read the effective POM"
+
+# OSV: the SBOM the first Maven run wrote is scanned (scripts/java/osv.sh) after the effective POM's judgement and before
+# dependency-check; a finding lets dependency-check run and fails the target at the end, a scan that could not be judged stops
+# before it with 2
+# last_line: the last line of stderr
+last_line() { printf '%s\n' "${err##*$'\n'}"; }
+# stopped_with_2 TEXT...: exit 2, stderr says each TEXT, and dependency-check did not run
+stopped_with_2() {
+  local text
+  [[ $rc == 2 ]] || return
+  for text in "$@"; do [[ $err == *"$text"* ]] || return; done
+  [[ $err != *Traceback* && $(<"$out") != *"Dependency-check completed"* ]] && ! log_has "$plugin:aggregate"
+}
+# no_temp: every temporary directory the run made is gone
+no_temp() { [[ -z $(ls -A "$work/tmp") ]]; }
+# no_key_in LOG: LOG shows the stub saw no key, and nowhere the key's value
+no_key_in() { grep -qx 'key=unset' "$1" && ! grep -qF -- from-env "$1"; }
+scanned_once() { [[ $(grep -c '^args=' "$scan_log") == 1 ]]; }
+# helpers of the cases below
+rc_is() { [[ $rc == "$1" ]]; }
+# last_line_is TEXT: the last line of stderr starts with TEXT
+last_line_is() { [[ $(last_line) == "$1"* ]]; }
+err_has() { [[ $err == *"$1"* ]]; }
+# all_in FILE TEXT...: FILE has each TEXT as a fixed string
+all_in() {
+  local file=$1 text
+  shift
+  for text in "$@"; do grep -qF -- "$text" "$file" || return; done
+}
+# count_is N LINE: the log holds LINE exactly N times
+count_is() { [[ $(grep -c -xF -- "$2" "$log") == "$1" ]]; }
+both_named() { rc_is 3 && last_line_is "ERROR: the OSV check failed too" && err_has "ERROR: dependency-check failed (exit 3"; }
+stale_fails() { rc_is 1 && err_has "stale [[java.audit.accepted]] entry" && log_has "$plugin:aggregate"; }
+before_download() { rc_is 1 && ! grep -qF all.zip "$curl_log" && [[ ! -s $scan_log ]]; }
+toml_ignored() { grep -qx config-size=0 "$scan_log" && ! grep -qF "cwd=$work/osvtoml" "$scan_log"; }
+no_database_download() { ! grep -qF all.zip "$curl_log"; }
+
+new_project osv
+run_audit osv NVD_API_KEY=from-env
+check "osv: a clean scan passes and dependency-check runs" ran_audit
+check "osv: it prints the database's Last-Modified" grep -qxF 'OSV database: Maven/all.zip, Last-Modified: Fri, 18 Dec 2026 23:48:30 GMT' "$out"
+check "osv: it prints the judgement" grep -qF 'OSV: 1 package matched, no finding' "$out"
+check "osv: the scanner ran once, offline, over all packages, on bom.json" \
+  grep -qE '^args=scan source --offline --format json --all-packages --output-file [^ ]+/report.json --config [^ ]+/empty.toml -L [^ ]+/bom.json$' "$scan_log"
+check "osv: the scanner ran before Maven's second run" grep -qx 'maven-runs=1' "$scan_log"
+check "osv: the scanner got the database as a file in its cache directory" grep -qx 'database=present' "$scan_log"
+check "osv: the key is in no environment of curl" no_key_in "$curl_log"
+check "osv: the key is in no environment of the scanner" no_key_in "$scan_log"
+check "osv: the key is in the environment of both Maven runs" same_environment
+check "osv: curl downloads the Maven ecosystem's archive over https, with a timeout, a size cap and retries" \
+  grep -qE "^args=.*--proto =https .*--connect-timeout 10 --max-time [0-9]+ --max-filesize 500M --retry 3 .*https://osv-vulnerabilities.storage.googleapis.com/Maven/all.zip$" "$curl_log"
+check "osv: every temporary directory is gone after a pass" no_temp
+
+# a finding fails, but dependency-check runs; it and OSV fail the target separately
+run_audit osv NVD_API_KEY=from-env REPORT_FILE="$REPORT_FINDING" SCAN_RC=1
+check "osv: a finding exits 1 and dependency-check still runs" rc_is 1
+check "osv: a finding: dependency-check ran" log_has "$plugin:aggregate"
+check "osv: a finding: it is named, with its aliases" err_has 'lib:x 1.0: GHSA-aaaa-bbbb-cccc (aliases CVE-2026-1; score 7.5)'
+check "osv: a finding: stdout says dependency-check follows" grep -qF 'The OSV check failed (above); dependency-check runs next' "$out"
+check "osv: a finding: the report line of dependency-check is printed" grep -qF 'Dependency-check completed.' "$out"
+check "osv: a finding: the last line says OSV failed it" last_line_is 'ERROR: make audit fails: the OSV check failed'
+check "osv: a finding: dependency-check read the same rules and arguments" same_arguments
+check "osv: a finding: every temporary directory is gone" no_temp
+run_audit osv NVD_API_KEY=from-env REPORT_FILE="$REPORT_FINDING" SCAN_RC=1 MVN_AGG_FAIL=1
+check "osv: a finding and a failing dependency-check: Maven's status, both sources named, OSV's last" \
+  both_named
+run_audit osv NVD_API_KEY=from-env MVN_AGG_FAIL=1
+check "osv: a failing dependency-check alone keeps failing, the last line naming it" last_line_is "ERROR: dependency-check failed (exit 3"
+
+# accepted: passes; dependency-check gets the project's rules and one for the finding, in the file both runs name
+new_project osvaccepted
+printf '[[java.audit.accepted]]\npackage = "lib:x"\nid = "CVE-2026-1"\nreason = "not reachable"\n' >>"$work/osvaccepted/devkit.toml"
+printf '<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">%s</suppressions>\n' "$supp_rule" \
+  >"$work/osvaccepted/dependency-check-suppression.xml"
+run_audit osvaccepted NVD_API_KEY=from-env REPORT_FILE="$REPORT_FINDING" SCAN_RC=1
+check "osv: an accepted finding passes, and dependency-check runs" ran_audit
+check "osv: an accepted finding: its reason is printed" grep -qF 'not reachable' "$out"
+check "osv: an accepted finding: dependency-check reads the file OUT, which holds a rule for each id of it" \
+  all_in "$log.supp2" "<cve>CVE-2026-1</cve>" "<vulnerabilityName>GHSA-aaaa-bbbb-cccc</vulnerabilityName>" "pkg:maven/lib/x@1.0"
+check "osv: an accepted finding: OUT holds the project's rule too" grep -qF "$supp_rule" "$log.supp2"
+check "osv: an accepted finding: OUT does not exist in the first run" test ! -e "$log.supp1"
+check "osv: an accepted finding: both runs name one file" not_project_suppression "$work/osvaccepted"
+check "osv: an accepted finding: the scanner got no config of the project's" grep -qx 'config-size=0' "$scan_log"
+run_audit osvaccepted NVD_API_KEY=from-env
+check "osv: a stale accepted entry fails, saying so, after dependency-check ran" \
+  stale_fails
+
+# a scan that could not be judged stops with 2 before dependency-check
+new_project osvstop
+run_audit osvstop NVD_API_KEY=from-env CURL_FAIL=1
+check "osv: a failing download stops with 2 before dependency-check" stopped_with_2 "cannot download the OSV database" "dependency-check was not run"
+check "osv: a failing download: the scanner did not run" test ! -s "$scan_log"
+check "osv: a failing download: every temporary directory is gone" no_temp
+check "osv: a failing download: the last line says what it was" grep -qF 'dependency-check was not run' <<<"$(last_line)"
+run_audit osvstop NVD_API_KEY=from-env CURL_ZIP="$work/notzip"
+check "osv: a damaged database stops with 2 before dependency-check" stopped_with_2 "the OSV database is no zip archive"
+check "osv: a damaged database: the scanner did not run" test ! -s "$scan_log"
+run_audit osvstop NVD_API_KEY=from-env SCAN_RC=127
+check "osv: a scanner that exits 127 stops with 2 before dependency-check" stopped_with_2 "osv-scanner failed (exit 127"
+run_audit osvstop NVD_API_KEY=from-env SCAN_RC=3
+check "osv: a scanner that exits 3 stops with 2 before dependency-check" stopped_with_2 "osv-scanner failed (exit 3"
+run_audit osvstop NVD_API_KEY=from-env MVN_NO_SBOM=1
+check "osv: a missing SBOM stops with 2 before dependency-check" stopped_with_2 "dependency-check was not run"
+check "osv: a missing SBOM: the scanner was asked for it, and no report was judged" grep -qE '^args=.* -L [^ ]+/bom.json$' "$scan_log"
+check "osv: a missing SBOM: every temporary directory is gone" no_temp
+mv "$scanner" "$scanner.away"
+mv "${scanner%/*}" "${scanner%/*}.away"
+run_audit osvstop NVD_API_KEY=from-env CURL_FAIL=1
+mv "${scanner%/*}.away" "${scanner%/*}"
+mv "$scanner.away" "$scanner"
+check "osv: a scanner that cannot be installed stops with 2 before dependency-check" stopped_with_2 "cannot install osv-scanner"
+check "osv: a scanner that cannot be installed: no database was fetched" no_database_download
+
+# the effective POM's refusal comes before any OSV download
+pom_file refused2 "$(project my.app:my-app '' "$root_skip")"
+run_audit osvstop NVD_API_KEY=from-env MVN_EFFECTIVE="$work/refused2.xml"
+check "osv: a refusal of the effective POM comes before any download or scan" before_download
+
+# an osv-scanner.toml in the project has no say: the scanner runs elsewhere, with an empty config of devkit's
+new_project osvtoml
+printf '[[PackageOverrides]]\nname = "x"\nignore = true\n' >"$work/osvtoml/osv-scanner.toml"
+run_audit osvtoml NVD_API_KEY=from-env REPORT_FILE="$REPORT_FINDING" SCAN_RC=1
+check "osv: an osv-scanner.toml in the project has no effect: the finding fails" rc_is 1
+check "osv: an osv-scanner.toml in the project has no effect: the scanner's config is empty and its directory not the project's" \
+  toml_ignored
+not_elsewhere() { ! grep -qx db=/elsewhere "$scan_log" && grep -qx database=present "$scan_log"; }
+# an OSV_ variable of the environment does not reach the scanner, which gets its own database directory
+run_audit osvtoml NVD_API_KEY=from-env OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/elsewhere REPORT_FILE="$REPORT_CLEAN"
+check "osv: an OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY of the caller is replaced" not_elsewhere
+
+# the narrowing -D of cyclonedx-maven-plugin's properties in MAVEN_ARGS are overridden by the arguments both runs get
+new_project osvnarrow
+run_audit osvnarrow NVD_API_KEY=from-env
+check "osv: without an accepted module, -DexcludeArtifactId= is empty in both runs" count_is 2 -DexcludeArtifactId=
+printf '[[java.audit.skipped]]\nmodule = "my.app:mod"\nreason = "test data only"\n' >>"$work/osvnarrow/devkit.toml"
+pom_file narrowmod "<projects>$(project my.app:my-app '' '' '<modules><module>mod</module></modules>')$(project my.app:mod my.app:my-app '' "$skip_property")</projects>"
+mkdir -p "$work/osvnarrow/mod"
+printf '<project><groupId>my.app</groupId><artifactId>mod</artifactId></project>\n' >"$work/osvnarrow/mod/pom.xml"
+sed -i 's|</project>|<modules><module>mod</module></modules></project>|' "$work/osvnarrow/pom.xml"
+run_audit osvnarrow NVD_API_KEY=from-env MVN_EFFECTIVE="$work/narrowmod.xml"
+check "osv: an accepted skipped module's artifactId is excluded from the SBOM in both runs" count_is 2 -DexcludeArtifactId=mod
+
+# a -DsuppressionFile of the project would be replaced by the forced one: refused before Maven, naming where it is
+supp_msg() { [[ $rc == 1 && $err == "ERROR: -DsuppressionFile in $1 no longer has an effect: make audit passes its own suppression file. To fix: move that file's rules to dependency-check-suppression.xml at the root, and remove the argument." ]] && maven_not_run; }
+new_project suppargs
+run_audit suppargs NVD_API_KEY=from-env MAVEN_ARGS="-B -DsuppressionFile=x.xml"
+check "-DsuppressionFile in MAVEN_ARGS: refused naming MAVEN_ARGS, Maven not run" supp_msg MAVEN_ARGS
+run_audit suppargs NVD_API_KEY=from-env MAVEN_ARGS="-DsuppressionFile -B"
+check "a bare -DsuppressionFile in MAVEN_ARGS: refused naming MAVEN_ARGS, Maven not run" supp_msg MAVEN_ARGS
+run_audit suppargs NVD_API_KEY=from-env MAVEN_ARGS="-DsuppressionFiles=x.xml"
+check "-DsuppressionFiles in MAVEN_ARGS is another parameter: exits 0" exited 0
+mkdir "$work/suppargs/.mvn"
+printf -- '-B\n-DsuppressionFile=x.xml\n' >"$work/suppargs/.mvn/maven.config"
+run_audit suppargs NVD_API_KEY=from-env
+check "-DsuppressionFile in .mvn/maven.config: refused naming it, Maven not run" supp_msg .mvn/maven.config
+run_audit suppargs NVD_API_KEY=from-env MAVEN_ARGS=-DsuppressionFile=y.xml
+check "-DsuppressionFile in both: refused naming both, Maven not run" supp_msg "MAVEN_ARGS and .mvn/maven.config"
+printf -- '-B\r\n-DsuppressionFile=x.xml\r\n' >"$work/suppargs/.mvn/maven.config"
+run_audit suppargs NVD_API_KEY=from-env
+check "-DsuppressionFile on a CRLF line of .mvn/maven.config: refused naming it, Maven not run" supp_msg .mvn/maven.config
+rm "$work/suppargs/.mvn/maven.config"
+run_audit suppargs NVD_API_KEY=from-env MAVEN_ARGS=$'-B\t-DsuppressionFile=x.xml\n-e'
+check "-DsuppressionFile between a tab and a newline in MAVEN_ARGS: refused naming MAVEN_ARGS, Maven not run" supp_msg MAVEN_ARGS
+printf -- '-B\n# -DsuppressionFile=x.xml\n-Dfoo=a -DsuppressionFile=b\n' >"$work/suppargs/.mvn/maven.config"
+run_audit suppargs NVD_API_KEY=from-env
+check "a commented-out -DsuppressionFile, and one inside another argument's line, in .mvn/maven.config: Maven reads neither, exits 0" exited 0
 
 [[ $fails == 0 ]]

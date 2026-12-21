@@ -54,7 +54,9 @@ break a gate silently.
   (`scripts/devkitw.sh`); what fetches, verifies and seals a tool
   (`scripts/lib/get_uv.sh`, `scripts/lib/node_closure.sh`,
   `scripts/lib/fetch.sh`, `scripts/lib/pinned_maven.sh`, which pins the
-  Maven every Java target runs, `scripts/lib/sha256.sh`,
+  Maven every Java target runs, `scripts/java/osv.sh`, which pins the
+  osv-scanner `make audit` runs and decides whether a scan that did not happen
+  can pass, `scripts/lib/sha256.sh`,
   `scripts/lib/sealed_dir.sh`,
   `scripts/secrets.sh`, `scripts/python/uv_project.py`, which writes the
   uv bootstrap's hashes, and the lockfiles in `markdown/`, `jscpd/` and
@@ -65,8 +67,13 @@ break a gate silently.
   (`scripts/python/audit.sh`, `scripts/python/audit.py` and
   `scripts/python/project_files.py`, which reads its accepted entries),
   and against a Maven consumer's (`scripts/java/audit.sh`, which passes
-  dependency-check the project's suppression file and decides whether
-  `.env.build`, which holds the NVD key, is read);
+  dependency-check the suppression file `audit.py` writes, forces the settings
+  that would leave dependencies unchecked and decides whether `.env.build`,
+  which holds the NVD key, is read, `scripts/java/audit.py`, which judges the
+  project's plugin settings, the modules it leaves out and the OSV findings,
+  and writes the suppressions dependency-check gets, and
+  `scripts/java/java_config.py`, which reads the accepted entries of both Java
+  checks);
   what pins the Maven plugin closure (`java/checksums/`,
   `scripts/maven_checksums.sh`,
   `scripts/lib/get_maven.sh`, `scripts/lib/mvn_checked.sh`,
@@ -105,7 +112,8 @@ break a gate silently.
   which they rely on, and the path filters that exempt test sources from three
   of them; a change to its other rules takes one reviewer);
   `scripts/java/parent_check.py`, which keeps Maven from looking a parent up
-  remotely;
+  remotely, and a pom from configuring the plugins whose output `make audit`
+  judges;
   `scripts/java/version_check.py`, whose own copy of the
   `DEVKIT_MAVEN_MIRROR` rule decides where its requests go and keeps a
   credential out of what it prints;

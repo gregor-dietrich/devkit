@@ -23,7 +23,11 @@
 # Environment: REVISION (default 1.0.0-SNAPSHOT) is passed as -Drevision;
 # `audit` reads NVD_API_KEY from the environment, else from .env.build, which
 # git must ignore where it answers for the directory (docs/contract.md,
-# "Scripts"), and fails without one.
+# "Scripts"), and fails without one. It checks the build's dependencies against
+# two sources: osv-scanner over the SBOM cyclonedx-maven-plugin writes (its
+# findings print first; it needs no key and sees none), then OWASP
+# dependency-check, which still runs after an OSV finding; either one fails the
+# target.
 
 # An inherited FRONTEND_DIR or JAVA_VERSION never counts (see common.mk's
 # PROJECT_ROOT); a command-line value, and `make -e`, still do. Only these
@@ -60,7 +64,7 @@ test: ## Run the Maven test suite (mvn verify)
 coverage: ## Run all tests incl. ITs with JaCoCo; write .coverage.md
 	@"$(DEVKIT)/scripts/java/coverage.sh"
 
-audit: ## Run OWASP dependency-check (NVD_API_KEY or .env.build)
+audit: ## Check the dependencies against OSV and the NVD (NVD_API_KEY or .env.build)
 	@"$(DEVKIT)/scripts/java/audit.sh"
 
 clean: ## mvn clean, plus logs and frontend build output

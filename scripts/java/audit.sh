@@ -55,11 +55,6 @@ export NVD_API_KEY
     exit 1
 }
 
-# The project's suppressions, when it keeps any: the parent names no file, since the plugin fails on a
-# named file that does not exist.
-suppression=()
-[[ ! -f dependency-check-suppression.xml ]] || suppression=("-DsuppressionFile=$PWD/dependency-check-suppression.xml")
-
 # dependency-check audits a module's pnpm-lock.yaml through pnpm, which it first tries with `pnpm --help`
 # in this directory. When that exits non-zero it only logs a warning and leaves every lockfile unchecked,
 # so the run would pass: the same command runs here first, when a module has the file. The search takes
@@ -86,8 +81,8 @@ fi
 
 # shellcheck source=SCRIPTDIR/../lib/get_maven.sh
 . "$DEVKIT/scripts/lib/get_maven.sh"
-
-echo "Running OWASP dependency-check..."
+# shellcheck source=SCRIPTDIR/../lib/tree.sh
+. "$DEVKIT/scripts/lib/tree.sh"
 
 # Only a report this run writes counts (below): one left by an earlier run goes first. dependency-check
 # names its reports dependency-check-report.<ext> (HTML, XML, JSON, CSV, SARIF) and, for the JENKINS,
@@ -99,15 +94,96 @@ set +f
 rm -f target/dependency-check-report.* target/dependency-check-jenkins.html target/dependency-check-junit.xml \
     target/dependency-check-gitlab.json
 
-# aggregate, not check: one run and one report over every module, none skipped behind a module that
-# fails, and no sibling module to install first. -DfailBuildOnCVSS=0 is the plugin's own fallback
-# for an empty value: an emptied dependency-check.failBuildOnCVSS would otherwise fall back to the
-# plugin's default of 11, which fails on nothing. A value the project sets still wins.
-"${MVN_CMD}" org.owasp:dependency-check-maven:aggregate -DfailBuildOnCVSS=0 ${suppression[@]+"${suppression[@]}"}
+# The forced -DsuppressionFile replaces the project's, so the upgrade step (its rules moved to the root file) is gated:
+# a word of MAVEN_ARGS, or a line of .mvn/maven.config (Maven's one argument per line, ending at LF or CR; a line
+# starting with # is skipped, as Maven skips it).
+held=() re=' -DsuppressionFile(=| )' line_re=$'(^|\n)-DsuppressionFile(=[^\n]*)?(\n|$)'
+[[ ! " $(tr -s '[:space:]' ' ' <<<"${MAVEN_ARGS:-}") " =~ $re ]] || held+=(MAVEN_ARGS)
+[[ ! -r .mvn/maven.config ]] || ! [[ $(tr '\r' '\n' <.mvn/maven.config) =~ $line_re ]] || held+=(.mvn/maven.config)
+if ((${#held[@]})); then
+    echo "ERROR: -DsuppressionFile in ${held[0]}${held[1]:+ and ${held[1]}} no longer has an effect: make audit passes its own suppression file. To fix: move that file's rules to dependency-check-suppression.xml at the root, and remove the argument." >&2
+    exit 1
+fi
 
-# dependency-check.skip, a <skip> in the root pom, an outputDirectory elsewhere or a report template
-# (none of the names above) leaves no report here: that is no audit, so it fails rather than print a
-# report path that does not exist.
+# A setting or a module can leave dependencies unaudited while dependency-check passes. devkit.toml's entries,
+# which accept a module, are checked before Maven starts. Then maven-help-plugin, at the version
+# check_frontend_deps.py pins, writes the build's effective POM, which holds the inherited and profile values
+# the poms' text misses, and audit.py judges it: the file is the model dependency-check audits only if both
+# runs get the same arguments and environment (a profile can be active on an environment variable or a forced
+# property), so one array holds them all, and it is the array of the SBOM's run too: OSV scans the SBOM
+# cyclonedx-maven-plugin writes in the first run, so a dependency it leaves out is one OSV does not check.
+# Its order: -DfailBuildOnCVSS=0 is the plugin's own fallback for an
+# empty value (an emptied dependency-check.failBuildOnCVSS would otherwise fall back to the plugin's default of
+# 11, which fails on nothing; a value the project sets still wins); then the plugin's defaults for the eight
+# settings that can leave dependencies unchecked (audit.py's SETTINGS), and for the keys dependency-check reads
+# as system properties past its parameters (audit.py's INTERNAL, with the values of its own
+# dependencycheck.properties; analyzer.jar.enabled beats jarAnalyzerEnabled): without them a -D in MAVEN_ARGS
+# lists every jar and matches none, or caps a lookup, and the run still passes; they come after
+# MAVEN_ARGS, and one in a pom's configuration can override them, which audit.py fails; -Dartifact= keeps one in
+# MAVEN_ARGS from making the help plugin describe another artifact; the output file; the suppression file, which
+# audit.py judge writes in the first run's OSV step, so it does not exist yet then (its name is what the
+# lists share); and the SBOM's: the one bom.json in a private directory (osv-scanner reads that name only),
+# no module attached or left out except those devkit.toml accepts
+# (the plugin matches excludeArtifactId by artifactId alone, audit.py judge refuses a clash), and
+# -Dcyclonedx.skip=false, which the plugin reads from the system properties past the parent's literal. The effective
+# POM holds a project's own <nvdApiKey> if it sets one: it goes right after its last judgement, and its directory on
+# exit (this trap comes after .env.build's, which clears its own).
+python3 -I "$DEVKIT/scripts/java/audit.py" check-config
+help=$(help_plugin "$DEVKIT")
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+effective=$tmp/effective-pom.xml sbom=$tmp/sbom/bom.json suppressions=$tmp/dependency-check-suppression.xml
+excluded=$(python3 -I "$DEVKIT/scripts/java/audit.py" excluded)
+forced=(-DfailBuildOnCVSS=0 -DfailOnError=true -DskipRuntimeScope=false -DskipProvidedScope=false -DskipSystemScope=false
+    -DskipArtifactType= -DjarAnalyzerEnabled=true -Dodc.dependencies.scan=true -Dodc.excludes=
+    -Danalyzer.jar.enabled=true -Danalyzer.nvdcve.enabled=true -Danalyzer.cpe.enabled=true -Dcve.cpe.startswith.filter=cpe:2.3:a: -Decosystem.skip.cpeanalyzer=npm
+    -Dodc.ecosystem.maxquerylimit.default=100 -Dodc.ecosystem.maxquerylimit.java=100 -Dartifact= -Doutput="$effective"
+    -DsuppressionFile="$suppressions"
+    -DoutputFormat=json -DoutputName=bom -DoutputDirectory="${sbom%/*}" -DoutputReactorProjects=false
+    -Dcyclonedx.skip=false -Dcyclonedx.skipAttach=true -DexcludeTypes= -DexcludeGroupId= -DexcludeArtifactId="$excluded")
+# The first run judges before the long analysis, so a refusal costs seconds, and writes the SBOM in the same Maven
+# run, so both goals see one model. check-poms comes before OSV, whose downloads a refused build never reaches.
+# The second runs the help plugin and dependency-check in one Maven run, so both goals see one model, and judges
+# the file that run wrote: that judgement is the one that counts, and the first only comes sooner. It prints nothing
+# on success; the first has said it.
+"${MVN_CMD}" -q "$help:effective-pom" org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom "${forced[@]}" || {
+    echo "ERROR: Maven could not write the effective POM and the SBOM that make audit judges; see its output above." >&2
+    exit 1
+}
+python3 -I "$DEVKIT/scripts/java/audit.py" check-poms "$effective"
+
+# OSV runs first: its judgement writes the suppressions dependency-check reads. 1 (findings) lets dependency-check
+# run, so one run lists both sources' findings, and fails the target at the end; anything but 0 or 1 is that
+# scan not judged, which stops here.
+osv=0
+"$DEVKIT/scripts/java/osv.sh" "$effective" "$sbom" "$suppressions" || osv=$?
+rm -f "$effective"
+case $osv in
+    0) ;;
+    1) echo "The OSV check failed (above); dependency-check runs next, and make audit fails whatever it reports." ;;
+    *)
+        echo "ERROR: make audit could not judge the OSV scan of the build's dependencies (above); dependency-check was not run." >&2
+        exit 2
+        ;;
+esac
+
+echo "Running OWASP dependency-check..."
+
+# aggregate, not check: one run and one report over every module, none skipped behind a module that
+# fails, and no sibling module to install first.
+dc=0
+"${MVN_CMD}" "$help:effective-pom" org.owasp:dependency-check-maven:aggregate "${forced[@]}" || dc=$?
+((dc == 0)) || {
+    echo "ERROR: dependency-check failed (exit $dc; Maven's output above)." >&2
+    ((osv == 0)) || echo "ERROR: the OSV check failed too (above, before dependency-check ran)." >&2
+    exit "$dc"
+}
+python3 -I "$DEVKIT/scripts/java/audit.py" check-poms "$effective" >/dev/null
+rm -f "$effective"
+
+# A -Ddependency-check.skip, an outputDirectory elsewhere or a report template (none of the names above)
+# leaves no report here: that is no audit, so it fails rather than print a report path that does not exist. A
+# <skip> in the root pom does not get here: audit.py fails it above.
 reports=(target/dependency-check-report.* target/dependency-check-jenkins.html target/dependency-check-junit.xml
     target/dependency-check-gitlab.json)
 found=()
@@ -115,7 +191,11 @@ for report in "${reports[@]}"; do
     [[ ! -e $report ]] || found+=("$report")
 done
 ((${#found[@]})) || {
-    echo "ERROR: dependency-check wrote no report under target/ (dependency-check-report.*, dependency-check-jenkins.html, dependency-check-junit.xml or dependency-check-gitlab.json); is dependency-check.skip or <skip> set, its outputDirectory (odc.outputDirectory) moved, or a report template used?" >&2
+    echo "ERROR: dependency-check wrote no report under target/ (dependency-check-report.*, dependency-check-jenkins.html, dependency-check-junit.xml or dependency-check-gitlab.json); is dependency-check.skip set, its outputDirectory (odc.outputDirectory) moved, or a report template used?" >&2
     exit 1
 }
 echo "Dependency-check completed. Report: ${found[*]}"
+((osv == 0)) || {
+    echo "ERROR: make audit fails: the OSV check failed (above, before dependency-check ran)." >&2
+    exit 1
+}
