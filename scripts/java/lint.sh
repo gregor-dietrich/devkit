@@ -38,20 +38,7 @@ if [[ -z $ONLY ]]; then
 fi
 "${MVN_CMD}" -q "${goals[@]}" "$spotless:check" "$checkstyle:check" "$checkstyle:check@project" "$spotbugs:check" "$pmd:check" "$pmd:cpd-check" ${ONLY:+-pl "$ONLY"} -Drevision="${REVISION}" "${DEVKIT_FORCED_LINT[@]}"
 
-# Skip when the selection leaves the frontend out: the gate is about its committed manifest.
-if [[ $FRONTEND_SELECTED == true ]]; then
-    python3 -I "$DEVKIT/scripts/java/check_frontend_deps.py" "$FRONTEND_DIR"
-fi
-
-# Needs no classpath file, so unlike the unused-method check it runs under ONLY too, on the selected modules alone.
-# shellcheck disable=SC2086 # one argument per module directory
-python3 -I "$DEVKIT/scripts/java/tool_named_annotations.py" ${ONLY:+--only} "$JAVA_BIN" $SELECTED
-
-if [[ -z $ONLY ]]; then
-    # shellcheck disable=SC2086 # one argument per module directory
-    python3 -I "$DEVKIT/scripts/java/unused_methods.py" "$JAVA_BIN" $SELECTED
-else
-    echo "Skipping the unused-method check: it needs every module and does not run under ONLY."
-fi
+# shellcheck source=SCRIPTDIR/../lib/class_checks.sh
+. "$DEVKIT/scripts/lib/class_checks.sh"
 
 echo "Lint checks completed."

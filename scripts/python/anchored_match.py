@@ -26,8 +26,8 @@ attribute such as self._RE, a class-level constant, a return value, a name bound
 imported from another module (each file is read on its own), a symlinked file, a name bound to
 re.compile(...).match, the regex module, PurePath.match). A $ in a (?x) or (?#...) comment is a
 known false positive (accept it), and an unbalanced [ in one can hide a later $.
-A file the interpreter running the gate does not parse fails the run, so none is left unscanned; make
-lint runs it under .venv's Python, the project's grammar.
+A file the interpreter running the gate does not parse fails the run, so none is left unscanned;
+lint.sh runs it under .venv's Python, the project's grammar.
 """
 
 import ast

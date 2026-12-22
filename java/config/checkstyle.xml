@@ -228,7 +228,7 @@
              javac applies a repeated annotation as its container, whose name these rules do not see,
              as they read the name the source writes. The project's sources cannot declare one named
              after a tool (ToolNamedAnnotation); a dependency's is reported in the class files of
-             the main sources by scripts/java/ToolNamedAnnotations.java, which make lint runs.
+             the main sources by scripts/java/ToolNamedAnnotations.java (make lint, make test).
              Accepted: a container of SOURCE retention, which no class file holds (measured for
              NullUnmarked and Initializer, #468: NullAway went silent), and one in test sources,
              which that check does not read; SpotBugs and JaCoCo do not check those either, and

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify committed frontend deps against the project's minimums and Vaadin's own version manifests.
 
-Meant to run under make (lint.sh, install.sh), which sets MVN_CMD: the check asks that Maven for
+Meant to run under make (lint, test, install), which sets MVN_CMD: the check asks that Maven for
 the local repository, the frontend module's vaadin.version and its vaadin.pnpm.enable, and resolves
 the dev bundle with it. vaadin.pnpm.enable decides which files it reads beside package.json: at true
 (pnpm) pnpm-lock.yaml and pnpm-workspace.yaml's overrides, at false or undefined (npm)
@@ -117,7 +117,7 @@ CHECKSUMS: Path = Path(__file__).resolve().parents[2] / "java" / "checksums" / "
 # repository metadata, which floats and is re-fetched daily.
 HELP_EVALUATE = "org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate"
 # Pinned for the same reason, at java/parent/pom.xml's dependency-plugin.version (tests/run.sh holds them
-# equal). scripts/java/lint.sh runs its build-classpath goal at this version too: a bump regenerates
+# equal). make lint and make test run its build-classpath goal at this version too: a bump regenerates
 # tests/gate_properties.txt and classifies the rows that change (docs/contract.md, Parent POM).
 DEPENDENCY_GET = "org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get"
 
@@ -179,7 +179,7 @@ def maven_cmd() -> str:
     """Return the Maven command make's scripts export as MVN_CMD (get_maven.sh)."""
     mvn = os.environ.get("MVN_CMD")
     if not mvn:
-        raise LookupError("MVN_CMD is not set: run this check through make (make lint or make install).")
+        raise LookupError("MVN_CMD is not set: run this check through make (make lint, make test or make install).")
     return mvn
 
 

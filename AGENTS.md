@@ -119,12 +119,14 @@ break a gate silently.
   credential out of what it prints;
   `scripts/java/UnusedMethods.java` and `scripts/java/unused_methods.py`, which
   decide which unused methods of a consumer's production code fail `make lint`
-  and which `devkit.toml` entries accept one;
+  and `make test`, and which `devkit.toml` entries accept one;
   `scripts/java/ToolNamedAnnotations.java` and
   `scripts/java/tool_named_annotations.py`, which decide which annotations in a
-  consumer's class files fail it, and `scripts/java/ClassFiles.java` and
+  consumer's class files fail them, `scripts/java/ClassFiles.java` and
   `scripts/java/java_program.py`, which read the class files and run the JVM for
-  both checks;
+  both checks, `scripts/lib/class_checks.sh`, which runs both, and
+  `tests/lint_in_test_test.sh`, which fails when `make test` misses a check of
+  `make lint`;
   the git hooks and the record that lets `pre-push` skip
   (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
   the tagging snippet in the README's "Releasing" section, which signs and

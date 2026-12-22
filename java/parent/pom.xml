@@ -150,7 +150,7 @@
   <build>
     <pluginManagement>
       <plugins>
-        <!-- scripts/java/lint.sh runs build-classpath@unused-methods, whose classpath file the
+        <!-- make lint and make test run build-classpath@unused-methods, whose classpath file the
              unused-method check reads, and which tells the tool-named annotations check the modules
              MODULES does not list. The configuration is on this execution, so that a project's
              own use of the plugin keeps its own, and combine.self="override" keeps a plugin-level
@@ -158,7 +158,7 @@
              elements discard them for the parameters whose own default is empty (a forced -D would
              not do: an empty mdep.prefix breaks the entries). A project changes the execution only by
              redeclaring it by id. The version is here because Maven looks up the newest one, online,
-             of a managed plugin that has none, in every build; lint.sh names the one it runs. -->
+             of a managed plugin that has none, in every build; their scripts name the one they run. -->
         <plugin>
           <artifactId>maven-dependency-plugin</artifactId>
           <version>${dependency-plugin.version}</version>

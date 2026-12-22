@@ -26,6 +26,7 @@
 #          (and that the check rejects each gap),
 #          then tests/devkitw_test.sh,
 #          tests/select_modules_test.sh, tests/make_test.sh,
+#          tests/lint_in_test_test.sh,
 #          tests/devkit_makefile_test.sh,
 #          tests/kill_test.sh, tests/check_frontend_deps_test.sh,
 #          tests/pnpm_readers_test.sh, tests/parent_check_test.sh,
@@ -374,6 +375,12 @@
 #          lets through (jvm_vars_conformance); and
 #          the pinned Maven to be the one mvn_checked.sh's refusals were
 #          reviewed against.
+#          Expect make lint, and make test with the same ERROR lines, to fail
+#          on a method devkit.toml does not accept, a tool-named annotation
+#          (under ONLY=app, where a passing make test says that it skips the
+#          unused-method check) and a package.json version below its
+#          [frontend.min-pins] minimum, and both to pass where a module's tests
+#          depend on a sibling's test-jar.
 #          Expect lint to fail on a duplicated block of 81 tokens, CPD naming
 #          each place, and to pass it under -Dpmd-cpd.minTokens=100, so the
 #          parent's 65 reaches CPD, and to fail it still under -Dcpd.skip.
@@ -570,8 +577,8 @@
 #          under every -D of the pinned build-classpath parameters and a
 #          plugin-level <prefix>; it must also read a module MODULES does not
 #          list, pass on a module with <skipMain>true</skipMain> saying it is
-#          not checked, and fail on a malformed devkit.toml entry before
-#          Maven starts.
+#          not checked, and fail, as make test must, on a malformed devkit.toml
+#          entry before Maven starts.
 #          scripts/java/ToolNamedAnnotations.java must print exactly the
 #          expected.txt of tests/fixtures/tool-named-annotations on its
 #          module and stub jar, each line of which tool_named_annotations.py
@@ -619,10 +626,11 @@
 #          gate reads, which it must report with .venv's Python), run no .pth
 #          file of .venv's site-packages in that gate (with -S dropped, in a
 #          scratch copy of lint.sh, it must), test
-#          (coverage, coverage not activated, a package installed behind uv's
-#          back or a uv.lock changed without make install, the pinned uv copy
-#          missing, a workspace member's or a packaged root's pyproject.toml
-#          touched; and make test must clear pytest's cache, --lf in addopts,
+#          (an unused function, after the tests pass; coverage, coverage not
+#          activated, a package installed behind uv's back or a uv.lock changed
+#          without make install, the pinned uv copy missing, a workspace
+#          member's or a packaged root's pyproject.toml touched; and make test
+#          must clear pytest's cache, --lf in addopts,
 #          and ignore a stale .coverage under --cov-append), install (a stale
 #          uv.lock),
 #          check (a tool missing from .venv, no pytest-cov, the Python pin, a
@@ -843,6 +851,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "devkitw tests" "$root/tests/devkitw_test.sh"
   check "select_modules tests" "$root/tests/select_modules_test.sh"
   check "make tests" "$root/tests/make_test.sh"
+  check "lint in test tests" "$root/tests/lint_in_test_test.sh"
   check "devkit Makefile tests" "$root/tests/devkit_makefile_test.sh"
   check "kill tests" "$root/tests/kill_test.sh"
   check "check_frontend_deps tests" "$root/tests/check_frontend_deps_test.sh"
@@ -1709,6 +1718,15 @@ formatted() { # formatted FILE SED: make format undoes SED's break in a monolith
     make_says pass "$work/formatted" format && make_says pass "$work/formatted" lint
 }
 
+# frontend_pin_fails DIR: DIR, a copy with FRONTEND_DIR := ., gains a package.json below a [frontend.min-pins]
+# minimum of its devkit.toml: make lint and make test both fail, naming the package, both versions and the file.
+frontend_pin_fails() {
+  local text="chart.js is 1.0.0 in package.json (require stable >= 1.2.3)."
+  printf '{"dependencies": {"chart.js": "1.0.0"}}\n' >"$1/package.json" &&
+    printf '\n[frontend.min-pins]\n"chart.js" = "1.2.3"\n' >>"$1/devkit.toml" &&
+    make_says fail "$1" lint "$text" && make_says fail "$1" test "$text"
+}
+
 # add_assert_helper DIR: a test in the monolith copy DIR whose only check is a helper PMD does not
 # know.
 add_assert_helper() {
@@ -2511,9 +2529,10 @@ JAVA
 }
 
 # tool_named_lint: in java-multimodule, with app depending on a small library jar installed into a scratch repository, make
-# lint ONLY=app passes, naming the tool-named annotations check's pass line with app alone; then a class of app that extends
-# a library class declaring a member annotation SuppressWarnings, and uses it, and uses a library repeatable twice, whose
-# container is named NullUnmarked, fails it with an ERROR line for each, all the other gates passing. Like
+# lint ONLY=app passes, naming the tool-named annotations check's pass line with app alone, and make test ONLY=app does,
+# saying that it skips the unused-method check; then a class of app that extends a library class declaring a member
+# annotation SuppressWarnings, and uses it, and uses a library repeatable twice, whose container is named NullUnmarked,
+# fails it with an ERROR line for each, all the other gates passing; make test ONLY=app fails with the same lines. Like
 # pmd_module_recipe it runs after out_of_reactor, whose repository holds core.
 tool_named_lint() {
   local dir=$work/tool-named-lint lib=$work/tool-named-lib javac bin src=$work/tool-named-lib/src
@@ -2555,10 +2574,12 @@ public @interface NullUnmarked {
 }
 JAVA
   "$javac" -proc:none -d "$lib/classes" "$src"/lib/*.java && "$bin/jar" --create --file "$lib/lib.jar" -C "$lib/classes" . &&
-    "$("$root/scripts/lib/pinned_maven.sh")" -B -q install:install-file -Dfile="$lib/lib.jar" -DgroupId=devkit.fixture.other \
-      -DartifactId=tool-named-lib -Dversion=1.0 -Dpackaging=jar &&
+    printf '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>devkit.fixture.other</groupId><artifactId>tool-named-lib</artifactId><version>1.0</version><licenses><license><name>MIT License</name></license></licenses></project>\n' >"$lib/pom.xml" &&
+    "$("$root/scripts/lib/pinned_maven.sh")" -B -q install:install-file -Dfile="$lib/lib.jar" -DpomFile="$lib/pom.xml" &&
     setup "$root/tests/fixtures/java-multimodule" "$dir" && depend_on "$dir" tool-named-lib &&
-    ONLY=app make_says pass "$dir" lint "Lint checks completed." "Tool-named annotations: none. Modules read: app." || return
+    ONLY=app make_says pass "$dir" lint "Lint checks completed." "Tool-named annotations: none. Modules read: app." &&
+    ONLY=app make_says pass "$dir" test "Tool-named annotations: none. Modules read: app." \
+      "Skipping the unused-method check: it needs every module and does not run under ONLY." || return
   cat >"$dir/app/src/main/java/devkit/fixture/app/Tagged.java" <<'JAVA'
 package devkit.fixture.app;
 
@@ -2584,10 +2605,29 @@ public final class Tagged extends Base {
     }
 }
 JAVA
+  # The tests call both methods: make test reaches the check only past JaCoCo's minimum.
+  cat >"$dir/app/src/test/java/devkit/fixture/app/TaggedTest.java" <<'JAVA'
+package devkit.fixture.app;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+class TaggedTest {
+
+    @Test
+    void returnsItsNumbers() {
+        assertEquals(1, new Tagged().numbers().length);
+        assertEquals(1, new Tagged().one());
+    }
+}
+JAVA
   # shellcheck disable=SC2016 # the messages hold a literal $
-  ONLY=app make_says fail "$dir" lint \
-    'ERROR: method devkit.fixture.app.Tagged#numbers() carries lib.Base$SuppressWarnings: SpotBugs honours an annotation of that name as its own suppression' \
-    'ERROR: method devkit.fixture.app.Tagged#one() carries lib.NullUnmarked, the container javac writes for the repeated @lib.Unmark: NullAway honours an annotation of that name'
+  local errors=(
+    'ERROR: method devkit.fixture.app.Tagged#numbers() carries lib.Base$SuppressWarnings: SpotBugs honours an annotation of that name as its own suppression'
+    'ERROR: method devkit.fixture.app.Tagged#one() carries lib.NullUnmarked, the container javac writes for the repeated @lib.Unmark: NullAway honours an annotation of that name')
+  ONLY=app make_says fail "$dir" lint "${errors[@]}" &&
+    ONLY=app make_says fail "$dir" test "${errors[@]}"
 }
 
 # package_info_passes DIR: make test passes in DIR, whose only main source is package-info.java, and compiled it
@@ -3291,10 +3331,10 @@ compiler_debuglevel_pinned() {
 }
 
 # compiler_debuglevel_control: the module's own <debuglevel>source</debuglevel> drops the line number table, so make test
-# passes.
+# passes, devkit.toml accepting the untested method as unused.
 compiler_debuglevel_control() {
   local dir=$work/control-debuglevel
-  linecov_copy "$dir" &&
+  linecov_copy "$dir" && unused_accepted "$dir" 'devkit.fixture.Greeter#total()' &&
     sed_into "$dir/pom.xml" "s|^</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><debuglevel>source</debuglevel></configuration></plugin></plugins></build>\n&|" &&
     make_says pass "$dir" test
 }
@@ -3855,7 +3895,7 @@ negatives() {
     pmd_recipe_keeps
   check "java-multimodule: a module's own pmd-ruleset.xml referencing <module dir>/target/devkit/pmd-ruleset.xml drops a PMD rule from make lint and make lint ONLY=app, keeping the module's pmd.extraAssertMethodNames, and the tool-named annotations check reading app alone" \
     pmd_module_recipe
-  check "java-multimodule: the tool-named annotations check in make lint ONLY=app passes with a library jar on app's class path, and fails, naming each, on a class of app that uses an inherited member annotation SuppressWarnings of the library and its repeatable annotation twice, the container being named NullUnmarked, the other gates passing" \
+  check "java-multimodule: the tool-named annotations check in make lint ONLY=app passes with a library jar on app's class path, and fails, naming each, on a class of app that uses an inherited member annotation SuppressWarnings of the library and its repeatable annotation twice, the container being named NullUnmarked, the other gates passing, and make test ONLY=app passes before that class, skipping the unused-method check, and fails on it with the same lines" \
     tool_named_lint
   check "java-monolith: a constructor handing this out to a static list fails make lint, which SpotBugs does not report, until the module appends -Xlint:-this-escape" \
     javac_lint this-escape 's/^import edu/import java.util.ArrayList;\nimport java.util.List;\n\nimport edu/; s/^public final class Greeter {/public class Greeter {\n\n    private static final List<Object> SEEN = new ArrayList<>();\n\n    \/** Registers itself on construction. *\/\n    public Greeter() {\n        SEEN.add(this);\n    }/' \
@@ -4230,6 +4270,8 @@ negatives() {
   edited "$work/frontend-root" Makefile 's/^FRONTEND_DIR .*/FRONTEND_DIR := ./'
   check "java-monolith: make check passes with FRONTEND_DIR := ." \
     make_says pass "$work/frontend-root" check
+  check "java-monolith: a package.json version below its [frontend.min-pins] minimum fails make lint and make test, each with its error line" \
+    frontend_pin_fails "$work/frontend-root"
   setup "$root/tests/fixtures/java-multimodule" "$work/frontend-module"
   sed_into "$work/frontend-module/Makefile" 's/^FRONTEND_DIR .*/FRONTEND_DIR := app/'
   check "java-multimodule: make check passes with FRONTEND_DIR := app" \
@@ -4275,6 +4317,8 @@ negatives() {
   setup "$root/tests/fixtures/java-multimodule" "$pkginfo"
   rm -r "$pkginfo/core/src/test" "$pkginfo/core/src/main/java/devkit/fixture/core/Greeter.java"
   printf 'package devkit.fixture.core;\n' >"$pkginfo/core/src/main/java/devkit/fixture/core/package-info.java"
+  # The accepted entry of the removed Greeter would be stale.
+  sed_into "$pkginfo/devkit.toml" '/^\[\[java.unused-methods.accepted\]\]$/{N;N;/core\.Greeter#greet/d}'
   # javac writes package-info.class only for an annotated package, unless told to always.
   sed_into "$pkginfo/core/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-compiler-plugin</artifactId>\n        <configuration>\n          <compilerArgs combine.children="append">\n            <arg>-Xpkginfo:always</arg>\n          </compilerArgs>\n        </configuration>\n      </plugin>\n    </plugins>\n  </build>\n&|'
   check "java-multimodule: a module whose only source is package-info.java passes make test without a test, its package-info.class compiled" \
@@ -5658,7 +5702,7 @@ unused_methods_compiles() {
 }
 
 # unused_methods_corpus: the program's output on the corpus is exactly expected.txt, with nothing on stderr, and
-# unused_methods.py, which reads that output in make lint, accepts every line of it
+# unused_methods.py, which reads that output, accepts every line of it
 unused_methods_corpus() {
   local base=$work/unused-methods/base fixture=$root/tests/fixtures/unused-methods
   unused_methods_base || return
@@ -5729,9 +5773,10 @@ unused_methods_reject() {
 }
 
 # unused_methods_lint: make lint on a monolith copy fails on a method devkit.toml no longer accepts and on an entry
-# accepting a method that is not unused, each with its ERROR line; and, with the original entries and the target/ that run
-# built, whose target/devkit/classpath is old by then, a pom that redeclares the execution unused-methods with
-# <skip>true</skip> fails it, naming the module, because unused_methods.py --prepare removes that file before Maven.
+# accepting a method that is not unused, each with its ERROR line, and make test on that method with the same line; and,
+# with the original entries and the target/ those runs built, whose target/devkit/classpath is old by then, a pom that
+# redeclares the execution unused-methods with <skip>true</skip> fails make lint, naming the module, because
+# unused_methods.py --prepare removes that file before Maven.
 unused_methods_lint() {
   local dir=$work/unused-methods-lint toml=$work/unused-methods-lint/devkit.toml
   setup "$root/tests/fixtures/java-monolith" "$dir" && cp "$toml" "$toml.orig" &&
@@ -5739,6 +5784,7 @@ unused_methods_lint() {
     unused_accepted "$dir" 'devkit.fixture.Greeter#gone()' &&
     make_says fail "$dir" lint "ERROR: no production code calls devkit.fixture.Greeter#parse(java.lang.String)" \
       "ERROR: stale [[java.unused-methods.accepted]] entry, not an unused method: devkit.fixture.Greeter#gone()" &&
+    make_says fail "$dir" test "ERROR: no production code calls devkit.fixture.Greeter#parse(java.lang.String)" &&
     cp "$toml.orig" "$toml" &&
     dependency_plugin_pom "$dir" '<executions><execution><id>unused-methods</id><configuration><skip>true</skip></configuration></execution></executions>' &&
     make_says fail "$dir" lint "module . has no target/devkit/classpath"
@@ -5775,7 +5821,8 @@ dependency_classpath_pinned() {
 #     the fixture's own entries pass it, both checks naming both modules)
 #   skipmain: a java-multimodule app that sets <skipMain>true</skipMain> for the compiler (its test, which needs its
 #     classes, and the Parity entry, now stale, are dropped) passes, saying the module is not checked
-#   prepared: a java-monolith devkit.toml with a malformed entry fails before Maven starts: nothing is compiled
+#   prepared: a java-monolith devkit.toml with a malformed entry fails, under make test too, before Maven starts: nothing
+#     is compiled
 unused_methods_modules() {
   local dir=$work/unused-methods-$1 proto=java-multimodule
   [[ $1 != prepared ]] || proto="java-monolith"
@@ -5796,9 +5843,22 @@ unused_methods_modules() {
           "accepted in devkit.toml. Modules read: core." ;;
     prepared)
       unused_accepted "$dir" 'devkit.fixture.Greeter#nowhere' &&
-        make_says fail "$dir" lint "needs a method in the form" && [[ ! -e $dir/target/classes ]] ;;
+        make_says fail "$dir" lint "needs a method in the form" && make_says fail "$dir" test "needs a method in the form" &&
+        [[ ! -e $dir/target/classes ]] ;;
     *) echo "unused_methods_modules: no case $1"; return 1 ;;
   esac
+}
+
+# unused_methods_test_jar: on a java-multimodule copy whose app tests depend on core's test-jar, which no repository
+# holds, make lint and make test pass, and the classpath file make test leaves names core by target/classes, not by a jar.
+unused_methods_test_jar() {
+  local dir=$work/unused-methods-test-jar
+  # shellcheck disable=SC2016 # Maven's ${project.version}
+  setup "$root/tests/fixtures/java-multimodule" "$dir" &&
+    sed_into "$dir/core/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-jar-plugin</artifactId><executions><execution><goals><goal>test-jar</goal></goals></execution></executions></plugin></plugins></build>\n&|' &&
+    sed_into "$dir/app/pom.xml" 's|^  </dependencies>|    <dependency><groupId>devkit.fixture</groupId><artifactId>core</artifactId><version>${project.version}</version><type>test-jar</type><scope>test</scope></dependency>\n&|' &&
+    make_says pass "$dir" lint "Lint checks completed." && make_says pass "$dir" test "Tests completed." &&
+    [[ $(<"$dir/app/target/devkit/classpath") == *"/core/target/classes"* ]]
 }
 
 # unused_methods_edges: a module with an empty classpath file, and the same one with a .pom entry (a Maven pom
@@ -5940,7 +6000,7 @@ tool_named_is() {
 }
 
 # tool_named_corpus: the program's output on the corpus is exactly expected.txt, and tool_named_annotations.py, which
-# reads that output in make lint, accepts every line of it
+# reads that output, accepts every line of it
 tool_named_corpus() {
   local expected=$root/tests/fixtures/tool-named-annotations/expected.txt
   tool_named_base && tool_named_is "$expected" "$work/tool-named/base/module" || return
@@ -6128,7 +6188,7 @@ java_part() {
     unused_methods_library_versions
   check "unused methods: a listed module without target/classes, named by another module's classpath, and a project without any class, both exit 0" \
     unused_methods_without_classes
-  check "unused methods: make lint fails on a method devkit.toml does not accept and on an entry for a method that is not unused, each with its ERROR line, and, from an old target/devkit/classpath, on a pom that redeclares the execution unused-methods with skip, naming the module" \
+  check "unused methods: make lint fails on a method devkit.toml does not accept and on an entry for a method that is not unused, each with its ERROR line, and, from an old target/devkit/classpath, on a pom that redeclares the execution unused-methods with skip, naming the module; make test fails on the method with the same line" \
     unused_methods_lint
   check "tool-named annotations: on a module and a stub jar, the program lists exactly the findings of expected.txt, and the runner accepts every line" \
     tool_named_corpus
@@ -6144,8 +6204,10 @@ java_part() {
     unused_methods_modules unlisted
   check "java-multimodule: make lint passes on a module with <skipMain>true</skipMain> for the compiler, saying it is not checked" \
     unused_methods_modules skipmain
-  check "java-monolith: make lint fails on a malformed devkit.toml entry before Maven starts: no target/classes exists" \
+  check "java-monolith: make lint and make test fail on a malformed devkit.toml entry before Maven starts: no target/classes exists" \
     unused_methods_modules prepared
+  check "java-multimodule: make lint and make test pass where a module's tests depend on a sibling's test-jar that no repository holds, make test's classpath file naming the sibling by target/classes" \
+    unused_methods_test_jar
   check "java-quarkus: -Dnative activates the Quarkus parent's native profile on api: skipITs false, quarkus.native.enabled true" \
     native_active
   check "java-quarkus: a module's own skipITs wins over the native profile's, which still enables the native build" \
@@ -7236,6 +7298,9 @@ python_negatives() {
   py_negative unused-import lint "F401" single installed "$greeter" "$import"
   py_negative unused-function lint "unused function 'unused'" single installed "$greeter" \
     's/^    return f"Hello, {name}"$/&\n\n\ndef unused() -> None:\n    """Nothing calls it."""/'
+  # "2 passed": the session ran before the lint checks, which end the run.
+  check "python-uv-single: an unused-function break fails make test, after its tests pass" \
+    make_says fail "$work/py-unused-function" test "2 passed" "unused function 'unused'"
   check "python-uv-single: a duplication break fails make lint" py_duplicated
   check "python-uv-single: make format fixes a format and an unused-import break" py_formatted "$greeter" "$quotes; $import"
   py_negative duplication-config check "[python.duplication] in devkit.toml sets no paths" single "" devkit.toml '/^paths = /d'

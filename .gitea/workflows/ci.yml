@@ -147,7 +147,7 @@ jobs:
         user: [root, unprivileged]
     # No Python setup action: the first fixture's make install bootstraps the uv its uv.lock pins,
     # hash-verified, and later installs find it in the cache; uv provisions the CPython
-    # .python-version pins. Node runs make lint's jscpd.
+    # .python-version pins. Node runs jscpd.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

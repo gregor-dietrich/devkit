@@ -52,4 +52,8 @@ for member in $SELECTED; do
     python3 -I "$DEVKIT/scripts/python/coverage_floor.py" "$json" "$floor" "$label"
 done
 
+# make test runs all of lint.sh's checks, so a push gate or CI of lint-repo and test misses none (docs/contract.md,
+# "Scripts"; tests/lint_in_test_test.sh). After the tests, as in a Maven project. Not exec: the trap above cleans up.
+"$DEVKIT/scripts/python/lint.sh"
+
 echo "Tests completed."

@@ -70,7 +70,7 @@ first-party = ["registry.example/my-team"]
 ".claude" = ".claude/.markdownlint.jsonc"
 ".agents" = ".claude/.markdownlint.jsonc"
 
-# Required in a uv project: what make lint's copy-paste gate scans (uv projects).
+# Required in a uv project: what the copy-paste gate scans (uv projects).
 [python.duplication]
 paths = ["src", "tests"]          # the Python files git lists under these
 # min-tokens = 50                 # optional, a positive integer
@@ -79,7 +79,7 @@ paths = ["src", "tests"]          # the Python files git lists under these
 # Optional, one per duplicated file pair the project accepts.
 [[python.duplication.accepted]]
 files = ["src/a.py", "src/b.py"]   # the same file twice for a clone within one file
-max-tokens = 120                   # ceiling on the pair's clone tokens (make lint)
+max-tokens = 120                   # ceiling on the pair's clone tokens
 reason = "why this duplication is deliberate"
 
 # Optional, one per function the project accepts an anchored regex match in.
@@ -415,8 +415,8 @@ include .devkit/make/python-uv.mk
 - Bash, `set -euo pipefail`, shellcheck-clean. Python helpers are
   stdlib-only and run under `python3` 3.11 or later; a script checks that
   floor with `python3_floor` from `scripts/lib/python.sh` before it runs one.
-  `make lint` runs the anchored-match gate's scan under `.venv`'s Python
-  instead (see uv projects). Every Python helper runs with `python3 -I`; one
+  The anchored-match gate's scan runs under `.venv`'s Python instead (see uv
+  projects). Every Python helper runs with `python3 -I`; one
   that imports a sibling module puts its own directory first on `sys.path`, so
   `-I` or `PYTHONSAFEPATH` does not break it. Two helpers are Java programs that
   the project's JDK runs from source: `scripts/java/UnusedMethods.java` and
@@ -424,6 +424,23 @@ include .devkit/make/python-uv.mk
   `scripts/java/ClassFiles.java` beside it.
 - They act on the project, never on devkit: `cd "$PROJECT_ROOT"` first, and
   resolve project files from `$PROJECT_ROOT`, devkit files from `$DEVKIT`.
+- `make test` runs every check of `make lint` but the repository gates, so
+  `make lint-repo test`, which `make gate` and `pre-push` run, misses none. In
+  a Maven project `mvn verify` runs the plugins' gates, and `make test` then
+  runs the frontend pin check, the tool-named annotations check and the
+  unused-method check; in a uv project it runs ruff, vulture, the
+  anchored-match gate and the copy-paste gate. They run after the tests, so a
+  red test shows first. Accepted: the frontend pin check then reads the files as
+  the tests left them, and a `@QuarkusTest` that starts Vaadin's dev mode can
+  rewrite `package.json`, `pnpm-lock.yaml` and `pnpm-workspace.yaml` (#471), so
+  it can pass on committed files that `make install` or `make lint` rejects.
+- To get every check, a project's CI runs, without `ONLY`, `make check`, `make
+  lint-repo` and `make test`, and `make audit`, which needs the network, in a
+  job of its own. A Maven project runs `make install` in place of `make check`:
+  it runs that first, and the frontend pin check on the committed files, before
+  any test can rewrite them. `make test` skips a Maven project's
+  integration tests unless it opts in ([Parent POM](#parent-pom)); `make
+  coverage` runs them, but does not replace `make test`.
 - Shared helpers live in `scripts/lib/` and are sourced as
   `"$DEVKIT/scripts/lib/<name>.sh"`; the exception is `fetch.sh` and
   `pinned_maven.sh`, which source their siblings relative to themselves,
@@ -1187,6 +1204,14 @@ one is missing or stale. A hook it did not write is never overwritten.
   way when git cannot list its files). Both screens neutralise the four
   `GIT_*_PATHSPECS` variables for the git calls that rely on pathspec magic, and
   an exported `BASHOPTS=nocasematch` does not fold their matches.
+- Accepted: the screens above miss some machine-local input of the checks `make
+  test` shares with `make lint`, so `make gate` can record a HEAD that CI
+  rejects. An ignored `ruff.toml` or `.ruff.toml`, or, in a project that does
+  not configure ruff, the user's own changes ruff's rules, and ruff skips even a
+  tracked file that `.git/info/exclude` or the global excludes match. An ignored
+  `.py` under vulture's paths or `.java` under `src/main/java` can hide an
+  unused function or method. The frontend pin check reads an ignored
+  `pnpm-workspace.yaml` or lockfile.
 
 - `make gate`, `make hooks` and every installed hook run under bash's
   privileged mode (`#!/bin/bash -p`), so their own shell imports no exported
@@ -1430,14 +1455,15 @@ when the file is missing.
 
 ### Unused methods
 
-`make lint` fails on every non-private method of the production classes that no
-production code calls. A call from a test does not count, and a method that only
-unused methods call is listed with them. The check reads the compiled classes of
-every module Maven builds below the project root together, whether or not
-`MODULES` lists it, and names the modules it read when it passes; a module in a
-Git checkout of its own, such as a submodule, is read only when `MODULES` lists
-it. `ONLY` skips the check, saying so. It needs a `JAVA_VERSION` of 24 or later;
-that and the entries below are checked before Maven starts.
+`make lint` and `make test`, after its tests, fail on every non-private method
+of the production classes that no production code calls. A call from a test does
+not count, and a method that only unused methods call is listed with them. The
+check reads the compiled classes of every module Maven builds below the project
+root together, whether or not `MODULES` lists it, and names the modules it read
+when it passes; a module in a Git checkout of its own, such as a submodule, is
+read only when `MODULES` lists it. `ONLY` skips the check, saying so. It needs a
+`JAVA_VERSION` of 24 or later; that and the entries below are checked before
+Maven starts.
 
 Not reported:
 
@@ -1477,7 +1503,7 @@ The check also fails on these, none of which an entry accepts:
   directory. `make lint`'s SpotBugs run does not read through one either.
 
 A module with sources but no compiled class, as `<skipMain>` leaves it
-([Parent POM](#parent-pom)), is not checked, and `make lint` says so. Run
+([Parent POM](#parent-pom)), is not checked, and the check says so. Run
 `make clean` after adding `<skipMain>`, or the classes of the last build are
 still read.
 
@@ -1513,8 +1539,8 @@ Accepted limits:
 
 SpotBugs, NullAway and JaCoCo honour some annotations by their simple name, from
 any package. The shared Checkstyle configuration checks such names where the
-source writes them; `make lint` also reads the compiled main classes, for the
-ones the source does not show. It fails on:
+source writes them; `make lint` and `make test`, after its tests, also read the
+compiled main classes, for the ones the source does not show. They fail on:
 
 - an annotation whose name ends in `SuppressWarnings`, which SpotBugs honours as
   its own suppression. `java.lang`'s is never in a class file, so this is
@@ -1545,7 +1571,7 @@ not reach this check.
 It reads the modules the unused-method check reads, and under `ONLY`, where that
 check is skipped, the selected ones. It needs a `JAVA_VERSION` of 24 or later
 too, under `ONLY` as well, where that is checked only after the Maven run. A
-module with sources but no compiled class is not checked, and `make lint` says
+module with sources but no compiled class is not checked, and the check says
 so. A symbolic link to a directory at `target/classes` or below it fails this
 check as well.
 
@@ -1834,8 +1860,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     bare build is; through `MAVEN_ARGS` or `.mvn/maven.config` the targets
     run it too, but the version is unrecorded and so unchecked
     ([Plugin checksums](#plugin-checksums)),
-    except that `make lint` and `make install` fail on a `vaadin.version`
-    with the frontend selected ([Vaadin parent](#vaadin-parent));
+    except that `make lint`, `make test` and `make install` fail on a
+    `vaadin.version` with the frontend selected
+    ([Vaadin parent](#vaadin-parent));
   - any project pom sets `maven-compiler-plugin`'s `<compilerArgs>` or
     `<annotationProcessorPaths>`, or spotbugs-maven-plugin's `<plugins>`,
     without `combine.children="append"` or with `combine.self="override"`, or
@@ -2628,13 +2655,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `.mvn/maven.config` or project property that sets one of the two JaCoCo
   properties is left to review.
 - The execution `unused-methods` of maven-dependency-plugin (goal
-  `build-classpath`, which `make lint` runs for the unused-method check, and
-  whose file also tells the tool-named annotations check which modules there
-  are) is pinned as a whole, so no `-D`, `.mvn/maven.config` entry, project
-  property or plugin-level `<configuration>` changes the classpath file it
-  writes; a module changes it only by redeclaring that execution, which review
-  sees. A project's own use of the plugin keeps its configuration, and gets the
-  parent's version where it names none.
+  `build-classpath`, which `make lint` and `make test` run for the unused-method
+  check, and whose file also tells the tool-named annotations check which
+  modules there are) is pinned as a whole, so no `-D`, `.mvn/maven.config`
+  entry, project property or plugin-level `<configuration>` changes the
+  classpath file it writes; a module changes it only by redeclaring that
+  execution, which review sees. A project's own use of the plugin keeps its
+  configuration, and gets the parent's version where it names none.
 - Accepted: overrides the pins leave open.
   - These stay properties, set from any route: `error-prone.extra.args`,
     which can switch Error Prone and NullAway off through any route;
@@ -3006,7 +3033,7 @@ dependency-check's goals (recorded without an NVD key through the plugin's
 `help` goal; the closure its analysis downloads at run time, not through Maven,
 is not), of cyclonedx-maven-plugin's `makeAggregateBom`, which `make audit`
 runs, and of the help and dependency plugins that `check_frontend_deps.py`
-runs (`make lint` runs the dependency plugin too, for
+runs (`make lint` and `make test` run the dependency plugin too, for
 [Unused methods](#unused-methods), and `make audit` the help plugin), and the
 other supported platforms' per-platform natives (below).
 Each line is `<sha256>  <repository path>`.
@@ -3128,11 +3155,11 @@ altered in the local repository, fails the build with
   on an artifact of a lifecycle plugin, a plugin dependency or an annotation
   processor shows as that error. devkit invokes its gate plugins by
   `groupId:artifactId:goal`, without a version, so that the parent's pin applies
-  and a mismatch shows as that error (only `make lint`'s maven-dependency-plugin
-  and `make audit`'s maven-help-plugin are called with one, so that a project's
-  own version is not used): invoked by prefix (`spotless:check`), a mismatch
-  would show only as `No plugin found for prefix`. A consumer's own script that
-  does the latter sees that message.
+  and a mismatch shows as that error (only the maven-dependency-plugin of `make
+  lint` and `make test` and `make audit`'s maven-help-plugin are called with
+  one, so that a project's own version is not used): invoked by prefix
+  (`spotless:check`), a mismatch would show only as `No plugin found for
+  prefix`. A consumer's own script that does the latter sees that message.
 - The file also lists the pinned Maven's distribution
   (`org/apache/maven/apache-maven/<version>/apache-maven-<version>-bin.tar.gz`)
   and is recorded under that Maven, so the default lifecycle plugins it
@@ -3156,8 +3183,8 @@ run the tools from `.venv`.
   when `COVERAGE_FLOOR` is unset (an inherited environment value never
   counts) or not a percent from 0 to 100, when
   `.python-version` is missing, no `major.minor[.patch]` or older than 3.11
-  (`make lint`'s anchored-match gate runs under `.venv`'s Python, so `make
-  lint` fails as well when that Python is older than 3.11), when
+  (the anchored-match gate runs under `.venv`'s Python, so `make lint` and
+  `make test` fail as well when that Python is older than 3.11), when
   `MODULES` holds a glob character or differs from the members `uv.lock`
   records, when the root `pyproject.toml` sets no `[tool.vulture] paths`,
   when `uv.lock` pins no single usable uv version, lists a uv wheel
@@ -3262,8 +3289,9 @@ run the tools from `.venv`.
   (relative to the project root), each session writes
   `JUNIT_DIR/<name>.xml`, `<name>` being the member directory's last path
   component (for a single package, the project directory's name); two
-  members of one name fail. `make test` does not
-  lint; the full gate is `make lint test`.
+  members of one name fail. After the last session it runs the checks of
+  `make lint` above, with `ONLY` narrowing the same two of them, so it needs
+  `node` and `npm` as well.
 - `make audit` runs pip-audit on the third-party runtime dependencies
   `uv.lock` pins (`uv export --no-default-groups --all-packages
   --all-extras --format pylock.toml`: every member's and every extra's,
@@ -3341,9 +3369,9 @@ run the tools from `.venv`.
   `*.egg-info`, `dist`, `.coverage` and `.coverage.*` below the project
   root, skipping the root's `.git` and `.devkit`, every `.venv` and
   `node_modules`, and any directory holding a `.git` (a nested checkout).
-- `ONLY` narrows `lint`'s ruff passes, `format` and `test`; `install`,
-  `check`, `audit` and `clean` act on the whole project.
-- The anchored-match gate, after vulture in `make lint`, fails on a regex
+- `ONLY` narrows `format`, the test sessions, and the ruff passes of `lint` and
+  `test`; `install`, `check`, `audit` and `clean` act on the whole project.
+- The anchored-match gate, which runs after vulture, fails on a regex
   that lets a trailing newline through: Python's `$` also matches before
   one, so `re.match(r"^[a-z]+$", "admin\n")` passes. It parses every `*.py`
   git lists (tracked, plus untracked ones the project does not ignore),
@@ -3392,7 +3420,7 @@ run the tools from `.venv`.
   missing or blank, when two entries accept the same pair or exclude the same
   file (`./src/a.py` counts as `src/a.py`), and when an accepted entry's `file`
   is an excluded file (remove the accepted entry).
-- The copy-paste gate, the last step of `make lint`, runs jscpd at the
+- The copy-paste gate, which runs last, runs jscpd at the
   closure `jscpd/package-lock.json` pins, installed and audited like
   markdownlint-cli (see `lint-md`); installed on first use, it needs `node`
   at or above `engines.node` in `jscpd/package.json` and `npm` on `PATH`.

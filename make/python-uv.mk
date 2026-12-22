@@ -11,18 +11,18 @@
 # The CPython version comes from .python-version, the uv version (0.13.10 or later) from the uv
 # package in uv.lock.
 #
-# Copy-paste gate: lint runs jscpd over devkit.toml's [python.duplication] paths, failing on a
-# duplicated file pair not accepted there, on an accepted pair no longer duplicated and on one
-# whose clones grew past its max-tokens; it needs node and npm.
+# Copy-paste gate: lint and test run jscpd over devkit.toml's [python.duplication] paths, failing
+# on a duplicated file pair not accepted there, on an accepted pair no longer duplicated and on
+# one whose clones grew past its max-tokens; it needs node and npm.
 #
-# Anchored-match gate: lint fails on every re.match, and re.search anchored at both ends, whose
-# pattern holds a $ (it also matches before a trailing newline), in a function devkit.toml's
+# Anchored-match gate: lint and test fail on every re.match, and re.search anchored at both ends,
+# whose pattern holds a $ (it also matches before a trailing newline), in a function devkit.toml's
 # [python.anchored-match] does not accept, and on an accepted function with no such call left.
 #
-# Module selection: ONLY=<member>[,<member>...] limits lint's ruff passes, format and test to
-# those MODULES. install, check, audit and clean always act on the whole project, and vulture,
-# the anchored-match gate and jscpd always scan it whole. lint's repository gates (lint-repo)
-# and format's format-md, from common.mk, always cover the whole repository.
+# Module selection: ONLY=<member>[,<member>...] limits the ruff passes of lint and test, format
+# and the test sessions to those MODULES. install, check, audit and clean always act on the whole
+# project, and vulture, the anchored-match gate and jscpd always scan it whole. lint's repository
+# gates (lint-repo) and format's format-md, from common.mk, always cover the whole repository.
 # Example: make test ONLY=<member-dir>
 #
 # Environment: JUNIT_DIR, when set, makes `test` write one JUnit XML report per package
@@ -52,7 +52,7 @@ lint: ## Run lint-repo, then ruff check, ruff format --check, vulture, the ancho
 format: ## Run format-md, then apply ruff's fixes and format with ruff
 	@"$(DEVKIT)/scripts/python/format.sh"
 
-test: ## Check that .venv matches uv.lock, then run each package's pytest suite and hold its statement and branch coverage to COVERAGE_FLOOR
+test: ## Check that .venv matches uv.lock, then run each package's pytest suite and hold its statement and branch coverage to COVERAGE_FLOOR, then run lint's checks but lint-repo (needs node and npm)
 	@"$(DEVKIT)/scripts/python/test.sh"
 
 audit: ## Check that .venv matches uv.lock and uv.lock's certifi meets devkit's minimum, then run pip-audit on the runtime dependencies uv.lock pins (needs the network)

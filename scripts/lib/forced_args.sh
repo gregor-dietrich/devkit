@@ -2,7 +2,7 @@
 
 # Sourced by the Java targets that run Maven's gates (lint.sh, test.sh, coverage.sh). Defines the -D
 # arguments they pass after MAVEN_ARGS:
-#   DEVKIT_FORCED_LINT  what make lint forces
+#   DEVKIT_FORCED_LINT  what make lint forces, and make test on the call after its tests
 #   DEVKIT_FORCED_TEST  what make test and make coverage force
 # The command line beats MAVEN_ARGS and .mvn/maven.config (scripts/lib/mvn_checked.sh) and, in Maven,
 # a pom property. maven.multiModuleProjectDirectory is forced to the project directory, the

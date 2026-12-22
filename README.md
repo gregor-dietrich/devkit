@@ -54,8 +54,8 @@ deployment modules, and `vaadin-maven-plugin`) is checked against the plugin
 checksums at exactly the version every consumer that inherits it runs. The
 cost is accepted: a framework patch reaches a consumer
 only through a devkit release and a bump, ahead of one only through the
-unchecked command-line hatch (for a Vaadin module with a frontend, `make lint`
-and `make install` fail on it)
+unchecked command-line hatch (for a Vaadin module with a frontend, `make lint`,
+`make test` and `make install` fail on it)
 ([Quarkus parent](docs/contract.md#quarkus-parent),
 [Vaadin parent](docs/contract.md#vaadin-parent)).
 
@@ -130,16 +130,16 @@ whole repository, then the language gates. Requirements: git (2.36 or later),
 GNU make, ssh-keygen (OpenSSH 8.1 or later), bash as `/bin/bash`, and python3
 (3.11 or later); fetching a devkit release on a cache miss also needs the
 running UID to have a passwd entry, which ssh-keygen requires (a container run
-with an arbitrary `-u` UID needs one added); `make lint` in a Maven project
-needs a `JAVA_VERSION` of 24 or later; a uv project pins CPython 3.11 or
-later in `.python-version` and uv 0.13.10 or later in `uv.lock` (and, for `make
-audit`, certifi 2026.10.18 or later), needs
+with an arbitrary `-u` UID needs one added); `make lint` and `make test` in
+a Maven project need a `JAVA_VERSION` of 24 or later; a uv project pins
+CPython 3.11 or later in `.python-version` and uv 0.13.10 or later in
+`uv.lock` (and, for `make audit`, certifi 2026.10.18 or later), needs
 `sha256sum` or `shasum`, and, for the first
 `make install` of each uv `uv.lock` pins, python3's venv and pip and the
 index pip is configured for (PyPI by default). `make lint` also needs node
 (22.22.2 or later) with npm, for markdownlint and a uv project's copy-paste
-gate (jscpd), and `make format` needs them for `format-md`, which fixes the
-Markdown.
+gate (jscpd), `make test` needs them for that gate, and `make format` for
+`format-md`, which fixes the Markdown.
 `make lint` also needs curl, tar and `sha256sum` or `shasum`, which fetch
 and verify the pinned gitleaks once. So does the first target of a Maven
 project on a machine, which fetches and verifies the pinned Maven the same
@@ -581,6 +581,25 @@ the merged `main`, this route means the release commit:
    tag's push gates that commit's tree, unless the last `make gate` in that
    checkout passed on it. The clone stays on the commit: unset the variable and
    run `git switch main`.
+
+### Upgrading from v0.15.x
+
+`make test` now runs every check of `make lint` but the repository gates, after
+the tests: in a Maven project the unused-method, tool-named annotations and
+frontend pin checks, in a uv project ruff, vulture, the anchored-match gate and
+the copy-paste gate. `make gate` and `pre-push`, which run `make lint-repo
+test`, so fail on findings of `make lint` they let through before. With the
+bump:
+
+- Run `make lint` once and fix or accept what it lists, before `make test` finds
+  it at the end of a run.
+- A CI job that runs `make test` in a uv project needs node (22.22.2 or later)
+  with npm and, on first use, the npm registry; in a Maven project it needs a
+  `JAVA_VERSION` of 24 or later.
+- A CI that runs `make lint-repo` and `make test`, without `ONLY`, no longer
+  needs `make lint`, and `make lint test` runs these checks twice: use `make
+  lint-repo test`. With a Vaadin frontend it also runs `make install`, whose pin
+  check reads the files before a test can rewrite them.
 
 ### Upgrading from v0.14.x
 

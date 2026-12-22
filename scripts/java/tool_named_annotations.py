@@ -12,7 +12,7 @@ and fails on every annotation it lists: a *SuppressWarnings, which SpotBugs hono
 container javac writes for a repeated annotation when SpotBugs, NullAway or JaCoCo honours the container's name.
 Checkstyle checks these names where the source writes them; it sees neither the type behind an inherited member's
 simple name, nor a container, nor a SuppressFBWarnings of another type, and the class files hold all three. It does
-not need target/devkit/classpath, so lint.sh runs it under ONLY too, with --only. A module with sources but no
+not need target/devkit/classpath, so class_checks.sh runs it under ONLY too, with --only. A module with sources but no
 compiled class is named as not checked; the modules with a class are named when the check passes.
 There is no accept list.
 Every failure is an ERROR line on stderr, and findings add how to fix them; exit 1 (2 on wrong usage).

@@ -16,8 +16,8 @@
 # the last `make install` left it; one never installed resolves from the
 # remote repositories, so `make install` first. Unset, the whole reactor
 # runs. lint's repository gates (lint-repo) and format's format-md, from
-# common.mk, always cover the whole repository. lint's unused-method check
-# needs every module, so ONLY skips it.
+# common.mk, always cover the whole repository. The unused-method
+# check of lint and test needs every module, so ONLY skips it.
 # Example: make test ONLY=<module-dir>
 #
 # Environment: REVISION (default 1.0.0-SNAPSHOT) is passed as -Drevision;
@@ -58,7 +58,7 @@ lint: ## Run lint-repo, then the quality-gate plugins, the frontend pin check, t
 format: ## Run format-md, then format Java sources with spotless
 	@"$(DEVKIT)/scripts/java/format.sh"
 
-test: ## Run the Maven test suite (mvn verify)
+test: ## Run the Maven test suite (mvn verify), then the frontend pin check, the tool-named annotation check and the unused-method check
 	@"$(DEVKIT)/scripts/java/test.sh"
 
 coverage: ## Run all tests incl. ITs with JaCoCo; write .coverage.md

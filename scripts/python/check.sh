@@ -32,7 +32,7 @@ if [[ ! $pin =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$ ]]; then
 fi
 pin_minor=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
 if (( BASH_REMATCH[1] < 3 || BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 11 )); then
-    echo "ERROR: .python-version pins $pin, but devkit needs CPython 3.11 or later there (make lint's anchored-match gate runs under .venv's Python); raise it and requires-python, then uv lock and make install." >&2
+    echo "ERROR: .python-version pins $pin, but devkit needs CPython 3.11 or later there (the anchored-match gate runs under .venv's Python); raise it and requires-python, then uv lock and make install." >&2
     exit 1
 fi
 
