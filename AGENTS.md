@@ -16,7 +16,7 @@ break a gate silently.
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh` and `check_versions.sh`, devkit's own `make audit`, `make maven-checksums` and `make check-versions`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, `pmd_rules.txt`, the PMD rules the shared ruleset leaves on, and, in `fixtures/`, the consumer fixtures and the `unused-methods` and `tool-named-annotations` corpora |
+| `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, `pmd_rules.txt`, the PMD rules the shared ruleset leaves on, and, in `fixtures/`, the consumer fixtures and the `unused-methods`, `tool-named-annotations` and `unmarked-classes` corpora |
 | `.gitea/` | devkit's own CI: the workflows in `workflows/`, and `apt_install.sh`, which installs the packages their jobs need |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
@@ -118,8 +118,9 @@ break a gate silently.
   which they rely on, and the path filters that exempt test sources from three
   of them; a change to its other rules takes one reviewer);
   `scripts/java/parent_check.py`, which keeps Maven from looking a parent up
-  remotely, and a pom from configuring the plugins whose output `make audit`
-  judges;
+  remotely, a pom from configuring the plugins whose output `make audit`
+  judges, and a pom from moving the Quarkus or Vaadin platform or the published
+  pom away from what the parents set;
   `scripts/java/version_check.py`, whose own copy of the
   `DEVKIT_MAVEN_MIRROR` rule decides where its requests go and keeps a
   credential out of what it prints;
@@ -128,9 +129,12 @@ break a gate silently.
   and `make test`, and which `devkit.toml` entries accept one;
   `scripts/java/ToolNamedAnnotations.java` and
   `scripts/java/tool_named_annotations.py`, which decide which annotations in a
-  consumer's class files fail them, `scripts/java/ClassFiles.java` and
-  `scripts/java/java_program.py`, which read the class files and run the JVM for
-  both checks, `scripts/lib/class_checks.sh`, which runs both, and
+  consumer's class files fail them, `scripts/java/UnmarkedClasses.java`,
+  `scripts/java/nullaway_packages.py` and `java/config/nullaway-packages.txt`,
+  which decide which classes fail them because NullAway does not check them,
+  `scripts/java/ClassFiles.java` and `scripts/java/java_program.py`, which read
+  the class files and run the JVM for the three checks,
+  `scripts/lib/class_checks.sh`, which runs them, and
   `tests/lint_in_test_test.sh`, which fails when `make test` misses a check of
   `make lint`;
   the git hooks and the record that lets `pre-push` skip

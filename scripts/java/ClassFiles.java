@@ -1,6 +1,7 @@
 // Helpers shared by the Java programs of this directory that read a Maven project's compiled classes
-// (java.lang.classfile): UnusedMethods.java and ToolNamedAnnotations.java. It has no main: the source launcher
-// (JEP 458, JDK 22 or later) finds it in the directory of the program it runs and compiles it with that program.
+// (java.lang.classfile): UnusedMethods.java, ToolNamedAnnotations.java and UnmarkedClasses.java. It has no main: the
+// source launcher (JEP 458, JDK 22 or later) finds it in the directory of the program it runs and compiles it with that
+// program.
 
 import java.io.IOException;
 import java.io.UncheckedIOException;

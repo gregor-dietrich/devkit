@@ -52,13 +52,13 @@ check-java: ## Verify checkstyle-project.xml, FRONTEND_DIR, Python >= 3.11, the 
 install: check ## make check, then mvn clean install -DskipTests
 	@"$(DEVKIT)/scripts/java/install.sh"
 
-lint: ## Run lint-repo, then the quality-gate plugins, the frontend pin check, the tool-named annotation check and the unused-method check
+lint: ## Run lint-repo, then the quality-gate plugins, the frontend pin check and the checks of the class files
 	@"$(DEVKIT)/scripts/java/lint.sh"
 
 format: ## Run format-md, then format Java sources with spotless
 	@"$(DEVKIT)/scripts/java/format.sh"
 
-test: ## Run the Maven test suite (mvn verify), then the frontend pin check, the tool-named annotation check and the unused-method check
+test: ## Run the Maven test suite (mvn verify), then the frontend pin check and the checks of the class files
 	@"$(DEVKIT)/scripts/java/test.sh"
 
 coverage: ## Run all tests incl. ITs with JaCoCo; write .coverage.md

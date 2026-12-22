@@ -27,9 +27,9 @@ spotbugs=com.github.spotbugs:spotbugs-maven-plugin pmd=org.apache.maven.plugins:
 goals=(compile test-compile)
 if [[ -z $ONLY ]]; then
     # The unused-method check reads the classpath file of build-classpath, which only this run may have written
-    # (unused_methods.py), and the tool-named annotations check finds the modules by it. The dependency plugin is named
-    # with its version too, the one check_frontend_deps.py pins (DEPENDENCY_GET): a project may manage another for its
-    # own use. java/parent/pom.xml pins the configuration of the execution unused-methods as a whole, so no -D,
+    # (unused_methods.py), and the other checks of the class files find the modules by it. The dependency plugin is
+    # named with its version too, the one check_frontend_deps.py pins (DEPENDENCY_GET): a project may manage another for
+    # its own use. java/parent/pom.xml pins the configuration of the execution unused-methods as a whole, so no -D,
     # .mvn/maven.config or pom property changes the file.
     dependency=$(dependency_plugin "$DEVKIT")
     # shellcheck disable=SC2086 # SELECTED is space-separated module directories

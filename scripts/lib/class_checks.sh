@@ -11,9 +11,12 @@ if [[ $FRONTEND_SELECTED == true ]]; then
     python3 -I "$DEVKIT/scripts/java/check_frontend_deps.py" "$FRONTEND_DIR"
 fi
 
-# Needs no classpath file, so unlike the unused-method check it runs under ONLY too, on the selected modules alone.
+# These two need no classpath file, so unlike the unused-method check they run under ONLY too, on the selected modules
+# alone.
 # shellcheck disable=SC2086 # one argument per module directory
 python3 -I "$DEVKIT/scripts/java/tool_named_annotations.py" ${ONLY:+--only} "$JAVA_BIN" $SELECTED
+# shellcheck disable=SC2086 # one argument per module directory
+python3 -I "$DEVKIT/scripts/java/nullaway_packages.py" ${ONLY:+--only} "$JAVA_BIN" $SELECTED
 
 if [[ -z $ONLY ]]; then
     # shellcheck disable=SC2086 # one argument per module directory

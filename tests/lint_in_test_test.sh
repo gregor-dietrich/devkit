@@ -227,7 +227,7 @@ sys.exit(f"control edit changed nothing in {path}: {sys.argv[2]}") if new == old
 extra=()
 devkit_tree
 green "java-maven: make lint-repo test runs every check of make lint" java-maven
-holds java-maven unused_methods.py tool_named_annotations.py check_frontend_deps.py maven-pmd-plugin:check
+holds java-maven unused_methods.py tool_named_annotations.py nullaway_packages.py check_frontend_deps.py maven-pmd-plugin:check
 
 devkit_tree
 green "python-uv: make lint-repo test runs every check of make lint" python-uv
@@ -261,7 +261,7 @@ devkit_tree
 # shellcheck disable=SC2016
 edit "$stub/scripts/java/test.sh" '^\. "\$DEVKIT/scripts/lib/class_checks\.sh"\n' ''
 red "java-maven: test.sh without class_checks.sh fails" java-maven \
-  tool_named_annotations.py check_frontend_deps.py unused_methods.py
+  tool_named_annotations.py nullaway_packages.py check_frontend_deps.py unused_methods.py
 
 devkit_tree
 # shellcheck disable=SC2016

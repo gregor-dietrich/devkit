@@ -84,6 +84,12 @@
   <build>
     <pluginManagement>
       <plugins>
+        <!-- A module that declares the plugin outside the profile production gets this version, not the newest. -->
+        <plugin>
+          <groupId>com.vaadin</groupId>
+          <artifactId>vaadin-maven-plugin</artifactId>
+          <version>${vaadin.version}</version>
+        </plugin>
         <!-- A @QuarkusTest starts Vaadin's dev mode in the tests' JVM, which the quarkus-maven-plugin's
              <systemProperties> do not reach: left on npm, its dev bundle build deletes pnpm-lock.yaml, and
              left on React, it installs what vaadin.react.enable at false leaves out. -->
@@ -150,7 +156,6 @@
           <plugin>
             <groupId>com.vaadin</groupId>
             <artifactId>vaadin-maven-plugin</artifactId>
-            <version>${vaadin.version}</version>
             <executions>
               <execution>
                 <id>vaadin-frontend</id>

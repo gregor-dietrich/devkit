@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Tests for scripts/java/unused_methods.py and scripts/java/tool_named_annotations.py
-# with a stub java (the shell part has no JDK): a shell script that records the arguments, working directory and
+# Tests for scripts/java/unused_methods.py, scripts/java/tool_named_annotations.py
+# and scripts/java/nullaway_packages.py with a stub java (the shell part has no
+# JDK): a shell script that records the arguments, working directory and
 # environment it ran with and prints what the case wants. A temp project with
 # devkit.toml written per case and three modules ("." plus a and b), each with
 # its target/devkit/classpath and a compiled class (fresh rebuilds them).
-# The tool-named annotations runner reads the same project but not devkit.toml, which its section removes.
+# The tool-named annotations and NullAway packages runners read the same project but not devkit.toml, which the
+# former's section removes.
 # Prints PASS/FAIL per case. No network.
 set -euo pipefail
 
@@ -548,5 +550,131 @@ expect "tool-named: a java without a module exits 2" 2 "$stub" -- "usage: tool_n
 expect "tool-named: --only alone exits 2" 2 --only -- "usage: tool_named_annotations.py"
 expect "tool-named: --only and a java without a module exits 2" 2 --only "$stub" -- "usage: tool_named_annotations.py"
 java_ran "tool-named: a usage error does not run java" no
+
+# The NullAway packages runner: the program's lines are MODULE_DIR TAB CLASS.
+driver=(python3 -I "$root/scripts/java/nullaway_packages.py")
+# packages VALUE MODULE...: each MODULE's nullaway-packages.txt holds VALUE, and $np_args as its error-prone.extra.args
+np_args=
+packages() {
+  local module
+  for module in "${@:2}"; do printf '%s\n%s\n' "$1" "$np_args" >"$proj/$module/target/devkit/nullaway-packages.txt"; done
+}
+# listed MODULE_DIR CLASS...: the program's output (for STUB_OUT) naming each CLASS of the module
+listed() {
+  local class
+  for class in "${@:2}"; do printf '%s\t%s\\n' "$1" "$class"; done
+}
+fresh
+packages t . a b
+np_pass="NullAway's packages: every class is in one or @NullMarked."
+np_fix="To fix an unchecked class: add its package to <nullaway.annotated.packages> of the module's pom (a value there replaces the inherited one, by default \${project.groupId}, so keep its entries), move the class to a package named there, or mark it @NullMarked; then run make clean once and fix what NullAway reports. To leave packages out while adopting NullAway, name them there too and add -XepOpt:NullAway:UnannotatedSubPackages=<package>[,<package>...] to <error-prone.extra.args>, which leaves out every package below each too: exclude none above a package that is to stay checked (.devkit/docs/contract.md, \"NullAway's packages\")."
+expect "nullaway-packages: no listed class passes, naming every module with a class" 0 "${run[@]}" -- "$np_pass Modules read: ., a, b."
+recorded "nullaway-packages: java gets the program and the absolute module directories" "$root/scripts/java/UnmarkedClasses.java
+$proj
+$proj/a
+$proj/b" args
+STUB_OUT=$(listed "$proj" t.A t.sub.B) expect "nullaway-packages: a class in a named package and in a subpackage passes" 0 "${run[@]}" -- "$np_pass"
+STUB_OUT=$(listed "$proj" tt.A) expect "nullaway-packages: a package that shares only the letters fails" 1 "${run[@]}" -- \
+  "ERROR: module .: NullAway does not check package tt (class tt.A): nullaway.annotated.packages is t, and the class is not @NullMarked"
+packages t,u.v a
+STUB_OUT=$(listed "$proj/a" t.A u.v.B) expect "nullaway-packages: either of two entries passes a class" 0 "${run[@]}" -- "$np_pass"
+STUB_OUT=$(listed "$proj/a" u.A) expect "nullaway-packages: the parent of an entry is not named" 1 "${run[@]}" -- \
+  "ERROR: module a: NullAway does not check package u (class u.A): nullaway.annotated.packages is t,u.v,"
+packages t a
+STUB_OUT=$(listed "$proj/a" u.A) expect "nullaway-packages: a class outside fails with the module, package, value and fix" 1 "${run[@]}" -- \
+  "ERROR: module a: NullAway does not check package u (class u.A): nullaway.annotated.packages is t, and the class is not @NullMarked
+$np_fix" "!$np_pass"
+STUB_OUT=$(listed "$proj/a" u.B u.sub.C u.A) expect "nullaway-packages: one ERROR per package, in the program's order" 1 "${run[@]}" -- \
+  "ERROR: module a: NullAway does not check package u (2 classes, such as u.B): nullaway.annotated.packages is t, and the classes are not @NullMarked
+ERROR: module a: NullAway does not check package u.sub (class u.sub.C): nullaway.annotated.packages is t, and the class is not @NullMarked
+$np_fix"
+lines "nullaway-packages: findings get one To fix line" 1 "To fix an unchecked class:"
+packages u b
+STUB_OUT=$(listed "$proj/a" u.A t.A)$(listed "$proj/b" u.A t.A) expect "nullaway-packages: each module is held to its own value" 1 "${run[@]}" -- \
+  "ERROR: module a: NullAway does not check package u (class u.A): nullaway.annotated.packages is t," \
+  "ERROR: module b: NullAway does not check package t (class t.A): nullaway.annotated.packages is u,"
+lines "nullaway-packages: two modules give two ERRORs" 2 "ERROR:"
+STUB_OUT=$(listed "$proj" Bare) expect "nullaway-packages: the unnamed package fails" 1 "${run[@]}" -- \
+  "ERROR: module .: NullAway does not check the unnamed package (class Bare): nullaway.annotated.packages is t,"
+packages '' .
+STUB_OUT=$(listed "$proj" Bare t.A) expect "nullaway-packages: an empty value names no package, the unnamed one included" 1 "${run[@]}" -- \
+  "ERROR: module .: NullAway does not check the unnamed package (class Bare): nullaway.annotated.packages is empty, and the class is not @NullMarked" \
+  "ERROR: module .: NullAway does not check package t (class t.A): nullaway.annotated.packages is empty,"
+packages $'t\rx' .
+STUB_OUT=$(listed "$proj" $'u\x1b.A') expect "nullaway-packages: non-printable characters of the value and the class are escaped" 1 "${run[@]}" -- \
+  'package u\x1b (class u\x1b.A): nullaway.annotated.packages is t\rx,'
+raw_free "nullaway-packages: the output holds no raw escape or carriage return" $'\x1b' $'\r'
+
+# Excluded packages: NullAway leaves out each with every package below it, by the last option given.
+fresh
+np_ex=-XepOpt:NullAway:UnannotatedSubPackages=
+# np_excludes LABEL WANT-STATUS PACKAGES ARGS [TEXT...]: module a's file holds PACKAGES and ARGS, with a class in t listed
+np_excludes() {
+  np_args=$4 packages "$3" a
+  STUB_OUT=$(listed "$proj/a" t.A) expect "nullaway-packages: $1" "$2" --only "$stub" a -- "${@:5}"
+}
+np_below="ERROR: module a: NullAway does not check package t.u, which nullaway.annotated.packages names: UnannotatedSubPackages in error-prone.extra.args excludes t and every package below it; stop excluding t, or take t.u off the list to accept that"
+np_excludes "a named package below an excluded one fails with the fix, though every class lies in a named one" 1 t.u,t "$np_ex"t "$np_below
+$np_fix" "!$np_pass"
+np_excludes "a package named and excluded itself passes" 0 t,u "$np_ex"t,u "$np_pass"
+np_excludes "a package named and excluded itself passes below another excluded one" 0 t,t.u "$np_ex"t,t.u "$np_pass"
+np_excludes "an excluded package that shares only the letters passes" 0 t,tt.u "$np_ex"t "$np_pass"
+np_excludes "an excluded package below a named one passes" 0 t "$np_ex"t.u "$np_pass"
+np_excludes "the second of two excluded packages, among other options, counts" 1 t,t.u "-Xep:X:OFF
+  $(printf '%s' "$np_ex")v,t -XepOpt:Y=z" "$np_below"
+np_excludes "the last of two options counts" 1 t,t.u "${np_ex}v ${np_ex}t" "$np_below"
+np_excludes "an option a later one replaces does not count" 0 t,t.u "${np_ex}t ${np_ex}v" "$np_pass"
+np_args="$np_ex"t packages t.u,t a
+expect "nullaway-packages: a module without a listed class is held to it too" 1 --only "$stub" a -- "$np_below"
+
+# The value file.
+fresh
+packages t . b
+expect "nullaway-packages: a module without a listed class needs no file" 0 "${run[@]}" -- "$np_pass Modules read: ., a, b."
+STUB_OUT=$(listed "$proj/a" t.A) expect "nullaway-packages: a module with a listed class and no file fails" 1 "${run[@]}" -- \
+  "ERROR: module a has classes but no target/devkit/nullaway-packages.txt; the Maven run before this check writes it through the execution pmd-ruleset of maven-resources-plugin. The module's pom inherits none of devkit's parents, redeclares this execution or sets another build directory, or Maven does not build the module (then take it out of MODULES)." "!To fix"
+mkdir "$proj/a/target/devkit/nullaway-packages.txt"
+STUB_OUT=$(listed "$proj/a" t.A) expect "nullaway-packages: a file that cannot be read fails" 1 "${run[@]}" -- \
+  "ERROR: cannot read a/target/devkit/nullaway-packages.txt:"
+
+# The program's lines and its failure.
+for bad in "not a finding" "$proj/c"$'\t'"t.A" $'a\tt.A' "$proj"$'\t' "$proj"$'\tt.A\tx' ''; do
+  STUB_OUT="$bad\n" expect "nullaway-packages: the line ${bad@Q} fails" 1 "${run[@]}" -- \
+    "ERROR: the unmarked classes program printed a line that is not a finding:"
+done
+STUB_RC=3 STUB_ERR='program broke' expect "nullaway-packages: a failing program is reported with its stderr" 1 "${run[@]}" -- \
+  "ERROR: the unmarked classes program failed (exit 3). It reported:
+    program broke"
+
+# Which modules, and what counts as a compiled class.
+plant c && mkdir -p "$proj/c/target/classes" && : >"$proj/c/target/classes/C.class"
+packages t c
+expect "nullaway-packages: --only reads the given modules alone" 0 --only "$stub" a -- "$np_pass Modules read: a."
+recorded "nullaway-packages: --only passes the given module alone" "$root/scripts/java/UnmarkedClasses.java
+$proj/a" args
+STUB_OUT=$(listed "$proj/c" u.A) expect "nullaway-packages: without --only an unlisted module is judged too" 1 "$stub" a -- "ERROR: module c: NullAway"
+STUB_OUT=$(listed "$proj/c" u.A) expect "nullaway-packages: --only takes no class of a module it was not given" 1 --only "$stub" a -- \
+  "printed a line that is not a finding"
+fresh
+mkdir -p "$proj/a/src/main/java/p"
+: >"$proj/a/src/main/java/p/A.java"
+rm "$proj/a/target/classes/p/C.class"
+: >"$proj/a/target/classes/p/package-info.class" && : >"$proj/a/target/classes/module-info.class"
+expect "nullaway-packages: sources without a compiled class are named" 0 "${run[@]}" -- \
+  "Not checked for NullAway's packages: module a has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." \
+  "Modules read: ., b."
+rm "$proj"/{,b/}target/classes/p/C.class
+expect "nullaway-packages: no compiled class says nothing was checked" 0 "${run[@]}" -- \
+  "NullAway's packages: no module has a compiled class, so nothing was checked." "!Modules read"
+
+# JAVA_VERSION and usage.
+fresh
+JAVA_VERSION=23 expect "nullaway-packages: JAVA_VERSION 23 fails naming the check" 1 "${run[@]}" -- \
+  "ERROR: the NullAway packages check needs JAVA_VERSION 24 or later, not 23"
+java_ran "nullaway-packages: JAVA_VERSION 23 does not run java" no
+expect "nullaway-packages: no argument exits 2" 2 -- "usage: nullaway_packages.py [--only] JAVA MODULE..."
+expect "nullaway-packages: a java without a module exits 2" 2 "$stub" -- "usage: nullaway_packages.py [--only] JAVA MODULE..."
+expect "nullaway-packages: --only and a java without a module exits 2" 2 --only "$stub" -- "usage: nullaway_packages.py"
+java_ran "nullaway-packages: a usage error does not run java" no
 
 [[ $fails == 0 ]]

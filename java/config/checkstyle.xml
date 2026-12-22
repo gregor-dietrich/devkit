@@ -211,11 +211,12 @@
              honours by theirs (#382). Known limits: an annotation a tool honours under a name no
              rule lists gets past them (see the record of @Contract below MatchXpath.Initializer).
              NullAway checks a source outside nullaway.annotated.packages only where it is
-             @NullMarked, and parent_check asks for one main source inside per module: a class moved
-             out is unchecked, and a helper there can return a null to checked code (both measured,
-             #478). Nor does a rule report a project's own copy of a type that NullAway's library
-             models or other handlers trust outside the packages NullAwayPackage lists (measured for
-             org.apache.commons.lang3.Validate, #478).
+             @NullMarked, which no rule here can see: scripts/java/nullaway_packages.py reports such
+             a main class from the class files (make lint, make test). That covers a project's own
+             copy of a type NullAway's library models or other handlers trust outside the packages
+             NullAwayPackage lists, such as org.apache.commons.lang3.Validate (measured, #478). Once
+             its package is named or the copy is @NullMarked, NullAway checks the copy and still
+             trusts it by name, which is accepted (docs/contract.md, "NullAway's packages").
              Accepted, unmeasured: a dependency's annotation that belongs in main sources
              (jakarta/javax.inject.Inject, jakarta/javax.annotation.PostConstruct, Spring
              @Autowired/@Value, Error Prone @LazyInit, Maven @Parameter, JPA

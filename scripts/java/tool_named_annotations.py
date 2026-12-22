@@ -27,7 +27,6 @@ import java_program
 from java_program import Failure
 
 PROGRAM = "ToolNamedAnnotations.java"
-CHECK = "the tool-named annotations check"
 PROGRAM_NAME = "the tool-named annotations program"
 EFFECTS = {
     "SpotBugs": "SpotBugs honours an annotation of that name as its own suppression",
@@ -56,27 +55,10 @@ def find(java: str, modules: list[str]) -> list[str]:
 
 
 def main() -> None:
-    args = sys.argv[1:]
-    only = args[:1] == ["--only"]
-    if not args[only:][1:]:
-        print("usage: tool_named_annotations.py [--only] JAVA MODULE...", file=sys.stderr)
-        sys.exit(2)
-    java, given = args[only], args[only + 1:]
-    try:
-        java_program.check_version(CHECK)
-        java = java_program.java_command(java)
-        modules = given if only else java_program.all_modules(given)
-        compiled = java_program.compiled_modules(modules, "tool-named annotations", ("module-info",))
-        errors = find(java, modules)
-    except Failure as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        sys.exit(1)
-    if errors:
-        print("\n".join(errors), file=sys.stderr)
-        print(FIX, file=sys.stderr)
-        sys.exit(1)
-    print(f"Tool-named annotations: none. Modules read: {', '.join(compiled)}."
-          if compiled else "Tool-named annotations: no module has a compiled class, so nothing was checked.")
+    java_program.run_check(
+        "tool_named_annotations.py", check="the tool-named annotations check", what="tool-named annotations",
+        not_this=("module-info",), find=find, fix=FIX, verdict="none",
+    )
 
 
 if __name__ == "__main__":

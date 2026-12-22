@@ -84,11 +84,6 @@ other_parent() {
   printf '<parent><groupId>%s</groupId><artifactId>%s</artifactId><version>%s</version>%s</parent>' \
     "$1" "$2" "${4:-1}" "${3-}"
 }
-# java_src DIR: a source file under the project's DIR
-java_src() {
-  mkdir -p "$proj/$1"
-  echo 'package x;' >"$proj/$1/X.java"
-}
 # hook: a property no pom below devkit's parent may set
 hook='<properties><devkit.pmd.ruleset>x.xml</devkit.pmd.ruleset></properties>'
 hooked="is a hook of devkit's derived parents"
@@ -99,10 +94,9 @@ module_on_mid() {
   project "$(parent)$own"
   module "$(other_parent my.app mid "$1" "${2-}")<artifactId>app-api</artifactId>${3-}"
 }
-# packages VALUE: a root on devkit's parent whose annotated packages are VALUE, its sources under com/example
+# packages VALUE: a root on devkit's parent whose annotated packages are VALUE
 packages() {
   project "$(parent)$own<properties><nullaway.annotated.packages>$1</nullaway.annotated.packages></properties>"
-  java_src src/main/java/com/example
 }
 
 # compiler_args ATTRIBUTES: a <build> whose compiler plugin sets <compilerArgs ATTRIBUTES>
@@ -1116,34 +1110,220 @@ project "$(parent)$own"
 module "$(parent "$version" "../$vpath" $v)$own<properties><devkit.spotbugs.filters>,x.xml</devkit.spotbugs.filters></properties>"
 expect "a module on the Vaadin parent setting devkit.spotbugs.filters fails" 14 \
   "<devkit.spotbugs.filters> in app-api/pom.xml is a hook of devkit's derived parents, not an override point; remove it." "$dk"
-nullaway="app-api/pom.xml: NullAway's annotated packages (nullaway.annotated.packages) are my.app, but no source under app-api/src/main/java lies in them"
+# The platform and flatten: devkit's Quarkus and Vaadin parents own their versions, its parent flatten's settings.
+quarkus_root() { project "$(parent "$version" "$qpath" $q)$own${1-}"; }
+vaadin_root() { project "$(parent "$version" "$vpath" $v)$own${1-}"; }
+qp="io.quarkus.platform:quarkus-maven-plugin"
+vp="com.vaadin:vaadin-maven-plugin"
+quarkus_plugin() { hp_plugin "$1" "${2-io.quarkus.platform}" quarkus-maven-plugin; }
+vaadin_plugin() { hp_plugin "$1" com.vaadin vaadin-maven-plugin; }
+# The refusals of a platform's plugin, PLATFORM being Quarkus or Vaadin: versioned_fail PATH PLATFORM COORDINATE, of a
+# <version>; undeclared_fail PATH PLATFORM COORDINATE, of a declaration in a pom not inheriting PLATFORM's parent;
+# alias_fail PATH [ARTIFACT [TAIL]], of io.quarkus's plugin. TAIL, also the first two's last argument, ends the message.
+moves() {
+  printf "devkit's %s parent sets %s-maven-plugin's version, which moves with a devkit release" \
+    "$1" "$(tr '[:upper:]' '[:lower:]' <<<"$1")"
+}
+versioned_fail() {
+  printf '%s sets the <version> of %s: %s; remove the <version> (a bare declaration stays allowed%s).' \
+    "$1" "$3" "$(moves "$2")" "${4-}"
+}
+undeclared_fail() {
+  printf '%s declares %s: %s, and this pom does not inherit that parent; remove the declaration (a module that needs the plugin inherits the %s parent%s).' \
+    "$1" "$3" "$(moves "$2")" "$2" "${4-}"
+}
+alias_fail() {
+  printf '%s declares io.quarkus:%s, whose version devkit'"'"'s Quarkus parent does not set: it sets that of %s, which moves with a devkit release; write io.quarkus.platform as the <groupId>, without a <version>%s.' \
+    "$1" "${2-quarkus-maven-plugin}" "$qp" "${3-}"
+}
+for where in build managed profile profile_managed; do
+  quarkus_root "$(hp_in $where "$(quarkus_plugin '<version>1</version>')")"
+  expect "a version of the Quarkus plugin ($where) fails" 14 "$(versioned_fail pom.xml Quarkus $qp)" "$dk"
+done
+quarkus_root "$(hp_in build "$(quarkus_plugin '<configuration/><executions/>')")"
+expect "a Quarkus plugin without a version passes" 0 "$passed" "$dk"
+vaadin_root "$(hp_in build "$(quarkus_plugin '<version>1</version>')")"
+expect "a version of the Quarkus plugin under the Vaadin parent fails" 14 "$(versioned_fail pom.xml Quarkus $qp)" "$dk"
+for version_xml in '' '<version>1</version>'; do
+  quarkus_root "$(hp_in build "$(quarkus_plugin "$version_xml" io.quarkus)")"
+  expect "io.quarkus's Quarkus plugin fails on the Quarkus parent, ${version_xml:-without a version}" 14 "$(alias_fail pom.xml)" "$dk"
+  project "$(parent)$own$(hp_in build "$(quarkus_plugin "$version_xml")")"
+  module "$(parent "$version" "../$qpath" $q)$own"
+  expect "the Quarkus plugin in a base root beside a Quarkus module fails, ${version_xml:-without a version}" 14 \
+    "$(undeclared_fail pom.xml Quarkus $qp)" "$dk"
+  quarkus_root "$(hp_in build "$(vaadin_plugin "$version_xml")")"
+  module "$(parent "$version" "../$vpath" $v)$own"
+  expect "the Vaadin plugin in a Quarkus root beside a Vaadin module fails, ${version_xml:-without a version}" 14 \
+    "$(undeclared_fail pom.xml Vaadin $vp)" "$dk"
+done
+project "$(parent)$own$(hp_in build "$(quarkus_plugin '<version>1</version>' io.quarkus)")"
+module "$(parent "$version" "../$qpath" $q)$own"
+expect "io.quarkus's Quarkus plugin in a base root beside a Quarkus module fails as undeclarable there" 14 \
+  "$(undeclared_fail pom.xml Quarkus io.quarkus:quarkus-maven-plugin)" "$dk"
+# A coordinate written with ${ counts as the plugin, and the message names the way out for another one.
+another="; if it is another plugin, write its coordinates literally"
+# shellcheck disable=SC2016 # literal Maven properties
+own_plugin='${project.groupId}:${project.artifactId}-plugin'
+project "$(parent)$own$(hp_in build "$(hp_plugin '' "${own_plugin%:*}" "${own_plugin#*:}")")"
+module "$(parent "$version" "../$qpath" $q)$own"
+expect "a plugin written with properties in a base root beside a Quarkus module fails, naming the way out" 14 \
+  "$(undeclared_fail pom.xml Quarkus "$own_plugin" "$another")" "$dk"
+quarkus_root "$(hp_in build "$(hp_plugin '' "${own_plugin%:*}" "${own_plugin#*:}")")"
+expect "a plugin written with properties and no version passes on the Quarkus parent" 0 "$passed" "$dk"
+quarkus_root "$(hp_in build "$(hp_plugin '<version>1</version>' io.quarkus.platform "${own_plugin#*:}")")"
+expect "a version of a plugin written with a property fails on the Quarkus parent, naming the way out" 14 \
+  "$(versioned_fail pom.xml Quarkus "io.quarkus.platform:${own_plugin#*:}" "$another")" "$dk"
+quarkus_root "$(hp_in build "$(hp_plugin '' io.quarkus "${own_plugin#*:}")")"
+expect "a plugin of io.quarkus written with a property fails, naming it as written and the way out" 14 \
+  "$(alias_fail pom.xml "${own_plugin#*:}" "$another")" "$dk"
+project "$(parent)$own$(hp_in build "$(quarkus_plugin '<version>1</version>')")"
+expect "a project with no Quarkus parent may set the Quarkus plugin's version" 0 "$passed" "$dk"
+# foreign_beside PARENT-PATH COORDINATE BODY: a base root whose module app-api, on a foreign parent, holds BODY, beside
+# app-ui on the devkit parent COORDINATE
+foreign_beside() {
+  project "$(parent)$own"
+  list_module app-api app-ui
+  pom_at app-api "$(other_parent org.example foreign)$own$3"
+  pom_at app-ui "$(parent "$version" "../$1" "$2")$own"
+}
+foreign_beside $qpath $q "$(hp_in build "$(quarkus_plugin '<version>1</version>')")"
+expect "a version of the Quarkus plugin in a module on a foreign parent fails" 14 \
+  "$(undeclared_fail app-api/pom.xml Quarkus $qp)" "$dk"
+foreign_beside $qpath $q "$(hp_in build "$(quarkus_plugin '')")"
+expect "a bare Quarkus plugin in a module on a foreign parent passes" 0 "$passed" "$dk"
+foreign_beside $vpath $v "$(hp_in build "$(vaadin_plugin '<version>1</version>')")"
+expect "a version of the Vaadin plugin in a module on a foreign parent fails" 14 \
+  "$(undeclared_fail app-api/pom.xml Vaadin $vp)" "$dk"
+foreign_beside $vpath $v "$(hp_in build "$(vaadin_plugin '')")"
+expect "a bare Vaadin plugin in a module on a foreign parent passes" 0 "$passed" "$dk"
+vaadin_root "$(hp_in profile "$(vaadin_plugin '<version>1</version>')")"
+expect "a version of the Vaadin plugin fails" 14 "$(versioned_fail pom.xml Vaadin $vp)" "$dk"
+vaadin_root "$(hp_in build "$(vaadin_plugin '<configuration/>')")"
+expect "a Vaadin plugin without a version passes" 0 "$passed" "$dk"
+quarkus_root "$(hp_in build "$(vaadin_plugin '<version>1</version>')")"
+expect "a project with no Vaadin parent may set the Vaadin plugin's version" 0 "$passed" "$dk"
+fp="org.codehaus.mojo:flatten-maven-plugin"
+flatten_plugin() { hp_plugin "$1" org.codehaus.mojo flatten-maven-plugin; }
+# flatten_fail PATH KIND [TAIL]: the refusal of PATH's flatten <KIND>
+flatten_fail() {
+  printf '%s sets the <%s> of %s: devkit'"'"'s parent configures the pom this plugin publishes, and a project'"'"'s <%s> would change that; remove the <%s> (a bare declaration stays allowed%s).' \
+    "$1" "$2" "$fp" "$2" "$2" "${3-}"
+}
+project "$(parent)$own$(hp_in build "$(hp_plugin '<executions/>' "${own_plugin%:*}" "${own_plugin#*:}")")"
+expect "<executions> of a plugin written with properties fail as flatten's, naming the way out" 14 \
+  "$(flatten_fail pom.xml executions "$another")" "$dk"
+project "$(parent)$own$(hp_in build "$(flatten_plugin '')")"
+expect "a bare declaration of the flatten plugin passes" 0 "$passed" "$dk"
+for where in build managed profile profile_managed; do
+  project "$(parent)$own$(hp_in $where "$(flatten_plugin '<version>1</version>')")"
+  expect "a version of the flatten plugin ($where) fails" 14 "$(flatten_fail pom.xml version)" "$dk"
+done
+project "$(parent)$own$(hp_in build "$(flatten_plugin '<configuration><flattenMode>bom</flattenMode></configuration>')")"
+expect "a configuration of the flatten plugin fails" 14 "$(flatten_fail pom.xml configuration)" "$dk"
+project "$(parent)$own$(hp_in build "$(flatten_plugin '<executions><execution><configuration/></execution></executions>')")"
+expect "an execution's configuration of the flatten plugin fails" 14 "$(flatten_fail pom.xml configuration)" "$dk"
+project "$(parent)$own$(hp_in build "$(flatten_plugin '<executions><execution><id>flatten</id><phase>none</phase></execution></executions>')")"
+expect "an execution of the flatten plugin fails" 14 "$(flatten_fail pom.xml executions)" "$dk"
+configured_flatten=$(hp_in build "$(flatten_plugin '<configuration/>')")
 project "$(parent)$own"
-java_src src/main/java/com/example/app
-expect "sources outside the default annotated packages fail" 14 \
-  "pom.xml: NullAway's annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java lies in them, so NullAway checks none of its code; set <nullaway.annotated.packages> to the package prefix of the code."
-packages com.example
-expect "sources under a set annotated package pass" 0 "$passed"
-project "$(parent)$own"
-java_src src/main/java/my/app
-expect "sources under the groupId prefix pass" 0 "$passed"
-packages org.other,com.example
-expect "sources under one prefix of a list pass" 0 "$passed"
-packages "\${other.prefix}"
-expect "an annotated packages value set from another property is not checked" 0 "$passed"
-packages .,/etc,a..b
-expect "annotated packages that are no package prefix name no sources" 14 \
-  "pom.xml: NullAway's annotated packages (nullaway.annotated.packages) are .,/etc,a..b, but no source under src/main/java"
-module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$version"
+module "$(other_parent org.example foreign)$own$configured_flatten"
+expect "a module on a foreign parent may configure flatten" 0 "$passed" "$dk"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$version" "$configured_flatten"
 pom_at mid "$(parent "$version" "$mpath")$mid"
-java_src app-api/src/main/java/com/example
-expect "a module inheriting devkit through an unlisted in-project parent, with sources outside the packages, fails" 14 "$nullaway"
-pom_at mid "$(parent "$version" "$mpath")$mid<properties><nullaway.annotated.packages>com.example</nullaway.annotated.packages></properties>"
-expect "the same module passes when that parent sets the packages to the sources' prefix" 0 "$passed"
+expect "a module configuring flatten below an in-project parent that inherits devkit's fails" 14 \
+  "$(flatten_fail app-api/pom.xml configuration)" "$dk"
+# bom GROUP ARTIFACT [VERSION [SCOPE]]: a managed dependency, a BOM import by default, without a <version> at ''
+bom() {
+  printf '<dependency><groupId>%s</groupId><artifactId>%s</artifactId>%s<type>pom</type><scope>%s</scope></dependency>' \
+    "$1" "$2" "${3:+<version>$3</version>}" "${4-import}"
+}
+managed() { printf '<dependencyManagement><dependencies>%s</dependencies></dependencyManagement>' "$1"; }
+profile_managed_bom() { printf '<profiles><profile><id>p</id>%s</profile></profiles>' "$(managed "$1")"; }
+# quarkus_bom_fail PATH GROUP [ARTIFACT [TAIL]]: the refusal of PATH's import of GROUP:ARTIFACT, TAIL inside the closing
+# parenthesis
+quarkus_bom_fail() {
+  printf '%s imports %s:%s: devkit'"'"'s Quarkus parent imports quarkus-bom at quarkus.platform.version, which moves with a devkit release; remove the import (a module that needs the BOM inherits the Quarkus parent%s).' \
+    "$1" "$2" "${3-quarkus-bom}" "${4-}"
+}
+literally="; if it is another BOM, write its coordinates literally"
+# shellcheck disable=SC2016 # a literal Maven property
+platform='${quarkus.platform.version}'
+for group in io.quarkus.platform io.quarkus; do
+  quarkus_root "$(managed "$(bom $group quarkus-bom "$platform")")"
+  expect "an import of $group:quarkus-bom fails, even at the platform property" 14 "$(quarkus_bom_fail pom.xml $group)" "$dk"
+done
+quarkus_root "$(profile_managed_bom "$(bom io.quarkus.platform quarkus-bom 1)")"
+expect "a profile's import of quarkus-bom fails" 14 "$(quarkus_bom_fail pom.xml io.quarkus.platform)" "$dk"
+# shellcheck disable=SC2016 # literal Maven properties
+quarkus_root "$(managed "$(bom '${quarkus.platform.group-id}' '${quarkus.platform.artifact-id}' 1)")"
+# shellcheck disable=SC2016 # a literal Maven property
+expect "a BOM import written with properties in both coordinates may be quarkus-bom" 14 \
+  "$(quarkus_bom_fail pom.xml '${quarkus.platform.group-id}' '${quarkus.platform.artifact-id}' "$literally")" "$dk"
+# shellcheck disable=SC2016 # literal Maven properties
+quarkus_root "$(managed "$(bom '${project.groupId}' '${project.artifactId}-bom' 1)")"
+# shellcheck disable=SC2016 # literal Maven properties
+expect "a project's BOM written with properties in both coordinates fails, naming it as written and the way out" 14 \
+  "$(quarkus_bom_fail pom.xml '${project.groupId}' '${project.artifactId}-bom' "$literally")" "$dk"
+vaadin_root "$(managed "$(bom io.quarkus.platform quarkus-bom 1)")"
+expect "an import of quarkus-bom under the Vaadin parent fails" 14 "$(quarkus_bom_fail pom.xml io.quarkus.platform)" "$dk"
+quarkus_root "$(managed "$(bom io.quarkus.platform quarkus-bom 1 compile)")"
+expect "a managed quarkus-bom that is no import passes" 0 "$passed" "$dk"
+project "$(parent)$own$(managed "$(bom io.quarkus.platform quarkus-bom 1)$(bom io.quarkus.platform quarkus-camel-bom 1)")"
+expect "a project with no Quarkus parent may import the Quarkus platform's BOMs" 0 "$passed" "$dk"
+project "$(parent)$own$(managed "$(bom io.quarkus.platform quarkus-bom 1)")"
+module "$(parent "$version" "../$qpath" $q)$own"
+expect "a base root importing quarkus-bom beside a Quarkus module fails" 14 "$(quarkus_bom_fail pom.xml io.quarkus.platform)" "$dk"
 project "$(parent)$own"
-module "$(other_parent org.example foreign)$own"
-java_src app-api/src/main/java/com/example
-expect "a module with a foreign parent and sources outside its groupId is not checked" 0 "$passed"
+list_module app-api app-ui
+pom_at app-api "$(parent "$version" "$mpath")$own$(managed "$(bom io.quarkus.platform quarkus-bom 1)")"
+pom_at app-ui "$(parent "$version" "../$qpath" $q)$own"
+expect "a base module importing quarkus-bom beside a Quarkus module fails" 14 \
+  "$(quarkus_bom_fail app-api/pom.xml io.quarkus.platform)" "$dk"
+member="pom.xml imports io.quarkus.platform:quarkus-camel-bom at"
+member_tail="a Quarkus platform BOM must move with devkit's Quarkus parent; set its <version> to $platform (a module that needs the BOM inherits the Quarkus parent)."
+quarkus_root "$(managed "$(bom io.quarkus.platform quarkus-camel-bom 1)")"
+expect "a platform member BOM at a literal version fails" 14 "$member 1: $member_tail" "$dk"
+vaadin_root "$(managed "$(bom io.quarkus.platform quarkus-camel-bom 1)")"
+expect "a platform member BOM at a literal version fails under the Vaadin parent" 14 "$member 1: $member_tail" "$dk"
+quarkus_root "$(managed "$(bom io.quarkus.platform quarkus-camel-bom '')")"
+expect "a platform member BOM without a version fails" 14 "$member no version: $member_tail" "$dk"
+quarkus_root "$(managed "$(bom io.quarkus.platform quarkus-camel-bom "$platform")")"
+expect "a platform member BOM at the platform property passes" 0 "$passed" "$dk"
+# shellcheck disable=SC2016 # literal Maven properties
+quarkus_root "$(managed "$(bom '${project.groupId}' my-bom 1)")"
+expect "a project's own \${project.groupId} BOM passes" 0 "$passed" "$dk"
+# shellcheck disable=SC2016 # a literal Maven property
+vaadin_root "$(managed "$(bom '${project.groupId}' my-bom 1)")"
+expect "a project's own \${project.groupId} BOM passes under the Vaadin parent" 0 "$passed" "$dk"
+vaadin_tail="devkit's Vaadin parent imports Vaadin's BOMs at vaadin.version, which moves with a devkit release; remove the import (a module that needs the BOM inherits the Vaadin parent)."
+# shellcheck disable=SC2016 # a literal Maven property
+vaadin_root "$(managed "$(bom com.vaadin vaadin-bom '${vaadin.version}')")"
+expect "an import of vaadin-bom fails, even at the Vaadin property" 14 "pom.xml imports com.vaadin:vaadin-bom: $vaadin_tail" "$dk"
+vaadin_root "$(profile_managed_bom "$(bom com.vaadin vaadin-spring-bom 1)")"
+expect "a profile's import of another com.vaadin BOM fails" 14 "pom.xml imports com.vaadin:vaadin-spring-bom: $vaadin_tail" "$dk"
+quarkus_root "$(managed "$(bom com.vaadin vaadin-bom 1)")"
+expect "a project with no Vaadin parent may import vaadin-bom" 0 "$passed" "$dk"
+project "$(parent)$own$(managed "$(bom com.vaadin vaadin-bom 1)")"
+module "$(parent "$version" "../$vpath" $v)$own"
+expect "a base root importing vaadin-bom beside a Vaadin module fails" 14 "pom.xml imports com.vaadin:vaadin-bom: $vaadin_tail" "$dk"
+for pair in quarkus.platform.group-id=io.quarkus.platform quarkus.platform.artifact-id=quarkus-bom; do
+  property=${pair%=*}
+  quarkus_root "<properties><$property>x</$property></properties>"
+  expect "a root inheriting the Quarkus parent defining $property fails" 14 \
+    "pom.xml defines <$property>: devkit's Quarkus parent names the platform literally; write ${pair#*=} where a pom refers to it, then remove the property." "$dk"
+  quarkus_root "<profiles><profile><id>p</id><properties><$property>x</$property></properties></profile></profiles>"
+  expect "a profile of a Quarkus root defining $property fails" 14 "pom.xml defines <$property>: " "$dk"
+  project "$(parent)$own<properties><$property>x</$property></properties>"
+  expect "a project on the base parent alone may define $property" 0 "$passed" "$dk"
+done
+packages org.other,net.other
+mkdir -p "$proj/src/main/java/com/example"
+echo 'package com.example;' >"$proj/src/main/java/com/example/X.java"
+expect "sources outside the annotated packages pass parent_check (make lint judges them)" 0 "$passed"
 whitespace="which holds whitespace"
+project "$(parent)$own"
+module "$(other_parent org.example foreign)$own<properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties>"
+expect "a module with a foreign parent is not checked for whitespace" 0 "$passed"
 packages 'com.example, other'
 expect "a space before a later entry fails, as Error Prone splits its argument on it" 14 "$whitespace"
 packages 'com.example,x -Xep:NullAway:OFF'
@@ -1152,68 +1332,20 @@ packages "\${a},x -Xep:NullAway:OFF"
 expect "a property in the packages does not hide whitespace after it" 14 "$whitespace"
 packages '&#160;com.example'
 expect "a no-break space in the packages is whitespace, Maven keeping it" 14 "$whitespace"
-packages 'com.example, x'
-printf '@org.jspecify.annotations.NullMarked\npackage com.example;\n' >"$proj/src/main/java/com/example/package-info.java"
-expect "whitespace in the packages fails beside a @NullMarked package-info.java" 14 "$whitespace"
-project "$(parent)$own<properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties>"
-expect "whitespace in the packages fails in a pom without main sources" 14 "$whitespace"
 project "$(parent)$own<properties><nullaway.excluded.field.annotations>a.B c.D</nullaway.excluded.field.annotations></properties>"
 expect "whitespace in the excluded field annotations fails" 14 "<nullaway.excluded.field.annotations> is 'a.B c.D', $whitespace"
-packages ''
-expect "empty annotated packages fail, naming them empty" 14 "annotated packages (nullaway.annotated.packages) are empty, but no source"
 # twice_packages FIRST LAST: a root whose <properties> hold two nullaway.annotated.packages entries
 twice_packages() {
   packages "$1</nullaway.annotated.packages><nullaway.annotated.packages>$2"
 }
-twice_packages com.example org.other
-expect "two annotated packages entries, the last naming none of the sources, fail as Maven takes the last" 14 \
-  "annotated packages (nullaway.annotated.packages) are org.other, but no source under src/main/java"
-twice_packages org.other com.example
-expect "two annotated packages entries, the last naming the sources, pass" 0 "$passed"
-project "$(parent)$own"
-mkdir -p "$proj/src/main/java"
-echo 'module x { }' >"$proj/src/main/java/module-info.java"
-expect "a module whose only source is module-info.java has nothing for NullAway to check" 0 "$passed"
-project "$(parent)$own"
-java_src src/main/java/com/example
-printf '@org.jspecify.annotations.NullMarked\npackage com.example;\n' >"$proj/src/main/java/com/example/package-info.java"
-expect "sources under a @NullMarked package-info.java are checked anyway and pass" 0 "$passed"
-printf '// @org.jspecify.annotations.NullMarked\npackage com.example;\n' >"$proj/src/main/java/com/example/package-info.java"
-expect "a package-info.java with @NullMarked only in a comment does not count" 14 "annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java"
-project "$(parent)$own"
-mkdir -p "$proj/src/main/java/com/example"
-echo 'package com.example;' >"$proj/src/main/java/com/example/package-info.java"
-expect "a module whose only source is a package-info.java outside the packages has nothing for NullAway to check" 0 "$passed"
-project "$(parent)$own"
-java_src src/main/java/com/example
-mkdir -p "$proj/src/main/java/my/app"
-echo 'package my.app;' >"$proj/src/main/java/my/app/package-info.java"
-expect "a package-info.java in an annotated package is no source there, its classes lying elsewhere" 14 \
-  "annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java"
-project "$(parent)$own"
-mkdir -p "$proj/src/main/java/com/example/sub"
-echo 'package com.example.sub;' >"$proj/src/main/java/com/example/sub/X.java"
-printf '@org.jspecify.annotations.NullMarked\npackage com.example;\n' >"$proj/src/main/java/com/example/package-info.java"
-expect "a @NullMarked package-info.java covers its own package only, not the classes of a subpackage" 14 \
-  "annotated packages (nullaway.annotated.packages) are my.app, but no source under src/main/java"
-project "$(parent)$own"
-java_src src/main/java/com/example
-echo '@org.jspecify.annotations.NullMarked module x { }' >"$proj/src/main/java/module-info.java"
-expect "sources under a @NullMarked module-info.java are checked anyway and pass" 0 "$passed"
+twice_packages com.example 'a b'
+expect "two annotated packages entries, the last holding whitespace, fail as Maven takes the last" 14 \
+  "<nullaway.annotated.packages> is 'a b', $whitespace"
+twice_packages 'a b' com.example
+expect "two annotated packages entries, only the first holding whitespace, pass" 0 "$passed"
 fake_release
-derived quarkus devkit-quarkus-parent de.vptr.devkit:devkit-parent "$version" ../parent/pom.xml \
-  '<quarkus.platform.version>1</quarkus.platform.version><nullaway.annotated.packages>com.example</nullaway.annotated.packages>'
-project "$(parent "$version" "$qpath" $q)$own"
-java_src src/main/java/com/example
-expect "a root on the Quarkus parent takes the annotated packages the Quarkus parent sets" 0 "$passed" "$dk"
-fake_release
-module_on_mid '<relativePath>../mid/pom.xml</relativePath>' "$version" '<groupId>com.example</groupId>'
-pom_at mid "$(parent "$version" "$mpath")$mid"
-java_src app-api/src/main/java/com/example
-expect "\${project.groupId} in the annotated packages is the checked pom's own groupId" 0 "$passed"
 sed '/<nullaway.annotated.packages>/d' "$root/java/parent/pom.xml" >"$dk/java/parent/pom.xml"
 project "$(parent)$own"
-java_src src/main/java/x
 expect "a release whose parents define no annotated packages is defective" 14 \
   "devkit v$version's parents define no <nullaway.annotated.packages>: a defective devkit release; pin another one." "$dk"
 fake_release
@@ -1341,6 +1473,10 @@ module_on_mid '<relativePath>../mid/pom.xml</relativePath>' 1
 pom_at mid "$(parent "$version" "$mpath")$mid<version>1</version><profiles><profile><id>q</id><properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties></profile></profiles>"
 expect "whitespace in the profile of a parent no <modules> lists, which a module inherits through, is refused" 14 \
   "mid/pom.xml: <nullaway.annotated.packages> is 'a b' in the profile q"
+module_on_mid '<relativePath>../mid/pom.xml</relativePath>' 1
+pom_at mid "$(parent "$version" "$mpath")$mid<version>1</version><properties><nullaway.annotated.packages>a b</nullaway.annotated.packages></properties>"
+expect "whitespace in a project parent that a module inherits through fails, naming the parent's pom" 14 \
+  "mid/pom.xml: <nullaway.annotated.packages> is 'a b', $whitespace"
 in_module "$(sysprops '' "<$key>own.txt</$key><$key>$sinks</$key>")"
 expect "a duplicate sinks entry, the first dropping the parent's value, fails" 14 "without the parent's $sinks"
 in_module "$(sysprops '' "<$key>$sinks</$key><$key>own.txt</$key>")"

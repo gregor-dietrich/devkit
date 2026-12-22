@@ -405,6 +405,18 @@
 #          unused-method check) and a package.json version below its
 #          [frontend.min-pins] minimum, and both to pass where a module's tests
 #          depend on a sibling's test-jar.
+#          Expect make lint, and make test with the same ERROR lines, to fail
+#          on a class NullAway does not check, every Maven gate passing: a
+#          null bug and a helper returning its @Nullable argument in a package
+#          outside nullaway.annotated.packages, a project's own
+#          org.apache.commons.lang3.Validate, and a type under a second source
+#          root; naming the package to clear its line without make clean,
+#          after which NullAway fails the compile, and UnannotatedSubPackages
+#          to pass it, but not with a package below an excluded one named; and
+#          a list to count from MAVEN_ARGS and an active profile, not from
+#          MAVEN_OPTS. Expect a @NullMarked class, and one of a @NullMarked
+#          package, outside those packages to pass lint, and with a null bug
+#          to fail the compile.
 #          Expect lint to fail on a duplicated block of 81 tokens, CPD naming
 #          each place, and to pass it under -Dpmd-cpd.minTokens=100, so the
 #          parent's 65 reaches CPD, and to fail it still under -Dcpd.skip.
@@ -565,13 +577,14 @@
 #          pnpm and React ones to the JVMs of surefire and failsafe; neither
 #          builds natively or runs the frontend build, and each of those two
 #          checks fails without its flag, the second also on a parent that hands
-#          the pnpm property on as the React one. Expect vaadin-maven-plugin's
-#          descriptor to read those properties under those names (from ~/.m2,
-#          where dependency:get through mvn_checked.sh resolves the jar first,
-#          its SHA-256 verified), and that check to refuse a
-#          jar whose hash differs, one the checksums do not list, a missing
-#          one, a descriptor that binds ciBuild to another property and a
-#          Vaadin parent that does not define vaadin.ci.build. Expect
+#          the pnpm property on as the React one; without -Pproduction,
+#          pluginManagement holds vaadin-maven-plugin at vaadin.version. Expect
+#          vaadin-maven-plugin's descriptor to read those properties under
+#          those names (from ~/.m2, where dependency:get through mvn_checked.sh
+#          resolves the jar first, its SHA-256 verified), and that check to
+#          refuse a jar whose hash differs, one the checksums do not list, a
+#          missing one, a descriptor that binds ciBuild to another property and
+#          a Vaadin parent that does not define vaadin.ci.build. Expect
 #          help:effective-pom on java-quarkus' ui to manage every library the
 #          Quarkus and Vaadin parents pin ahead of their platform at the pin,
 #          and each pin to be above the version the platform brings and to
@@ -619,6 +632,10 @@
 #          directory as target/classes or below it (UnusedMethods.java too, for
 #          the first), read a module whose target or a class file is a link,
 #          and add nothing for a module without classes.
+#          scripts/java/UnmarkedClasses.java must print exactly the
+#          expected.txt of tests/fixtures/unmarked-classes on its two modules
+#          and stub jar, add nothing for a module without classes, and fail,
+#          naming the class file, on one with a broken annotation descriptor.
 #          make lint ONLY=app, on a module whose class extends a library class
 #          that declares a member annotation named SuppressWarnings and uses it,
 #          and uses a library repeatable twice with its container named
@@ -703,10 +720,10 @@ fails=0
 work='' label_prefix='' tag='' bare='' commit='' check_dir='' only='' exempt=''
 ran=0 # the checks whose label matches --only's REGEX
 newest_python=3.15 # the newest stable CPython; floor_newest_stable fails when the pinned uv offers a newer one
-# Seconds a check may run, then its process tree gets TERM and, check_grace seconds later, KILL. The slowest check
-# takes about 3 minutes on a CI runner (174 s in a green run), so this leaves more than three times that: a check
-# beyond it is hung, and ending the run beats holding it open for hours. A check runs one case (a bundle of more than
-# a handful of make runs is split into one check per case), so a new case adds a check, not seconds to one.
+# Seconds a check may run, then its process tree gets TERM and, check_grace seconds later, KILL. This is well above
+# what the slowest check takes on a CI runner: a check beyond it is hung, and ending the run beats holding it open for
+# hours. A check runs one case (a bundle of more than a handful of make runs is split into one check per case), so a new
+# case adds a check, not seconds to one.
 # Before the TERM, the thread dumps of its JVMs take at most dump_limit seconds in all.
 check_limit=600 check_grace=10 dump_limit=20
 # shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
@@ -2637,13 +2654,14 @@ XML
 
 # jakarta_order: a monolith copy whose class imports java, org and jakarta in the order before jakarta
 # joined the import order (jakarta last) fails make lint with the format violation, and make format
-# puts jakarta after java and before org, so that lint passes. Path is stubbed by jakarta_path_stub.
+# puts jakarta after java and before org, so that lint passes. Path is stubbed by jakarta_path_stub, in a package the
+# pom names, so that NullAway checks it.
 jakarta_order() {
   local dir=$work/jakarta-order src
   setup "$root/tests/fixtures/java-monolith" "$dir" || return
   unused_accepted "$dir" 'devkit.fixture.Endpoint#count(java.util.List)' || return
   src=$dir/src/main/java
-  jakarta_path_stub "$src" || return
+  jakarta_path_stub "$src" && pom_props "$dir" nullaway.annotated.packages=devkit.fixture,jakarta.ws.rs || return
   cat >"$src/devkit/fixture/Endpoint.java" <<'JAVA'
 package devkit.fixture;
 
@@ -6188,8 +6206,8 @@ no_log_lines() {
   done
 }
 
-# unused_methods_java: the java launcher of the JDK launcher_javac names
-unused_methods_java() {
+# launcher_java: the java launcher of the JDK launcher_javac names
+launcher_java() {
   local javac
   javac=$(launcher_javac)
   echo "${javac%javac}java"
@@ -6197,7 +6215,7 @@ unused_methods_java() {
 
 # unused_methods_run MODULE...: scripts/java/UnusedMethods.java from source, under a C locale (its output is UTF-8 whatever the locale)
 unused_methods_run() {
-  LC_ALL=C "$(unused_methods_java)" "$root/scripts/java/UnusedMethods.java" "$@"
+  LC_ALL=C "$(launcher_java)" "$root/scripts/java/UnusedMethods.java" "$@"
 }
 
 # unused_methods_classpaths DIR: the classpath files of DIR's modules: core sees the stub jar, app core's classes and the stub jar
@@ -6256,9 +6274,9 @@ unused_methods_append_classpath() {
   printf '%s:%s\n' "$line" "$2" >"$1"
 }
 
-# unused_methods_corrupt CLASS TEXT: the one UTF-8 constant TEXT of the class file CLASS starts with 0xFF, which no
+# class_corrupt CLASS TEXT: the one UTF-8 constant TEXT of the class file CLASS starts with 0xFF, which no
 # UTF-8 holds
-unused_methods_corrupt() {
+class_corrupt() {
   python3 -I -B -c 'import sys
 path, text = sys.argv[1], sys.argv[2].encode()
 with open(path, "rb") as f:
@@ -6279,12 +6297,12 @@ unused_methods_reject() {
     multi-release) mkdir -p "$dir/app/target/classes/META-INF/versions/9/app" &&
       cp "$dir/app/target/classes/app/Main.class" "$dir/app/target/classes/META-INF/versions/9/app/" ;;
     directory) mkdir "$dir/app/target/classes/app/Dir.class" ;;
-    broken-method-name) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" unusedInApp ;;
-    broken-call) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" crossModule ;;
+    broken-method-name) class_corrupt "$dir/app/target/classes/app/Main.class" unusedInApp ;;
+    broken-call) class_corrupt "$dir/app/target/classes/app/Main.class" crossModule ;;
     invalid-path) printf 'a\0b\n' >"$dir/app/target/devkit/classpath" ;;
     no-classpath-file) rm "$dir/app/target/devkit/classpath" ;;
     missing-entry) unused_methods_append_classpath "$dir/app/target/devkit/classpath" "$dir/nowhere.jar" ;;
-    broken-source-file) unused_methods_corrupt "$dir/app/target/classes/app/Main.class" Main.java ;;
+    broken-source-file) class_corrupt "$dir/app/target/classes/app/Main.class" Main.java ;;
     foreign-directory) mkdir "$dir/elsewhere" && unused_methods_append_classpath "$dir/app/target/devkit/classpath" "$dir/elsewhere" ;;
     unreadable-jar) printf 'not a zip' >"$dir/broken.jar" && unused_methods_append_classpath "$dir/app/target/devkit/classpath" "$dir/broken.jar" ;;
     unresolved-supertype)
@@ -6504,7 +6522,7 @@ unused_methods_without_classes() {
 
 # tool_named_run MODULE...: scripts/java/ToolNamedAnnotations.java from source, under a C locale
 tool_named_run() {
-  LC_ALL=C "$(unused_methods_java)" "$root/scripts/java/ToolNamedAnnotations.java" "$@"
+  LC_ALL=C "$(launcher_java)" "$root/scripts/java/ToolNamedAnnotations.java" "$@"
 }
 
 # tool_named_base: once per run, in $work/tool-named/base, the corpus of tests/fixtures/tool-named-annotations: the stub
@@ -6522,14 +6540,18 @@ tool_named_base() {
     touch "$base.done"
 }
 
-# tool_named_is EXPECTED MODULE...: the program exits 0 on the MODULEs, prints exactly the file EXPECTED and nothing on stderr
-tool_named_is() {
-  local expected=$1 dir=$work/tool-named rc=0
-  shift
-  mkdir -p "$dir" && { tool_named_run "$@" >"$dir/actual" 2>"$dir/stderr" || rc=$?; }
+# program_is RUN EXPECTED MODULE...: the command RUN exits 0 on the MODULEs, prints exactly the file EXPECTED and nothing
+# on stderr
+program_is() {
+  local run=$1 expected=$2 dir=$work/$1.out rc=0
+  shift 2
+  mkdir -p "$dir" && { "$run" "$@" >"$dir/actual" 2>"$dir/stderr" || rc=$?; }
   [[ $rc == 0 && ! -s $dir/stderr ]] || { printf 'exit %s, stderr:\n' "$rc"; cat "$dir/stderr"; return 1; }
   diff -u "$expected" "$dir/actual"
 }
+
+# tool_named_is EXPECTED MODULE...: program_is of ToolNamedAnnotations.java
+tool_named_is() { program_is tool_named_run "$@"; }
 
 # tool_named_corpus: the program's output on the corpus is exactly expected.txt, and tool_named_annotations.py, which
 # reads that output, accepts every line of it
@@ -6550,9 +6572,9 @@ with open(sys.argv[2], encoding="utf-8") as f:
 sys.exit(f"tool_named_annotations.py rejects: {bad}" if bad else 0)' "$root/scripts/java" "$expected"
 }
 
-# tool_named_fails RUN MODULE TEXT: the command RUN on MODULE exits 1, prints nothing on stdout and one ERROR line, which
+# program_fails RUN MODULE TEXT: the command RUN on MODULE exits 1, prints nothing on stdout and one ERROR line, which
 # starts with TEXT and names no exception, on stderr
-tool_named_fails() {
+program_fails() {
   local run=$1 module=$2 out err rc=0
   out=$("$run" "$module" 2>"$module.stderr") || rc=$?
   err=$(<"$module.stderr")
@@ -6568,12 +6590,12 @@ tool_named_reject() {
   local dir=$work/tool-named/reject module=$work/tool-named/reject/module
   local classes=$module/target/classes text='cannot read the class file '
   tool_named_base && rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
-    unused_methods_corrupt "$classes/Bare.class" 'Lshared/SuppressWarnings;' &&
-    tool_named_fails tool_named_run "$module" "$text$classes/Bare.class: " || return
+    class_corrupt "$classes/Bare.class" 'Lshared/SuppressWarnings;' &&
+    program_fails tool_named_run "$module" "$text$classes/Bare.class: " || return
   rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" && mkdir "$classes/Dir.class" &&
-    tool_named_fails tool_named_run "$module" "$text$classes/Dir.class: " &&
+    program_fails tool_named_run "$module" "$text$classes/Dir.class: " &&
     rmdir "$classes/Dir.class" && ln -s "$dir/nowhere" "$classes/Gone.class" &&
-    tool_named_fails tool_named_run "$module" "$text$classes/Gone.class: it is missing or not readable"
+    program_fails tool_named_run "$module" "$text$classes/Gone.class: it is missing or not readable"
 }
 
 # tool_named_links: on a copy of the corpus module, target/classes as a link to a directory, and a package directory
@@ -6583,12 +6605,12 @@ tool_named_links() {
   local dir=$work/tool-named/links module=$work/tool-named/links/module text=' is a symbolic link to a directory'
   tool_named_base && rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
     mv "$module/target/classes" "$module/target/real" && ln -s "$module/target/real" "$module/target/classes" &&
-    tool_named_fails tool_named_run "$module" "$module/target/classes$text" &&
+    program_fails tool_named_run "$module" "$module/target/classes$text" &&
     mkdir -p "$module/target/devkit" && : >"$module/target/devkit/classpath" &&
-    tool_named_fails unused_methods_run "$module" "$module/target/classes$text" || return
+    program_fails unused_methods_run "$module" "$module/target/classes$text" || return
   rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
     mv "$module/target/classes/shared" "$module/target/real" && ln -s "$module/target/real" "$module/target/classes/shared" &&
-    tool_named_fails tool_named_run "$module" "$module/target/classes/shared$text" || return
+    program_fails tool_named_run "$module" "$module/target/classes/shared$text" || return
   rm -rf "$dir" && cp -r "$work/tool-named/base" "$dir" &&
     mv "$module/target" "$dir/real" && ln -s "$dir/real" "$module/target" &&
     mv "$module/target/classes/Bare.class" "$dir/" && ln -s "$dir/Bare.class" "$module/target/classes/Bare.class" &&
@@ -6601,6 +6623,232 @@ tool_named_edges() {
   tool_named_base && rm -rf "$dir" && mkdir -p "$dir/none" && : >"$dir/empty" &&
     tool_named_is "$dir/empty" "$dir/none" &&
     tool_named_is "$root/tests/fixtures/tool-named-annotations/expected.txt" "$dir/none" "$work/tool-named/base/module"
+}
+
+# unmarked_run MODULE...: scripts/java/UnmarkedClasses.java from source, under a C locale
+unmarked_run() {
+  LC_ALL=C "$(launcher_java)" "$root/scripts/java/UnmarkedClasses.java" "$@"
+}
+
+# unmarked_base: once per run, in $work/unmarked/base, the corpus of tests/fixtures/unmarked-classes: the stub library in a
+# jar, its two modules compiled into their target/classes, and expected.txt with the base directory put before each line
+unmarked_base() {
+  local fixture=$root/tests/fixtures/unmarked-classes base=$work/unmarked/base javac bin line
+  javac=$(launcher_javac) bin=${javac%/*}
+  [[ ! -e $base.done ]] || return 0
+  rm -rf "$base" && mkdir -p "$base/stub-classes" "$base/module/target/classes" "$base/marked/target/classes" &&
+    find "$fixture/stub" -name '*.java' -print0 | xargs -0 "$javac" -proc:none -encoding UTF-8 -d "$base/stub-classes" &&
+    "$bin/jar" --create --file "$base/stub.jar" -C "$base/stub-classes" . &&
+    find "$fixture/module/src" -name '*.java' -print0 |
+    xargs -0 "$javac" -proc:none -encoding UTF-8 -cp "$base/stub.jar" -d "$base/module/target/classes" &&
+    find "$fixture/marked/src" -name '*.java' -print0 |
+    xargs -0 "$javac" -proc:none -encoding UTF-8 --module-path "$base/stub.jar" -d "$base/marked/target/classes" &&
+    while IFS= read -r line; do printf '%s/%s\n' "$base" "$line"; done <"$fixture/expected.txt" >"$base/expected.txt" &&
+    touch "$base.done"
+}
+
+# unmarked_corpus: the program's output on both modules of the corpus is exactly expected.txt; the marked one adds nothing
+unmarked_corpus() {
+  local base=$work/unmarked/base
+  unmarked_base && program_is unmarked_run "$base/expected.txt" "$base/module" "$base/marked"
+}
+
+# unmarked_edges: a module without target/classes and one whose module-info is marked add nothing; a class file whose
+# annotation descriptor is no UTF-8 fails the program with one ERROR line naming it
+unmarked_edges() {
+  local dir=$work/unmarked/edges base=$work/unmarked/base class
+  unmarked_base && rm -rf "$dir" && mkdir -p "$dir/none" && : >"$dir/empty" &&
+    program_is unmarked_run "$dir/empty" "$dir/none" "$base/marked" &&
+    program_is unmarked_run "$base/expected.txt" "$dir/none" "$base/module" &&
+    cp -r "$base/module" "$dir/broken" && class=$dir/broken/target/classes/u/OnClass.class &&
+    class_corrupt "$class" 'Lorg/jspecify/annotations/NullMarked;' &&
+    program_fails unmarked_run "$dir/broken" "cannot read the class file $class: "
+}
+
+# nullaway_copy DIR: a monolith copy in DIR that declares jspecify, for @NullMarked, and jakarta.annotation-api, for the
+# @Nullable devkit's Checkstyle asks for, and skips the JaCoCo minimum, so that make test reaches the class checks with
+# classes no test calls.
+nullaway_copy() {
+  setup "$root/tests/fixtures/java-monolith" "$1" && pom_props "$1" jacoco.check.skip=true &&
+    sed_into "$1/pom.xml" 's|^  <dependencies>|&\n    <dependency><groupId>org.jspecify</groupId><artifactId>jspecify</artifactId><version>1.0.0</version></dependency>\n    <dependency><groupId>jakarta.annotation</groupId><artifactId>jakarta.annotation-api</artifactId><version>3.0.0</version></dependency>|'
+}
+
+# nullaway_label DIR PACKAGE [ANNOTATION]: DIR gains PACKAGE's class Label, annotated with ANNOTATION (of
+# org.jspecify.annotations) if given. Without its field's initializer, NullAway would report "@NonNull field 'text' not
+# initialized", and no other gate reports anything. devkit.toml accepts both its methods.
+nullaway_label() {
+  local src=$1/src/main/java/${2//.//} annotation=${3-}
+  mkdir -p "$src" &&
+    unused_accepted "$1" "$2.Label#current()" && unused_accepted "$1" "$2.Label#rename(java.lang.String)" &&
+    cat >"$src/Label.java" <<JAVA
+package $2;
+${annotation:+
+import org.jspecify.annotations.$annotation;
+}
+/** A label. */
+${annotation:+@$annotation
+}public final class Label {
+
+    private String text = "label";
+
+    /**
+     * Gets the text.
+     *
+     * @return the text
+     */
+    public String current() {
+        return text;
+    }
+
+    /**
+     * Sets the text.
+     *
+     * @param value the text
+     */
+    public void rename(final String value) {
+        text = value;
+    }
+}
+JAVA
+}
+
+# nullaway_packages_lint: the three forms of a class NullAway does not check, in a monolith copy: a null bug in package
+# u, a helper there that returns its @Nullable argument to a caller in devkit.fixture, and the project's own
+# org.apache.commons.lang3.Validate, which NullAway's library models trust by name. Every Maven gate passes them, and
+# make lint and make test fail on each package, as on a class under a second source root. Naming u clears its line
+# without make clean, after which NullAway fails the compile on both its classes; leaving u (and lang3) out through
+# UnannotatedSubPackages passes, but not with a package below u named too. A list with every package counts from
+# MAVEN_ARGS and from an active profile, and not from MAVEN_OPTS.
+nullaway_packages_lint() {
+  local dir=$work/nullaway-packages out ended=pass
+  local src=$dir/src/main/java extra=$dir/src/extra/java/extra
+  nullaway_copy "$dir" && make_says pass "$dir" lint "Lint checks completed." &&
+    nullaway_label "$dir" u && sed_into "$src/u/Label.java" 's/ = "label";/;/' &&
+    mkdir -p "$src/org/apache/commons/lang3" "$extra" &&
+    unused_accepted "$dir" 'devkit.fixture.Caller#echoed(java.lang.String)' &&
+    unused_accepted "$dir" 'devkit.fixture.Caller#validated(java.util.Map)' &&
+    unused_accepted "$dir" 'u.Echo#same(java.lang.String)' &&
+    unused_accepted "$dir" 'org.apache.commons.lang3.Validate#notNull(java.lang.Object)' || return
+  # NullAway would report "returning @Nullable expression from method with @NonNull return type" in same.
+  cat >"$src/u/Echo.java" <<'JAVA' || return
+package u;
+
+import jakarta.annotation.Nullable;
+
+/** Returns what it is given. */
+public final class Echo {
+
+    private Echo() {
+    }
+
+    /**
+     * Returns its argument.
+     *
+     * @param value the argument
+     * @return the argument
+     */
+    public static String same(@Nullable final String value) {
+        return value;
+    }
+}
+JAVA
+  # NullAway would report "dereferenced expression 'name' is @Nullable" in validated, but for its library model of
+  # Validate.notNull, which takes the argument for non-null after the call: this notNull checks nothing.
+  cat >"$src/org/apache/commons/lang3/Validate.java" <<'JAVA' || return
+package org.apache.commons.lang3;
+
+/** The project's own type of a name NullAway's library models trust. */
+public final class Validate {
+
+    private Validate() {
+    }
+
+    /**
+     * Checks nothing.
+     *
+     * @param <T> the object's type
+     * @param object the object
+     */
+    public static <T> void notNull(final T object) {
+        // Nothing.
+    }
+}
+JAVA
+  cat >"$src/devkit/fixture/Caller.java" <<'JAVA' || return
+package devkit.fixture;
+
+import java.util.Map;
+
+import org.apache.commons.lang3.Validate;
+import jakarta.annotation.Nullable;
+
+import u.Echo;
+
+/** Calls code NullAway does not check. */
+public final class Caller {
+
+    private Caller() {
+    }
+
+    /**
+     * Measures a name.
+     *
+     * @param name the name
+     * @return its length
+     */
+    public static int echoed(@Nullable final String name) {
+        return Echo.same(name).length();
+    }
+
+    /**
+     * Measures the first name after checking it.
+     *
+     * @param names the names
+     * @return its length
+     */
+    public static int validated(final Map<String, String> names) {
+        final String name = names.get("first");
+        Validate.notNull(name);
+        return name.length();
+    }
+}
+JAVA
+  # shellcheck disable=SC2016 # Maven's ${project.basedir}
+  printf 'package extra;\n\n/** A type under a second source root. */\npublic interface Marker {\n}\n' >"$extra/Marker.java" &&
+    sed_into "$dir/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><executions><execution><id>default-compile</id><configuration><compileSourceRoots><root>${project.basedir}/src/main/java</root><root>${project.basedir}/src/extra/java</root></compileSourceRoots></configuration></execution></executions></plugin></plugins></build>\n&|' || return
+  local is='nullaway.annotated.packages is devkit.fixture, and the' all=devkit.fixture,u,extra,org.apache.commons.lang3
+  local errors=(
+    "ERROR: module .: NullAway does not check package u (2 classes, such as u.Echo): $is classes are not @NullMarked"
+    "ERROR: module .: NullAway does not check package org.apache.commons.lang3 (class org.apache.commons.lang3.Validate): $is class is not @NullMarked"
+    "ERROR: module .: NullAway does not check package extra (class extra.Marker): $is class is not @NullMarked")
+  # The compiler does not use a value from MAVEN_OPTS, so the check must not either.
+  make_says pass "$dir" format && MAVEN_OPTS=-Dnullaway.annotated.packages=$all make_says fail "$dir" lint "${errors[@]}" &&
+    make_says fail "$dir" test "${errors[@]}" &&
+    pom_props "$dir" nullaway.annotated.packages=devkit.fixture,u || return
+  # Without make clean the classes are up to date, so only the check reads the new list.
+  out=$(make_out "$dir" lint) || ended=fail
+  [[ $ended == fail && $out == *"does not check package extra "* && $out != *"does not check package u "* ]] || {
+    printf '%s\n' "$out"
+    return 1
+  }
+  make_says pass "$dir" clean && make_says fail "$dir" lint "[NullAway]" "u/Label.java" "u/Echo.java" &&
+    pom_props "$dir" 'error-prone.extra.args=-XepOpt:NullAway:UnannotatedSubPackages=u,org.apache.commons.lang3' &&
+    MAVEN_ARGS=-Dnullaway.annotated.packages=$all,u.sub make_says fail "$dir" lint \
+      "ERROR: module .: NullAway does not check package u.sub, which nullaway.annotated.packages names: UnannotatedSubPackages in error-prone.extra.args excludes u and every package below it" &&
+    sed_into "$dir/pom.xml" "s|^</project>|  <profiles><profile><id>every-package</id><properties><nullaway.annotated.packages>$all</nullaway.annotated.packages></properties></profile></profiles>\\n&|" &&
+    MAVEN_ARGS=-Pevery-package make_says pass "$dir" lint "NullAway's packages: every class is in one or @NullMarked." "Lint checks completed."
+}
+
+# nullaway_packages_marked: in a monolith copy, classes outside the annotated packages that are @NullMarked, one itself
+# (m) and one through its package (p), pass make lint, and NullAway checks them: with a null bug each fails the compile.
+nullaway_packages_marked() {
+  local dir=$work/nullaway-marked
+  local src=$dir/src/main/java
+  nullaway_copy "$dir" && nullaway_label "$dir" m NullMarked && nullaway_label "$dir" p &&
+    printf '/** A null-marked package. */\n@NullMarked\npackage p;\n\nimport org.jspecify.annotations.NullMarked;\n' >"$src/p/package-info.java" &&
+    make_says pass "$dir" format && make_says pass "$dir" lint "NullAway's packages: every class is in one or @NullMarked." "Lint checks completed." &&
+    sed_into "$src/m/Label.java" 's/ = "label";/;/' && sed_into "$src/p/Label.java" 's/ = "label";/;/' &&
+    make_says fail "$dir" lint "[NullAway]" "m/Label.java" "p/Label.java"
 }
 
 java_part() {
@@ -6687,7 +6935,7 @@ java_part() {
     gate_properties_stale
   check "java audit: dependency-check-maven's aggregate descriptor binds the eight settings and skip as scripts/java/audit.py expects, and dependency-check-core holds the values of the internal keys it forces, their SHA-256 verified" \
     audit_descriptor
-  check "unused methods and tool-named annotations: javac -Xlint:all -Werror accepts every scripts/java/*.java" \
+  check "unused methods, tool-named annotations and unmarked classes: javac -Xlint:all -Werror accepts every scripts/java/*.java" \
     unused_methods_compiles
   check "unused methods: on a corpus of two modules and a stub jar, the program lists exactly the unused methods of expected.txt, in UTF-8 under a C locale, with a project class winning over a jar's, and unused_methods.py accepts every line" \
     unused_methods_corpus
@@ -6735,6 +6983,14 @@ java_part() {
     tool_named_edges
   check "tool-named annotations: a link to a directory as target/classes or below it fails the program, and the unused methods program for the first, naming the link, and target or a class file as a link is read" \
     tool_named_links
+  check "unmarked classes: on two modules and a stub jar, the program lists exactly the top-level classes of expected.txt, which no @NullMarked covers, and none of the module whose module-info is marked" \
+    unmarked_corpus
+  check "unmarked classes: a module without target/classes adds nothing, alone and beside a module with classes, and a class file whose annotation descriptor is no UTF-8 fails the program, naming it" \
+    unmarked_edges
+  check "java-monolith: make lint and make test fail, naming each package, on a null bug in a package NullAway does not check, a helper there returning its @Nullable argument, the project's own org.apache.commons.lang3.Validate and a type under a second source root, every Maven gate passing; naming the package clears its line without make clean, after which NullAway fails the compile, and UnannotatedSubPackages passes it, but not with a package below an excluded one named; a list counts from MAVEN_ARGS and an active profile, not from MAVEN_OPTS" \
+    nullaway_packages_lint
+  check "java-monolith: a @NullMarked class and a class of a @NullMarked package outside the annotated packages pass make lint, and with a null bug each fails the compile" \
+    nullaway_packages_marked
   check "java-monolith: maven-dependency-plugin's build-classpath@unused-methods pins its configuration: make lint passes and writes the same target/devkit/classpath under -D of every pinned parameter and under a plugin-level prefix and skip in the project's pom" \
     dependency_classpath_pinned
   check "java-multimodule: make lint reads a module MODULES does not list: a method added to app fails it, naming the method, and the fixture's own entries pass it, naming core and app, and the tool-named annotations check reads both too" \
@@ -6761,7 +7017,7 @@ java_part() {
     platform_pins_reject '/<exclusions>/,/<\/exclusions>/d' "without the exclusions the platform sets: ['org.checkerframework:checker-qual']"
   check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI, pnpm and React properties resolved and handed to quarkus-maven-plugin, the pnpm and React ones to the tests' JVMs" \
     production_active
-  check "vaadin parent: the production profile check fails without -Pproduction" \
+  check "vaadin parent: the production profile check fails without -Pproduction, where pluginManagement holds vaadin-maven-plugin once, at vaadin.version" \
     production_inactive
   check "vaadin parent: the production profile check rejects a Vaadin parent that hands vaadin.pnpm.enable on as vaadin.build.react-enabled, naming the key" \
     production_miswired
@@ -7168,7 +7424,8 @@ production_active() {
     production_pom "$work/ui-production.xml" "$root/java/vaadin/pom.xml"
 }
 
-# production_inactive: production_pom fails, saying ui's effective pom has no vaadin-maven-plugin, without -Pproduction.
+# production_inactive: production_pom fails, saying ui's effective pom has no vaadin-maven-plugin, without -Pproduction,
+# whose build/pluginManagement holds it once, at java/vaadin/pom.xml's vaadin.version.
 production_inactive() {
   local out
   help_goal "$work/java-quarkus/ui" "$work/ui-plain.xml" effective-pom || return
@@ -7177,6 +7434,17 @@ production_inactive() {
     return 1
   fi
   [[ $out == *"0 vaadin-maven-plugin declarations"* ]] || { printf '%s\n' "$out"; return 1; }
+  python3 -I -X pycache_prefix="$work/pycache" -c 'import sys, xml.etree.ElementTree as ET
+from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+from vaadin_node_version import fail, prop
+ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+versions = [p.findtext("m:version", "", ns)
+            for p in ET.parse(sys.argv[1]).getroot().iterfind("m:build/m:pluginManagement/m:plugins/m:plugin", ns)
+            if (p.findtext("m:groupId", "", ns), p.findtext("m:artifactId", "", ns)) == ("com.vaadin", "vaadin-maven-plugin")]
+want = prop(Path(sys.argv[2]), "vaadin.version")
+versions == [want] or fail(f"build/pluginManagement holds vaadin-maven-plugin at {versions}, not once at {want}")' \
+    "$work/ui-plain.xml" "$root/java/vaadin/pom.xml" "$root/tests"
 }
 
 # production_miswired: production_pom, on production_active's effective pom, fails on a copy of java/vaadin/pom.xml whose

@@ -1,12 +1,14 @@
 """What the checks that run a Java program of this directory over a project's modules share: the JDK floor, the
-module walk, the java command and the isolated run. Failure and printable are shared with the checks that run no Java
-program (audit.py, java_config.py)."""
+module walk, the java command, the isolated run and the command line of those that judge the classes. Failure and
+printable are shared with the checks that run no Java program (audit.py, java_config.py)."""
 
 import os
 import re
 import shutil
 import signal
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -136,3 +138,33 @@ def run(java: str, program: str, modules: list[str], name: str) -> list[str]:
     except UnicodeDecodeError as exc:
         raise Failure(f"{name} printed output that is not UTF-8: {exc}") from exc
     return text.removesuffix("\n").split("\n") if text else []
+
+
+def run_check(script: str, *, check: str, what: str, not_this: tuple[str, ...],
+              find: Callable[[str, list[str]], list[str]], fix: str, verdict: str) -> None:
+    """The command line "script [--only] JAVA MODULE..." of a check over the modules' classes: without --only the
+    other listed modules are read too. find gives the ERROR lines, which fix follows; what, capitalised, and verdict
+    make up the line of a pass; check names the check to the JDK floor, what and not_this are those of
+    compiled_modules."""
+    args = sys.argv[1:]
+    only = args[:1] == ["--only"]
+    if not args[only:][1:]:
+        print(f"usage: {script} [--only] JAVA MODULE...", file=sys.stderr)
+        sys.exit(2)
+    java, given = args[only], args[only + 1:]
+    try:
+        check_version(check)
+        java = java_command(java)
+        modules = given if only else all_modules(given)
+        compiled = compiled_modules(modules, what, not_this)
+        errors = find(java, modules)
+    except Failure as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        print(fix, file=sys.stderr)
+        sys.exit(1)
+    label = what[0].upper() + what[1:]
+    print(f"{label}: {verdict}. Modules read: {', '.join(compiled)}."
+          if compiled else f"{label}: no module has a compiled class, so nothing was checked.")

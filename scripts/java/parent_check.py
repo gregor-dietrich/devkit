@@ -38,6 +38,7 @@ DEVKIT: Path = Path(os.environ.get("DEVKIT", Path(__file__).resolve().parents[2]
 # Each release runs its own copy of this script, so the table only names that release's own files:
 # a missing one is a defective release.
 PARENTS = ("java/parent/pom.xml", "java/quarkus/pom.xml", "java/vaadin/pom.xml")
+QUARKUS, VAADIN = 1, 2  # their places in PARENTS
 DEVKIT_GROUP = "de.vptr.devkit"
 # Properties of the base parent that its derived parents own: a consumer sets neither.
 HOOKS = {"devkit.spotbugs.filters", "devkit.pmd.ruleset"}
@@ -54,23 +55,15 @@ APPEND_LISTS = {
 # The system property that hands find-sec-bugs the JBoss Logging sinks; the parent's value D for it
 # must stay in a project's, joined to its own with ':' (find-sec-bugs splits it on File.pathSeparator).
 SINKS_KEY = "findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector"
-# The parent's property for the packages NullAway checks: a prefix that names none of the sources checks none of them.
+# The parent's property for the packages NullAway checks, which a release must define.
 NULLAWAY_PACKAGES = "nullaway.annotated.packages"
 # The parent's property for the field annotations NullAway excludes: it shares Error Prone's argument with the packages.
 NULLAWAY_EXCLUDED = "nullaway.excluded.field.annotations"
-# A package prefix: anything else (".", "/etc") names no directory below the sources, never an absolute path.
-PACKAGE_PREFIX = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 # What is wrong with whitespace in a NullAway value, after the message's subject.
 WHITESPACE = (
     "which holds whitespace: Error Prone splits its argument on spaces and reads the rest as its own flags, and an "
     "entry holding any other blank names nothing; list its entries separated by commas only."
 )
-# Sources that hold no class NullAway checks.
-IGNORED_JAVA = ("module-info.java", "package-info.java")
-# A package-info.java or module-info.java annotation that makes NullAway check code outside the annotated packages.
-NULL_MARKED = re.compile(r"@(?:org\.jspecify\.annotations\.)?NullMarked\b")
-# A Java block or line comment.
-COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 # A version of dotted integers, and one interval of a version range: its brackets, bounds and the comma between them.
 DOTTED = re.compile(r"\d+(?:\.\d+)*")
 # ASCII only: \s must not match what Java's trim keeps (a U+00A0 stays in a bound, which dotted() cannot read).
@@ -81,28 +74,54 @@ XML_SPACE = " \t\n\r"
 MODULES = ("modules/module", "profiles/profile/modules/module")
 PROPERTIES = ("properties/*", "profiles/profile/properties/*")
 PLUGIN_LISTS = tuple(f"{p}build/{q}plugins/plugin" for p in ("", "profiles/profile/") for q in ("", "pluginManagement/"))
-# make audit reads what these plugins write, so a project pom sets none of the elements listed for one (what a parent sets
-# stays): the plugin's groupId and artifactId, what make audit reads of it, and each kind of element refused with the paths
-# below the <plugin> where it is found. A bare declaration stays allowed.
-READ_BY_AUDIT = (
-    (
+
+
+class PluginRule(NamedTuple):
+    """What a project pom may not set of one plugin. plugin: its (groupId, artifactId); why: the message's reason,
+    {kind} standing for the element found; refused: each kind of element refused, with the paths below the <plugin>
+    where it is found; inheritors: the rule holds only for a pom that inherits a devkit parent, directly or through
+    project poms."""
+
+    plugin: tuple[str, str]
+    why: str
+    refused: tuple[tuple[str, tuple[str, ...]], ...]
+    inheritors: bool = False
+
+
+VERSION = ("version", ("version",))
+CONFIGURATION = ("configuration", ("configuration", "executions/execution/configuration"))
+# A bare declaration of each stays allowed.
+PLUGIN_RULES = (
+    PluginRule(
         ("org.apache.maven.plugins", "maven-help-plugin"),
-        "the effective POM this plugin writes",
-        (
-            ("configuration", ("configuration", "executions/execution/configuration")),
-            ("dependencies", ("dependencies",)),
-        ),
+        "make audit reads the effective POM this plugin writes, and a project's <{kind}> for it would change what it "
+        "writes",
+        (CONFIGURATION, ("dependencies", ("dependencies",))),
     ),
-    (
+    PluginRule(
         ("org.cyclonedx", "cyclonedx-maven-plugin"),
-        "the SBOM this plugin writes",
-        (
-            ("version", ("version",)),
-            ("configuration", ("configuration", "executions/execution/configuration")),
-            ("dependencies", ("dependencies",)),
-        ),
+        "make audit reads the SBOM this plugin writes, and a project's <{kind}> for it would change what it writes",
+        (VERSION, CONFIGURATION, ("dependencies", ("dependencies",))),
+    ),
+    PluginRule(
+        ("org.codehaus.mojo", "flatten-maven-plugin"),
+        "devkit's parent configures the pom this plugin publishes, and a project's <{kind}> would change that",
+        (VERSION, CONFIGURATION, ("executions", ("executions",))),
+        inheritors=True,
     ),
 )
+# The platforms' plugins, whose version devkit's Quarkus and Vaadin parents set: the parent's place in PARENTS, its
+# name, the coordinate it pins, and a groupId the same plugin is also written with, whose version it does not set.
+PLATFORM_PLUGINS = (
+    (QUARKUS, "Quarkus", ("io.quarkus.platform", "quarkus-maven-plugin"), "io.quarkus"),
+    (VAADIN, "Vaadin", ("com.vaadin", "vaadin-maven-plugin"), None),
+)
+# The platform's other two properties, which no devkit parent defines, each with the literal that replaces it.
+PLATFORM_NAMES = {"quarkus.platform.group-id": "io.quarkus.platform", "quarkus.platform.artifact-id": "quarkus-bom"}
+# The <dependency> elements that may import a BOM: the pom's own and its profiles'.
+MANAGED = tuple(f"{p}dependencyManagement/dependencies/dependency" for p in ("", "profiles/profile/"))
+# The platform's own BOM, which devkit's Quarkus parent imports, under the groupIds an import of it is refused at.
+QUARKUS_BOMS = (("io.quarkus.platform", "quarkus-bom"), ("io.quarkus", "quarkus-bom"))
 # The HTML entities Maven's reader (plexus-utils' MXParser) resolves besides the five XML predefines, which expat has:
 # declared to expat as a foreign DTD, each as the character reference it stands for.
 HTML_ENTITIES = "".join(
@@ -421,7 +440,7 @@ def parent_pom(path: Path, pom: ET.Element) -> Path | None:
     and skipped_because finds no reason for Maven to look the parent up in a repository instead. What Maven skips is
     not followed (check_parent_reads refuses it where it matters). An unclear Skipped counts as not read here, unlike in
     project_poms: that is safe because check() runs check_parent_reads, which refuses every in-project unclear read,
-    before check_nullaway, the caller."""
+    before the callers of reached_parent."""
     file = parent_file(path, pom)
     parent = pom.find("parent")
     if file is None or parent is None or not inside(file):
@@ -558,25 +577,104 @@ def holds(pom: ET.Element, group: str | None, artifact: str | None) -> bool:
     return (own_artifact == artifact or "${" in own_artifact) and group_matches
 
 
+def stands_for(wanted: tuple[str, str], found: tuple[str, str]) -> bool:
+    """Whether the found (groupId, artifactId) is the wanted one; one written with ${ may stand for it, and counts."""
+    return all(expected == got or "${" in got for expected, got in zip(wanted, found))
+
+
 def is_plugin(plugin: ET.Element, wanted: tuple[str, str]) -> bool:
     """Whether the <plugin> is the wanted (groupId, artifactId) as Maven reads it: its groupId, org.apache.maven.plugins when
-    absent, and its artifactId, trimmed. A coordinate written with ${ may stand for the wanted one, and counts as it."""
+    absent, and its artifactId, trimmed; stands_for says what a coordinate written with ${ counts as."""
     group = raw(plugin, "groupId")
     group = "org.apache.maven.plugins" if group is None else group
-    artifact = raw(plugin, "artifactId") or ""
-    return all(expected == found or "${" in found for expected, found in zip(wanted, (group, artifact)))
+    return stands_for(wanted, (group, raw(plugin, "artifactId") or ""))
 
 
-def check_plugins(path: Path, pom: ET.Element) -> None:
-    """Refuse an element of READ_BY_AUDIT's plugins in the project pom, its profiles and pluginManagement included."""
-    for wanted, what, refused in READ_BY_AUDIT:
-        for kind, tags in refused:
+def if_another(kind: str, *coordinate: str | None) -> str:
+    """What a refusal adds, inside its closing parenthesis, for a coordinate written with ${: stands_for counts it as the
+    refused one, and it may be another plugin or BOM (kind)."""
+    return f"; if it is another {kind}, write its coordinates literally" if any("${" in (c or "") for c in coordinate) else ""
+
+
+def check_plugins(path: Path, pom: ET.Element, inheritor: bool) -> None:
+    """Refuse what PLUGIN_RULES name in the project pom, its profiles and pluginManagement included. inheritor: whether
+    this pom inherits a devkit parent."""
+    for rule in PLUGIN_RULES:
+        if rule.inheritors and not inheritor:
+            continue
+        for kind, tags in rule.refused:
             for plugin in elements(pom, PLUGIN_LISTS):
-                if is_plugin(plugin, wanted) and any(plugin.find(tag) is not None for tag in tags):
+                if is_plugin(plugin, rule.plugin) and any(plugin.find(tag) is not None for tag in tags):
                     raise Failure(
-                        f"{shown(path)} sets the <{kind}> of {':'.join(wanted)}: make audit reads {what}, and a "
-                        f"project's <{kind}> for it would change what it writes; remove the <{kind}> (a bare declaration stays allowed)."
+                        f"{shown(path)} sets the <{kind}> of {':'.join(rule.plugin)}: "
+                        f"{rule.why.format(kind=kind)}; remove the <{kind}> (a bare declaration stays allowed"
+                        f"{if_another('plugin', raw(plugin, 'groupId'), raw(plugin, 'artifactId'))})."
                     )
+
+
+def check_platform_plugins(path: Path, pom: ET.Element, deepest: int, reached: int | None) -> None:
+    """Refuse a declaration of a platform's plugin, in profiles and pluginManagement too, that no devkit parent would
+    pin, once a project pom inherits the platform's parent or one below it (deepest). reached: the place in PARENTS of
+    the devkit parent this pom inherits, or None. A pom that inherits the platform's may only declare the pinned
+    coordinate without a <version>; a pom on a devkit parent above it may not declare the plugin; a pom on no devkit
+    parent may declare it without a <version>, since its own parent may manage one, which parent_check cannot read."""
+    for level, name, pinned, alias in PLATFORM_PLUGINS:
+        if deepest < level:
+            continue
+        for plugin in elements(pom, PLUGIN_LISTS):
+            aliased = alias is not None and raw(plugin, "groupId") == alias and is_plugin(plugin, (alias, pinned[1]))
+            if not (aliased or is_plugin(plugin, pinned)):
+                continue
+            versioned = plugin.find("version") is not None
+            written = f"{raw(plugin, 'groupId')}:{raw(plugin, 'artifactId')}"
+            moves = f"devkit's {name} parent sets {pinned[1]}'s version, which moves with a devkit release"
+            tail = if_another("plugin", written)
+            if reached is None or reached < level:
+                if reached is not None or versioned:
+                    raise Failure(
+                        f"{shown(path)} declares {written}: {moves}, and this pom does not inherit that parent; "
+                        f"remove the declaration (a module that needs the plugin inherits the {name} parent{tail})."
+                    )
+            elif aliased:
+                raise Failure(
+                    f"{shown(path)} declares {written}, whose version devkit's {name} parent does not set: "
+                    f"it sets that of {':'.join(pinned)}, which moves with a devkit release; write {pinned[0]} as the "
+                    f"<groupId>, without a <version>{tail}."
+                )
+            elif versioned:
+                raise Failure(
+                    f"{shown(path)} sets the <version> of {written}: {moves}; remove the <version> (a bare declaration "
+                    f"stays allowed{tail})."
+                )
+
+
+def check_imports(path: Path, pom: ET.Element, deepest: int) -> None:
+    """Refuse a BOM import of the project pom that keeps a platform version apart from the devkit release: once a project
+    pom inherits the Quarkus parent, quarkus-bom at any version and another io.quarkus.platform BOM at any but
+    ${quarkus.platform.version}; once one inherits the Vaadin parent, any com.vaadin BOM. The two rules on a groupId
+    alone take it as written: a project's own ${project.groupId} BOM is none of theirs."""
+    for dependency in elements(pom, MANAGED):
+        if raw(dependency, "scope") != "import":
+            continue
+        group, artifact, version = (raw(dependency, tag) or "" for tag in ("groupId", "artifactId", "version"))
+        if deepest >= QUARKUS and any(stands_for(bom, (group, artifact)) for bom in QUARKUS_BOMS):
+            raise Failure(
+                f"{shown(path)} imports {group}:{artifact}: devkit's Quarkus parent imports quarkus-bom at "
+                "quarkus.platform.version, which moves with a devkit release; remove the import (a module that needs "
+                f"the BOM inherits the Quarkus parent{if_another('BOM', group, artifact)})."
+            )
+        if deepest >= QUARKUS and group == "io.quarkus.platform" and version != "${quarkus.platform.version}":
+            raise Failure(
+                f"{shown(path)} imports io.quarkus.platform:{artifact} at {version or 'no version'}: a Quarkus platform "
+                "BOM must move with devkit's Quarkus parent; set its <version> to ${quarkus.platform.version} (a module "
+                "that needs the BOM inherits the Quarkus parent)."
+            )
+        if deepest >= VAADIN and group == "com.vaadin":
+            raise Failure(
+                f"{shown(path)} imports com.vaadin:{artifact}: devkit's Vaadin parent imports Vaadin's BOMs at "
+                "vaadin.version, which moves with a devkit release; remove the import (a module that needs the BOM "
+                "inherits the Vaadin parent)."
+            )
 
 
 def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -> None:
@@ -639,44 +737,6 @@ def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -
             f"{described(location, origin)} asks for the parent {gav}, which {shown(candidate)} holds in the project, "
             f"but {reason}: {looked_up} Maven looks up in a repository can look a devkit parent up remotely; {way_out}"
         )
-
-
-def holds_class(name: str) -> bool:
-    """Whether a file name is a source that holds a class NullAway checks."""
-    return name.endswith(".java") and name not in IGNORED_JAVA
-
-
-def has_java(directory: Path) -> bool:
-    # os.walk follows no symlinked subdirectory: sources reachable only through one are not seen, an accepted gap,
-    # as following links could walk without bound.
-    try:
-        return any(holds_class(name) for _, _, names in os.walk(directory) for name in names)
-    except ValueError:  # a name the file system encoding cannot encode names no directory this process can see
-        return False
-
-
-def null_marked(sources: Path) -> bool:
-    """Whether NullAway checks code under sources whatever the annotated packages are, through @NullMarked.
-
-    That is a package-info.java declaring it beside a class of its package (it covers that package's classes only), or
-    sources/module-info.java declaring it. Comments are removed first; a class-level @NullMarked is not looked for.
-    A pom with such code is exempt as a whole: the rule's premise is that NullAway checks some of its code, which it
-    then does.
-    """
-    files = []
-    try:
-        for directory, _, names in os.walk(sources):
-            file = Path(directory) / "package-info.java"
-            if "package-info.java" in names and file.is_file() and any(holds_class(n) for n in names):
-                files.append(file)
-        if (module_info := sources / "module-info.java").is_file():
-            files.append(module_info)
-        for file in files:
-            if NULL_MARKED.search(COMMENTS.sub("", file.read_text(encoding="utf-8", errors="replace"))):
-                return True
-    except OSError as exc:
-        raise Failure(f"cannot read {shown(sources)}: {exc}") from exc
-    return False
 
 
 def property_of(pom: ET.Element, name: str) -> str | None:
@@ -808,24 +868,34 @@ def inherits(pom: ET.Element, shipped: list[Parent]) -> tuple[ET.Element, Parent
     return None if parent is None else next(((parent, e) for e in shipped if e.coordinate == found), None)
 
 
-def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -> None:
-    """NullAway checks the annotated packages and @NullMarked code: each pom with main sources must have some in an
-    annotated package, or @NullMarked code.
+def reached_parent(path: Path, pom: ET.Element, shipped: list[Parent]) -> Parent | None:
+    """The devkit parent the pom inherits, directly or through project poms: the one the nearest of them to name one
+    names, or None."""
+    seen, step = set(), (path, pom)
+    while step is not None and (real := resolved(step[0])) not in seen:
+        seen.add(real)
+        if (found := inherits(step[1], shipped)) is not None:
+            return found[1]
+        step = (up, load(up)) if (up := parent_pom(*step)) is not None else None
+    return None
 
-    Applies to each pom under a devkit parent. Whatever its sources, whitespace in nullaway.annotated.packages or
-    nullaway.excluded.field.annotations is refused (Error Prone splits its argument on it), in the pom's own profiles
-    too (a project pom it inherits through is one of the poms), and so is a release defining no annotated packages.
+
+def check_nullaway(poms: list[tuple[Path, ET.Element]], base: Parent, reached: dict[Path, Parent | None]) -> None:
+    """Refuse a release whose base parent defines no nullaway.annotated.packages, and whitespace in that property or
+    nullaway.excluded.field.annotations (Error Prone splits its argument on it).
+
+    The whitespace rule applies to each pom that inherits a devkit parent (reached), to its own <properties> and its
+    profiles'; a project pom it inherits through is one of the poms. Which classes lie in the annotated packages is not
+    judged here: nullaway_packages.py does that, over the compiled classes.
     """
+    if property_of(base.pom, NULLAWAY_PACKAGES) is None:
+        raise Failure(
+            f"devkit {pinned_version()}'s parents define no <{NULLAWAY_PACKAGES}>: a defective devkit release; "
+            "pin another one."
+        )
     for path, pom in poms:
-        chain, seen, step = [], set(), (path, pom)
-        while step is not None and (real := resolved(step[0])) not in seen:
-            seen.add(real)
-            chain.append(step[1])
-            step = (up, load(up)) if (up := parent_pom(*step)) is not None else None
-        if (reached := next((found[1] for p in chain if (found := inherits(p, shipped)) is not None), None)) is None:
+        if reached[path] is None:
             continue
-        above = list(reversed(shipped[: shipped.index(reached) + 1]))
-        group = coordinates(pom)[0]
         for name in (NULLAWAY_PACKAGES, NULLAWAY_EXCLUDED):
             for profile in pom.iterfind("profiles/profile"):
                 held = property_of(profile, name) or ""
@@ -833,33 +903,9 @@ def check_nullaway(poms: list[tuple[Path, ET.Element]], shipped: list[Parent]) -
                     raise Failure(
                         f"{shown(path)}: <{name}> is {held!r} in the profile {text(profile, 'id') or '?'}, {WHITESPACE}"
                     )
-            value = next((v for p in chain if (v := property_of(p, name)) is not None), None)
-            if value is None:
-                value = next((v for e in above if (v := property_of(e.pom, name)) is not None), None)
-            if value is None:
-                if name == NULLAWAY_PACKAGES:
-                    raise Failure(
-                        f"devkit {pinned_version()}'s parents define no <{name}>: a defective devkit release; "
-                        "pin another one."
-                    )
-                continue
-            value = value.replace("${project.groupId}", group or "${project.groupId}")
+            value = property_of(pom, name) or ""
             if any(c.isspace() for c in value):
                 raise Failure(f"{shown(path)}: <{name}> is {value!r}, {WHITESPACE}")
-            if name == NULLAWAY_PACKAGES:
-                packages = value
-        sources = path.parent / "src" / "main" / "java"
-        if "${" in packages or not has_java(sources):
-            continue
-        named = any(
-            PACKAGE_PREFIX.fullmatch(p) and has_java(sources.joinpath(*p.split("."))) for p in packages.split(",")
-        )
-        if not named and not null_marked(sources):
-            raise Failure(
-                f"{shown(path)}: NullAway's annotated packages ({NULLAWAY_PACKAGES}) are {packages or 'empty'}, but no "
-                f"source under {shown(sources)} lies in them, so NullAway checks none of its code; set "
-                f"<{NULLAWAY_PACKAGES}> to the package prefix of the code."
-            )
 
 
 def check() -> str:
@@ -988,8 +1034,14 @@ def check() -> str:
             keys += [entry.tag for entry in plugin.iterfind("configuration/systemPropertyVariables/*")]
     if sinks is None:
         raise Failure(f"the parent POM has no spotbugs-maven-plugin <{SINKS_KEY}>: a defective devkit release.")
+    reached = {path: reached_parent(path, pom, shipped) for path, pom in poms}
     for path, pom in poms:
         for prop in elements(pom, PROPERTIES):
+            if deepest >= QUARKUS and (literal := PLATFORM_NAMES.get(prop.tag)):
+                raise Failure(
+                    f"{shown(path)} defines <{prop.tag}>: devkit's Quarkus parent names the platform literally; write "
+                    f"{literal} where a pom refers to it, then remove the property."
+                )
             if prop.tag in owned:
                 raise Failure(
                     f"partial migration: remove <{prop.tag}> from {shown(path)}; the parent owns it."
@@ -999,14 +1051,17 @@ def check() -> str:
                     f"<{prop.tag}> in {shown(path)} is a hook of devkit's derived parents, "
                     "not an override point; remove it."
                 )
-        check_plugins(path, pom)
+        parent = reached[path]
+        check_plugins(path, pom, parent is not None)
+        check_platform_plugins(path, pom, deepest, None if parent is None else shipped.index(parent))
+        check_imports(path, pom, deepest)
         check_lists(path, pom, sinks, keys)
     for entry in shipped[1:]:
         try:
             check_lists(DEVKIT / entry.path, entry.pom, sinks, keys, advice=False)
         except Failure as exc:
             raise Failure(f"{exc}; devkit's own {entry.path}: a defective devkit release; pin another one.") from exc
-    check_nullaway(poms, shipped)
+    check_nullaway(poms, base, reached)
     return f"devkit parent version check passed. ({text(root_parent, 'version')} == {pin})"
 
 

@@ -643,15 +643,35 @@ that `make lint`, `make test` and `make coverage` empty with a `-D`
   `findsecbugs.taint.workaroundvisitinvokedynamic`. Set one in SpotBugs'
   `<systemPropertyVariables>`; every Java target refuses one in `<jvmArgs>`.
 
-`make test` now runs every check of `make lint` but the repository gates, after
-the tests: in a Maven project the unused-method, tool-named annotations and
-frontend pin checks, in a uv project ruff, vulture, the anchored-match gate and
-the copy-paste gate. `make gate` and `pre-push`, which run `make lint-repo
-test`, so fail on findings of `make lint` they let through before. With the
-bump:
+Every Maven target now fails, in `parent_check`, on a pom that takes the
+platform or the published pom out of the parents' hands. With the bump:
 
-- Run `make lint` once and fix or accept what it lists, before `make test` finds
-  it at the end of a run.
+- In a project where a pom inherits the Quarkus parent or the Vaadin parent, no
+  pom may import `quarkus-bom` or give `quarkus-maven-plugin` a `<version>`:
+  remove both. Declare that plugin with the groupId `io.quarkus.platform` only.
+  Another BOM of `io.quarkus.platform` takes `${quarkus.platform.version}` as
+  its version. Where a pom refers to `quarkus.platform.group-id` or
+  `quarkus.platform.artifact-id`, write `io.quarkus.platform` or `quarkus-bom`,
+  then remove these two properties.
+- In a project where a pom inherits the Vaadin parent, no pom may import a
+  `com.vaadin` BOM or give `vaadin-maven-plugin` a `<version>` either.
+- In such a project, a pom removes its whole declaration of that plugin, not
+  just the `<version>`, unless it inherits the parent that sets the version (for
+  `quarkus-maven-plugin` the Quarkus parent, which the Vaadin parent inherits)
+  or a parent of its own that does: Maven would take the newest release. A
+  module that needs the plugin or the BOM inherits devkit's parent for it.
+- In a pom that inherits one of devkit's parents, remove the `<version>`,
+  `<configuration>` and `<executions>` of flatten-maven-plugin.
+
+`make test` now runs every check of `make lint` but the repository gates, after
+the tests: in a Maven project the unused-method, tool-named annotations,
+NullAway's packages and frontend pin checks, in a uv project ruff, vulture, the
+anchored-match gate and the copy-paste gate. `make gate` and `pre-push`, which
+run `make lint-repo test`, so fail on findings of `make lint` they let through
+before. With the bump:
+
+- Once the other steps of this section are done, run `make lint` and fix or
+  accept what it lists, before `make test` finds it at the end of a run.
 - A CI job that runs `make test` in a uv project needs node (22.22.2 or later)
   with npm and, on first use, the npm registry; in a Maven project it needs a
   `JAVA_VERSION` of 24 or later.
@@ -697,6 +717,26 @@ A Maven build that passed with a `PMD processing error` or `Failure executing
 PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set
 `<skipPmdError>true</skipPmdError>` in that module's own maven-pmd-plugin
 `<configuration>` ([contract](docs/contract.md#parent-pom)).
+
+`make lint` and `make test` now fail on every main class NullAway does not
+check: one outside the packages `nullaway.annotated.packages` names (by default
+the groupId) that is not `@NullMarked`, generated classes and classes of an
+added source root included. So far one source inside them per module was enough.
+The contract's [NullAway's packages](docs/contract.md#nullaways-packages)
+section has the rule. With the bump:
+
+- Run `make lint`. Add each package it lists to the property
+  `nullaway.annotated.packages`; a value replaces the inherited one, by default
+  `${project.groupId}`, so keep its entries. Or move the classes to a package
+  named there, or mark them `@NullMarked`. Then run `make clean` once and fix
+  what NullAway reports in code it had not checked.
+- To leave a package out while you adopt NullAway, name it there too and exclude
+  it with `-XepOpt:NullAway:UnannotatedSubPackages=<package>` in
+  `<error-prone.extra.args>`, several separated by commas. That also stops the
+  check of every package below it, so do not exclude a package that has checked
+  ones below it: `make lint` fails where the property names one of those and the
+  option does not. For an application class in the root package, the contract's
+  section has another option. Naming only a subpackage no longer passes.
 
 ### Upgrading from v0.14.x
 
@@ -1334,15 +1374,8 @@ path without one.
   message names, as for any other project pom;
 - a module whose main sources lie in none of the packages
   `nullaway.annotated.packages` names (by default the groupId), so that
-  NullAway checked none of its code. Set `<nullaway.annotated.packages>` in
-  `<properties>`, not a profile's, to the package prefix of the code; a `-D`
-  value is not read. NullAway then checks that code for the first time, so
-  expect its errors to fail the build until they are fixed, and run
-  `make clean` once so a stale `target/` does not hide them. Naming only a
-  subpackage at first lets the check pass while the rest is adopted. A
-  module whose `module-info.java`, or a `package-info.java` beside a class
-  of its package, declares `@NullMarked` is exempt, as NullAway checks that
-  code anyway. Only `src/main/java` is read;
+  NullAway checked none of its code. "Upgrading from v0.15.x" has the rule that
+  replaced this one, and its steps;
 - whitespace in `nullaway.annotated.packages` or
   `nullaway.excluded.field.annotations`, which Error Prone read as flags of
   its own, in a pom's value or a profile's (active or not, the message naming
