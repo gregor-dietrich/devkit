@@ -294,8 +294,9 @@ tests/gate_properties_current.py --write java/checksums/checksums.sha256
 where the java part of `tests/run.sh` puts them before it checks the file and
 fails when the file is stale. Each row carries its parameter's name, so a
 renamed parameter makes the file stale too. Each added or re-defaulted name,
-and each renamed parameter, is classified: a literal in `java/parent/pom.xml`,
-a forced `-D` in `scripts/lib/forced_args.sh` or another class
+and each renamed parameter, is classified: a pin in `java/parent/pom.xml`,
+a forced `-D` in `scripts/lib/forced_args.sh` (a name without a default takes
+both, or an exception in `pins_forced` of `tests/run.sh`) or another class
 [Parent POM](docs/contract.md#parent-pom) gives, and its row gets a line with
 that class in `tests/gate_properties_classified.txt` (the shell part fails
 without it).
@@ -589,6 +590,52 @@ the merged `main`, this route means the release commit:
    run `git switch main`.
 
 ### Upgrading from v0.15.x
+
+In a Maven project, the parent now also pins most of the filters and selectors
+that `make lint`, `make test` and `make coverage` empty with a `-D`
+([contract](docs/contract.md#parent-pom) lists them). With the bump:
+
+- A `-D`, a `.mvn/maven.config` line or a project property of a pinned name
+  (`spotbugs.onlyAnalyze`, `checkstyle.excludes`, `surefire.excludes`) no longer
+  reaches `make install`, a bare `mvn` or an IDE either. One of
+  `license.includedTypes` or `maven.test.dependency.excludes`, which the targets
+  did not empty, no longer reaches the targets either. One the project's gates
+  need goes into the plugin's `<configuration>`, where it applies under the
+  targets too (Spotless: see below). `-Dtest`, `-Dit.test`, `-Dgroups`,
+  `-DexcludedGroups`, `-Dmaven.surefire.debug`, `-Dmaven.failsafe.debug` and
+  `spotless:apply` with `-DspotlessFiles` still work with a bare `mvn`.
+- Review the nested lists your poms set for surefire, failsafe and SpotBugs. In
+  a module that inherits a devkit parent, the targets ignored them and now apply
+  them: a test that an `<exclude>` names no longer runs under `make test`, and
+  no gate reports it. This finds them, among other plugins' lists of the same
+  names:
+
+  ```sh
+  git grep -nE '<(excludes|includes|excludeJUnit5Engines|includeJUnit5Engines|additionalClasspathElements|includeFilterFiles|excludeFilterFiles|excludeBugsFiles)[ >]' -- '*pom.xml'
+  ```
+
+- Where one execution of surefire or failsafe includes a JUnit engine and
+  another, otherwise alike, excludes it, give the second a `<reportsDirectory>`
+  of its own, such as `${project.build.directory}/other-reports` (`make
+  coverage` reads only names that end in `-reports`). Without it the plugin
+  takes the second for a repeat of the first and skips its tests, and the
+  targets do not say so.
+- A `<filePatterns>` in Spotless' plugin `<configuration>` no longer narrows the
+  format check that `make test`, `make coverage` and `make install` run: repeat
+  it in the execution `spotless-check`.
+- A bare `mvn test` or `mvn verify` now also drops `JAVA_TOOL_OPTIONS`,
+  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `OPENJ9_JAVA_OPTIONS` and
+  `IBM_JAVA_OPTIONS` from the forked test JVM. A setting the tests need goes
+  into the pom's `<argLine>` property.
+- Every Java target refuses a surefire or failsafe
+  `<excludedEnvironmentVariables>` written as nested elements, which Maven now
+  ignores under a bare `mvn` too: write it as one comma-separated string that
+  also names these five.
+- Four find-sec-bugs options no longer come from the environment:
+  `findsecbugs.taint.customconfigfile`, `findsecbugs.jstlsafe.customregexfile`,
+  `findsecbugs.taint.taintedmainargument` and
+  `findsecbugs.taint.workaroundvisitinvokedynamic`. Set one in SpotBugs'
+  `<systemPropertyVariables>`; every Java target refuses one in `<jvmArgs>`.
 
 `make test` now runs every check of `make lint` but the repository gates, after
 the tests: in a Maven project the unused-method, tool-named annotations and

@@ -54,7 +54,7 @@ license-maven-plugin	license.excludedArtifacts	excludedArtifacts		pin	case a dep
 license-maven-plugin	license.excludedGroups	excludedGroups		pin	case failOnBlacklist and excludedGroups set
 license-maven-plugin	license.excludedLicenses	excludedLicenses		inert	read names licences that fail the build under the pinned failOnBlacklist, so it only adds failures; the parent sets none (descriptor, docs/contract.md, Parent POM)
 license-maven-plugin	license.excludedScopes	excludedScopes	system	pin	case a dependency under a forbidden license still fails make test with every license selector
-license-maven-plugin	license.excludedTypes	excludedTypes		force	case a dependency under a forbidden license still fails make test with every license selector
+license-maven-plugin	license.excludedTypes	excludedTypes		pin	case a dependency under a forbidden license still fails make test with every license selector
 license-maven-plugin	license.failIfWarning	failIfWarning	false	inert	read fails on a dependency without a licence, which adds failures (descriptor)
 license-maven-plugin	license.failOnBlacklist	failOnBlacklist	false	pin	case failOnBlacklist and excludedGroups set
 license-maven-plugin	license.failOnMissing	failOnMissing	false	pin	case also under -Dlicense.failOnMissing=false
@@ -63,16 +63,16 @@ license-maven-plugin	license.force	force	false	pin	case also under -Dlicense.for
 license-maven-plugin	license.generateBundle	generateBundle	false	inert	read switches on the bundled copy of THIRD-PARTY, which no gate reads; where it goes is license.bundleThirdPartyPath's row (descriptor)
 license-maven-plugin	license.includeOptional	includeOptional	true	pin	case license.includeOptional=false does not hide
 license-maven-plugin	license.includeTransitiveDependencies	includeTransitiveDependencies	true	pin	case license.includeTransitiveDependencies=false does not hide
-license-maven-plugin	license.includedArtifacts	includedArtifacts		force	case a dependency under a forbidden license still fails make test with every license selector
-license-maven-plugin	license.includedGroups	includedGroups		force	case a dependency under a forbidden license still fails make test with every license selector
+license-maven-plugin	license.includedArtifacts	includedArtifacts		pin	case a dependency under a forbidden license still fails make test with every license selector
+license-maven-plugin	license.includedGroups	includedGroups		pin	case a dependency under a forbidden license still fails make test with every license selector
 license-maven-plugin	license.includedLicenses	includedLicenses		pin	case a -Dlicense.includedLicenses fails the build on the parent's list
 license-maven-plugin	license.includedScopes	includedScopes		pin	case a dependency under a forbidden license still fails make test with every license selector
-license-maven-plugin	license.includedTypes	includedTypes		accepted	read no neutral value: the types form an open set, so -Dlicense.includedTypes=pom still lets a forbidden licence pass (docs/contract.md, Parent POM)
+license-maven-plugin	license.includedTypes	includedTypes		pin	case a dependency under a forbidden license still fails make test with every license selector
 license-maven-plugin	license.licenseMergesFile	licenseMergesFile		pin	case a dependency under a forbidden license still fails make test with every license selector
 license-maven-plugin	license.licenseMergesUrl	licenseMergesUrl		closed	case licenseMergesUrl and overrideUrl fail the build
 license-maven-plugin	license.missingFile	missingFile	src/license/THIRD-PARTY.properties	pin	case beside a -Dlicense.missingFile that declares it
 license-maven-plugin	license.missingFileUrl	missingFileUrl		inert	while license.useMissingFile
-license-maven-plugin	license.missingLicensesFileArtifact	missingLicensesFileArtifact		force	case license.missingLicensesFileArtifact does not supply
+license-maven-plugin	license.missingLicensesFileArtifact	missingLicensesFileArtifact		pin	case license.missingLicensesFileArtifact does not supply
 license-maven-plugin	license.outputDirectory	outputDirectory	${project.build.directory}/generated-sources/license	inert	read an output path no gate reads back at the default path; aiming it at a file a gate reads is unmeasured (docs/contract.md, Parent POM)
 license-maven-plugin	license.overrideFile	overrideFile		pin	case a dependency under a forbidden license still fails make test with every license selector
 license-maven-plugin	license.overrideUrl	overrideUrl		closed	case licenseMergesUrl and overrideUrl fail the build
@@ -86,7 +86,7 @@ maven-checkstyle-plugin	checkstyle.config.location	configLocation	sun_checks.xml
 maven-checkstyle-plugin	checkstyle.console	logViolationsToConsole	true	inert	read logs violations to the console; the pinned failOnViolation still fails the build (descriptor)
 maven-checkstyle-plugin	checkstyle.consoleOutput	consoleOutput	false	inert	read pinned true to print violations under -q; the verdict comes from failOnViolation (descriptor)
 maven-checkstyle-plugin	checkstyle.excludeGeneratedSources	excludeGeneratedSources	false	pin	case Checkstyle's excludeGeneratedSources=true does not weaken it
-maven-checkstyle-plugin	checkstyle.excludes	excludes		force	case Checkstyle's failOnViolation, maxAllowedViolations
+maven-checkstyle-plugin	checkstyle.excludes	excludes		pin	case Checkstyle's failOnViolation, maxAllowedViolations
 maven-checkstyle-plugin	checkstyle.failOnViolation	failOnViolation	true	pin	case Checkstyle's failOnViolation, maxAllowedViolations
 maven-checkstyle-plugin	checkstyle.header.file	headerLocation	LICENSE.txt	inert	read handed to Checkstyle as a property that java/config/checkstyle.xml never references
 maven-checkstyle-plugin	checkstyle.includeResources	includeResources	true	pin	case Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources
@@ -98,13 +98,13 @@ maven-checkstyle-plugin	checkstyle.output.file	outputFile	${project.build.direct
 maven-checkstyle-plugin	checkstyle.output.format	outputFileFormat	xml	pin	case does not weaken the shared rules, which fails make lint on a clean copy across routes
 maven-checkstyle-plugin	checkstyle.output.rules.file	rulesFiles	${project.build.directory}/checkstyle-rules.xml	accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
 maven-checkstyle-plugin	checkstyle.properties.location	propertiesLocation		closed	measured maven-checkstyle-plugin@3.6.0 2026-12-13: -Dcheckstyle.properties.location=<file setting org.checkstyle.google.suppressionfilter.config and ...suppressionxpathfilter.config to a suppress-all and a suppress-xpath-all file> on the FQCN break (fqcn edit, "fully qualified class names (FQCN)"), make lint, clean, routes args+config+pom: red-break, "Greeter.java:[13] (RegexpSinglelineJavaCheck#RegexpSinglelineJava) FullyQualifiedName: Use imports instead of fully qualified class names (FQCN)"; control: a nonexistent file (args) gives red-error "Failed to get overriding properties: Could not find resource", so the parameter is read
-maven-checkstyle-plugin	checkstyle.resourceExcludes	resourceExcludes		force	case Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources
+maven-checkstyle-plugin	checkstyle.resourceExcludes	resourceExcludes		pin	case Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources
 maven-checkstyle-plugin	checkstyle.resourceIncludes	resourceIncludes	**/*.properties	pin	case Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources
 maven-checkstyle-plugin	checkstyle.skip	skip	false	pin	case -Dcheckstyle.skip does not silence Checkstyle, which fails make lint
 maven-checkstyle-plugin	checkstyle.skipExec	skipExec	false	pin	case -Dcheckstyle.skipExec on a clean copy
 maven-checkstyle-plugin	checkstyle.suppression.expression	suppressionsFileExpression	checkstyle.suppressions.file	accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
-maven-checkstyle-plugin	checkstyle.suppressions.location	suppressionsLocation		force	case Checkstyle's failOnViolation, maxAllowedViolations
-maven-checkstyle-plugin	checkstyle.violation.ignore	violationIgnore		force	case Checkstyle's failOnViolation, maxAllowedViolations
+maven-checkstyle-plugin	checkstyle.suppressions.location	suppressionsLocation		pin	case Checkstyle's failOnViolation, maxAllowedViolations
+maven-checkstyle-plugin	checkstyle.violation.ignore	violationIgnore		pin	case Checkstyle's failOnViolation, maxAllowedViolations
 maven-checkstyle-plugin	checkstyle.violationSeverity	violationSeverity	error	pin	case Checkstyle's failOnViolation, maxAllowedViolations
 maven-checkstyle-plugin	encoding	inputEncoding	${project.build.sourceEncoding}	closed	measured maven-checkstyle-plugin@3.6.0 2026-12-13: -Dencoding=ISO-8859-1 and, separately, -Dproject.build.sourceEncoding=ISO-8859-1 on the U+200B parameter name (byte-checked) ("Remove the invisible character from this name"), checkstyle:check@checkstyle alone through mvn_checked.sh (make lint stops at the compiler first), clean, routes args+config+pom: red-break, "(MatchXpathCheck#MatchXpath) InvisibleCharacterInName: Remove the invisible character from this name" under both payloads and at baseline; -Dencoding=X-NO-SUCH and -Dproject.build.sourceEncoding=X-NO-SUCH (args) print identical output, so neither payload reaches Checkstyle's reading (java/config/checkstyle.xml:22 sets the Checker charset to UTF-8)
 maven-compiler-plugin	encoding	encoding	${project.build.sourceEncoding}	closed	measured maven-compiler-plugin@3.16.0 2026-12-13: -Dencoding=ISO-8859-1 and, separately, -Dproject.build.sourceEncoding=ISO-8859-1 on a main source with U+200B (bytes E2 80 8B, byte-checked) in a parameter name ("Remove the invisible character from this name" is Checkstyle's; make lint stops earlier), make lint, clean, routes args+config+pom: fails at default-compile in baseline and under both payloads, Error Prone "[UnicodeInCode] Avoid using non-ASCII Unicode character (\u200b)" at baseline and "(\u00e2\u0080\u008b)" under both payloads, so BOTH -D move javac's encoding while the build still fails (Error Prone is a second catch of the character, ahead of Checkstyle in make lint)
@@ -196,16 +196,16 @@ maven-failsafe-plugin	encoding	encoding	${project.reporting.outputEncoding}	clos
 maven-failsafe-plugin	excludedGroups	excludedGroups		force	case failsafe's -Dgroups and -DexcludedGroups do not leave out a tagged failing integration test
 maven-failsafe-plugin	failIfNoTests	failIfNoTests	false	inert	read true is stricter and the default is false (descriptor)
 maven-failsafe-plugin	failsafe.enableProcessChecker	enableProcessChecker		inert	read reacts to the master process dying, which no gate relies on (descriptor)
-maven-failsafe-plugin	failsafe.excludeJUnit5Engines	excludeJUnit5Engines		force	case maven.test.failure.ignore and failsafe's it.test
-maven-failsafe-plugin	failsafe.excludedEnvironmentVariables	excludedEnvironmentVariables		force	case failsafe's -Dfailsafe.excludedEnvironmentVariables=PATH does not switch off an integration test
-maven-failsafe-plugin	failsafe.excludes	excludes		force	case maven.test.failure.ignore and failsafe's it.test
+maven-failsafe-plugin	failsafe.excludeJUnit5Engines	excludeJUnit5Engines		pin	case maven.test.failure.ignore and failsafe's it.test
+maven-failsafe-plugin	failsafe.excludedEnvironmentVariables	excludedEnvironmentVariables		pin	case failsafe's -Dfailsafe.excludedEnvironmentVariables=PATH does not switch off an integration test
+maven-failsafe-plugin	failsafe.excludes	excludes		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.excludesFile	excludesFile		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.exitTimeout	forkedProcessExitTimeoutInSeconds	30	closed	measured failsafe@3.7.0 2026-12-14: -Dfailsafe.exitTimeout=1 on LingerIT (red IT, 6s shutdown hook) ("LingerIT.lingers"), make test and coverage, clean, routes args, config, pom: red-break on all 3 routes, both targets
 maven-failsafe-plugin	failsafe.failIfNoSpecifiedTests	failIfNoSpecifiedTests	true	inert	while it.test
 maven-failsafe-plugin	failsafe.failOnFlakeCount	failOnFlakeCount	0	inert	while failsafe.rerunFailingTestsCount
 maven-failsafe-plugin	failsafe.forkNode	forkNode		inert	read how the fork talks to Maven; both built-in factories only change the channel to the fork, and a foreign factory class fails the build (descriptor)
-maven-failsafe-plugin	failsafe.includeJUnit5Engines	includeJUnit5Engines		force	case maven.test.failure.ignore and failsafe's it.test
-maven-failsafe-plugin	failsafe.includes	includes		force	case maven.test.failure.ignore and failsafe's it.test
+maven-failsafe-plugin	failsafe.includeJUnit5Engines	includeJUnit5Engines		pin	case maven.test.failure.ignore and failsafe's it.test
+maven-failsafe-plugin	failsafe.includes	includes		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.includesFile	includesFile		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	failsafe.parallel.timeout	parallelTestsTimeoutInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
@@ -230,11 +230,11 @@ maven-failsafe-plugin	groups	groups		force	case failsafe's -Dgroups and -Dexclud
 maven-failsafe-plugin	it.failIfNoSpecifiedTests	failIfNoSpecifiedTestsDeprecated	true	inert	while it.test
 maven-failsafe-plugin	it.test	test		force	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	junitArtifactName	junitArtifactName	junit:junit	closed	measured failsafe@3.6.1 2026-12-14: -DjunitArtifactName=org.junit.jupiter:junit-jupiter-api on the it0 fixture (red_it_copy: a red GreeterIT, no RedTest), make test and coverage, routes args, config, pom: red on all 3 routes and both targets ("<<< FAILURE! -- in devkit.fixture.GreeterIT", "GreeterIT.greetsByName:12 expected: <Hello, Bob> but was: <Hello, Ada>"; coverage "ERROR: failing tests: devkit.fixture.GreeterIT")
-maven-failsafe-plugin	jvm	jvm		force	case failsafe's -Djvm naming a java
+maven-failsafe-plugin	jvm	jvm		pin	case failsafe's -Djvm naming a java
 maven-failsafe-plugin	maven.failsafe.debug	debugForkedProcess		force	case failsafe's maven.failsafe.debug carrying
-maven-failsafe-plugin	maven.test.additionalClasspath	additionalClasspathElements		force	case failsafe's maven.test.additionalClasspath (a PostDiscoveryFilter
+maven-failsafe-plugin	maven.test.additionalClasspath	additionalClasspathElements		pin	case failsafe's maven.test.additionalClasspath (a PostDiscoveryFilter
 maven-failsafe-plugin	maven.test.additionalClasspathDependencies	additionalClasspathDependencies		accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
-maven-failsafe-plugin	maven.test.dependency.excludes	classpathDependencyExcludes		accepted	read left unforced because its -D beats a module's own classpathDependencyExcludes; excluding the JUnit engine still runs the tests (docs/contract.md, Parent POM, repeated by the java part)
+maven-failsafe-plugin	maven.test.dependency.excludes	classpathDependencyExcludes		pin	case -Dmaven.test.dependency.excludes of the JUnit API reaches neither surefire nor failsafe
 maven-failsafe-plugin	maven.test.failure.ignore	testFailureIgnore	false	force	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
 maven-failsafe-plugin	maven.test.skip	skip	false	force	case -Dmaven.test.skip in .mvn/maven.config does not skip the tests under make test
@@ -272,7 +272,7 @@ maven-pmd-plugin	pmd.analysisCache	analysisCache	false	pin	case -Dpmd.analysisCa
 maven-pmd-plugin	pmd.analysisCacheLocation	analysisCacheLocation	${project.build.directory}/pmd/pmd.cache	pin	case -Dpmd.analysisCache and -Dpmd.analysisCacheLocation naming a forged cache
 maven-pmd-plugin	pmd.benchmark	benchmark	false	inert	read writes timing data, no verdict (descriptor)
 maven-pmd-plugin	pmd.benchmarkOutputFilename	benchmarkOutputFilename	${project.build.directory}/pmd-benchmark.txt	inert	read an output path no gate reads back at the default path; aiming it at a file a gate reads is unmeasured (docs/contract.md, Parent POM)
-maven-pmd-plugin	pmd.excludeFromFailureFile	excludeFromFailureFile		force	case PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it
+maven-pmd-plugin	pmd.excludeFromFailureFile	excludeFromFailureFile		pin	case PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it
 maven-pmd-plugin	pmd.failOnViolation	failOnViolation	true	pin	case nor does -Dpmd.failOnViolation=false
 maven-pmd-plugin	pmd.failurePriority	failurePriority	5	pin	case PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it
 maven-pmd-plugin	pmd.maxAllowedViolations	maxAllowedViolations	0	pin	case PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it
@@ -301,11 +301,11 @@ maven-surefire-plugin	failIfNoTests	failIfNoTests	false	inert	read true is stric
 maven-surefire-plugin	forkCount	forkCount	1	pin	case -DforkCount=0 with the JUnit parameters, both in MAVEN_ARGS, does not weaken the tests
 maven-surefire-plugin	groups	groups		force	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	junitArtifactName	junitArtifactName	junit:junit	closed	measured surefire@3.6.1 2026-12-13: -DjunitArtifactName=org.junit.jupiter:junit-jupiter-api on RedTest ("RedTest.fails"), make test and coverage, clean, routes args, config, pom: red-break on all 3 routes and both targets ("[ERROR] Tests run: 1, Failures: 1 ... <<< FAILURE! -- in devkit.fixture.RedTest")
-maven-surefire-plugin	jvm	jvm		force	case surefire's -Djvm naming a java
+maven-surefire-plugin	jvm	jvm		pin	case surefire's -Djvm naming a java
 maven-surefire-plugin	maven.surefire.debug	debugForkedProcess		force	case surefire's maven.surefire.debug carrying
-maven-surefire-plugin	maven.test.additionalClasspath	additionalClasspathElements		force	case surefire's maven.test.additionalClasspath (a PostDiscoveryFilter
+maven-surefire-plugin	maven.test.additionalClasspath	additionalClasspathElements		pin	case surefire's maven.test.additionalClasspath (a PostDiscoveryFilter
 maven-surefire-plugin	maven.test.additionalClasspathDependencies	additionalClasspathDependencies		accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
-maven-surefire-plugin	maven.test.dependency.excludes	classpathDependencyExcludes		accepted	read left unforced because its -D beats a module's own classpathDependencyExcludes; excluding the JUnit engine still runs the tests (docs/contract.md, Parent POM, repeated by the java part)
+maven-surefire-plugin	maven.test.dependency.excludes	classpathDependencyExcludes		pin	case -Dmaven.test.dependency.excludes of the JUnit API reaches neither surefire nor failsafe
 maven-surefire-plugin	maven.test.failure.ignore	testFailureIgnore	false	force	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
 maven-surefire-plugin	maven.test.skip	skip	false	force	case -Dmaven.test.skip in .mvn/maven.config does not skip the tests under make test
@@ -319,16 +319,16 @@ maven-surefire-plugin	reuseForks	reuseForks	true	tuning	read a fresh JVM per cla
 maven-surefire-plugin	skipTests	skipTests	false	force	case -DskipTests does not skip the tests under make test
 maven-surefire-plugin	surefire.enableProcessChecker	enableProcessChecker		inert	read reacts to the master process dying, which no gate relies on (descriptor)
 maven-surefire-plugin	surefire.encoding	encoding	${project.reporting.outputEncoding}	inert	read report output encoding (descriptor)
-maven-surefire-plugin	surefire.excludeJUnit5Engines	excludeJUnit5Engines		force	case maven.test.failure.ignore and surefire's test
-maven-surefire-plugin	surefire.excludedEnvironmentVariables	excludedEnvironmentVariables		force	case surefire's -Dsurefire.excludedEnvironmentVariables=PATH does not switch off a test
-maven-surefire-plugin	surefire.excludes	excludes		force	case maven.test.failure.ignore and surefire's test
+maven-surefire-plugin	surefire.excludeJUnit5Engines	excludeJUnit5Engines		pin	case maven.test.failure.ignore and surefire's test
+maven-surefire-plugin	surefire.excludedEnvironmentVariables	excludedEnvironmentVariables		pin	case surefire's -Dsurefire.excludedEnvironmentVariables=PATH does not switch off a test
+maven-surefire-plugin	surefire.excludes	excludes		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.excludesFile	excludesFile		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.exitTimeout	forkedProcessExitTimeoutInSeconds	30	closed	measured surefire@3.7.0 2026-12-14: -Dsurefire.exitTimeout=1 on LingerTest (red, 6s shutdown hook) ("LingerTest.lingers"), make test and coverage, clean, routes args, config, pom: red-break on all 3 routes, both targets
 maven-surefire-plugin	surefire.failIfNoSpecifiedTests	failIfNoSpecifiedTests	true	inert	while test
 maven-surefire-plugin	surefire.failOnFlakeCount	failOnFlakeCount	0	inert	while surefire.rerunFailingTestsCount
 maven-surefire-plugin	surefire.forkNode	forkNode		inert	read how the fork talks to Maven; both built-in factories only change the channel to the fork, and a foreign factory class fails the build (descriptor)
-maven-surefire-plugin	surefire.includeJUnit5Engines	includeJUnit5Engines		force	case maven.test.failure.ignore and surefire's test
-maven-surefire-plugin	surefire.includes	includes		force	case maven.test.failure.ignore and surefire's test
+maven-surefire-plugin	surefire.includeJUnit5Engines	includeJUnit5Engines		pin	case maven.test.failure.ignore and surefire's test
+maven-surefire-plugin	surefire.includes	includes		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.includesFile	includesFile		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-surefire-plugin	surefire.parallel.timeout	parallelTestsTimeoutInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
@@ -362,29 +362,29 @@ maven-surefire-plugin	trimStackTrace	trimStackTrace	false	inert	read report and 
 maven-surefire-plugin	useUnlimitedThreads	useUnlimitedThreads	false	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 spotbugs-maven-plugin	output.format	outputFormat		inert	read site report sink, no effect on the check goal (descriptor)
 spotbugs-maven-plugin	spotbugs.addSourceDirs	addSourceDirs	false	inert	read adds -sourcepath for the report's source links (Mojo bytecode)
-spotbugs-maven-plugin	spotbugs.chooseVisitors	chooseVisitors		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.chooseVisitors	chooseVisitors		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.debug	debug	false	inert	read verbosity only (Mojo bytecode)
 spotbugs-maven-plugin	spotbugs.effort	effort	Default	pin	case SpotBugs' -Dspotbugs.effort=Min does not lower the effort
-spotbugs-maven-plugin	spotbugs.excludeBugsFile	excludeBugsFile		force	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
-spotbugs-maven-plugin	spotbugs.excludeBugsFiles	excludeBugsFiles		force	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
+spotbugs-maven-plugin	spotbugs.excludeBugsFile	excludeBugsFile		pin	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
+spotbugs-maven-plugin	spotbugs.excludeBugsFiles	excludeBugsFiles		pin	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
 spotbugs-maven-plugin	spotbugs.excludeFilterFile	excludeFilterFile		pin	case filter files, excludeFilterFile, excludeBugs files
-spotbugs-maven-plugin	spotbugs.excludeFilterFiles	excludeFilterFiles		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.excludeFilterFiles	excludeFilterFiles		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.failOnError	failOnError	true	pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.failThreshold	failThreshold		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.htmlOutput	htmlOutput	false	inert	read writes an extra report file (Mojo bytecode)
-spotbugs-maven-plugin	spotbugs.includeFilterFile	includeFilterFile		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
-spotbugs-maven-plugin	spotbugs.includeFilterFiles	includeFilterFiles		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.includeFilterFile	includeFilterFile		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.includeFilterFiles	includeFilterFiles		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.includeTests	includeTests	false	inert	read analyses the test classes too, which adds findings (Mojo bytecode)
-spotbugs-maven-plugin	spotbugs.jvmArgs	jvmArgs		force	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
+spotbugs-maven-plugin	spotbugs.jvmArgs	jvmArgs		pin	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
 spotbugs-maven-plugin	spotbugs.maxAllowedViolations	maxAllowedViolations	0	pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.maxHeap	maxHeap	512	closed	measured spotbugs-maven-plugin@4.10.5.0 2026-12-13: -Dspotbugs.maxHeap=16 alone on DM_CONVERT_CASE ("DM_CONVERT_CASE"), make lint, clean, routes args+config+pom: red-error, "[ERROR] SpotBugs execution failed with exit code 1"
 spotbugs-maven-plugin	spotbugs.maxRank	maxRank		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.nested	nested	false	inert	read whether nested archives are scanned, which adds analysis (Mojo bytecode)
 spotbugs-maven-plugin	spotbugs.noClassOk	noClassOk	false	accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
-spotbugs-maven-plugin	spotbugs.omitVisitors	omitVisitors		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
-spotbugs-maven-plugin	spotbugs.onlyAnalyze	onlyAnalyze		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.omitVisitors	omitVisitors		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.onlyAnalyze	onlyAnalyze		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.outputXmlFilename	spotbugsXmlOutputFilename	spotbugsXml.xml	pin	case Checkstyle's output.file, SpotBugs' outputXmlFilename and PMD's rulesetsTargetDirectory pointed outside target/
-spotbugs-maven-plugin	spotbugs.pluginList	pluginList		force	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
+spotbugs-maven-plugin	spotbugs.pluginList	pluginList		pin	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
 spotbugs-maven-plugin	spotbugs.quiet	quiet	false	inert	read verbosity only; no read of it found in the Mojo (bytecode)
 spotbugs-maven-plugin	spotbugs.relaxed	relaxed	false	closed	measured spotbugs-maven-plugin@4.10.5.0 2026-12-13: -Dspotbugs.relaxed=true on DM_CONVERT_CASE ("DM_CONVERT_CASE"), make lint, clean, routes args+config+pom: red-break, "[ERROR] Low: Use of non-localized String.toUpperCase() or String.toLowerCase() ... DM_CONVERT_CASE"
 spotbugs-maven-plugin	spotbugs.sarifFullPath	sarifFullPath	false	inert	read changes the paths inside the SARIF file only (Mojo bytecode)
@@ -397,8 +397,8 @@ spotbugs-maven-plugin	spotbugs.systemPropertyVariables	systemPropertyVariables		
 spotbugs-maven-plugin	spotbugs.threshold	threshold	Default	pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.timeout	timeout	600000	closed	measured spotbugs-maven-plugin@4.10.5.0 2026-12-14: -Dspotbugs.timeout=1 through MAVEN_ARGS, make lint, clean java-monolith copy (unbroken): EXIT=1 "SpotBugs execution timed out" (fails closed); routes: MAVEN_ARGS only
 spotbugs-maven-plugin	spotbugs.trace	trace	false	inert	read verbosity only (Mojo bytecode)
-spotbugs-maven-plugin	spotbugs.userPrefs	userPrefs		force	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
-spotbugs-maven-plugin	spotbugs.visitors	visitors		force	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
+spotbugs-maven-plugin	spotbugs.userPrefs	userPrefs		pin	case SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it
+spotbugs-maven-plugin	spotbugs.visitors	visitors		pin	case SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold
 spotbugs-maven-plugin	spotbugs.xmlOutput	xmlOutput	false	inert	read writes an extra report file (Mojo bytecode)
 spotless-maven-plugin	spotless.check.skip	checkSkip	false	pin	case -Dspotless.skip and -Dspotless.check.skip do not silence Spotless
 spotless-maven-plugin	spotless.skip	skip	false	pin	case -Dspotless.skip and -Dspotless.check.skip do not silence Spotless

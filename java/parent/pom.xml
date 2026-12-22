@@ -532,6 +532,29 @@
             <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
             <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
             <systemPropertiesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</systemPropertiesFile>
+            <!-- Pins of parameters whose default is unset, so there is no value to write: an empty
+                 element with combine.self="override" keeps the plugin's own ${property} expression
+                 out, so no -D, .mvn/maven.config line or pom property sets the parameter, under a
+                 bare mvn or an IDE too, and a module's own value, text or nested elements, replaces
+                 the pin. Here jvm runs another java, additionalClasspathElements and
+                 classpathDependencyExcludes change the test classpath, and the others drop tests.
+                 The targets force these names too (scripts/lib/forced_args.sh, which names the two
+                 they do not). test, groups, excludedGroups and debugForkedProcess are forced only:
+                 a developer passes them to a bare mvn. -->
+            <jvm combine.self="override" />
+            <additionalClasspathElements combine.self="override" />
+            <excludes combine.self="override" />
+            <includes combine.self="override" />
+            <excludeJUnit5Engines combine.self="override" />
+            <includeJUnit5Engines combine.self="override" />
+            <classpathDependencyExcludes combine.self="override" />
+            <!-- The forked test JVM inherits the JVM options variables and reads options from them,
+                 so a -D there reaches JUnit Platform past the pins (#414). This list names
+                 variables the fork drops; a name any route adds would switch off a test enabled on
+                 that variable, so it is a literal. A module's own value written as one string
+                 replaces it; parent_check refuses nested elements, which Maven ignores beside text
+                 unless they carry combine.self="override". -->
+            <excludedEnvironmentVariables combine.self="override">JAVA_TOOL_OPTIONS,JDK_JAVA_OPTIONS,_JAVA_OPTIONS,OPENJ9_JAVA_OPTIONS,IBM_JAVA_OPTIONS</excludedEnvironmentVariables>
             <systemPropertyVariables>
               <!-- Quarkus logs through the JBoss LogManager. A project without it on the test
                    classpath gets a harmless ClassNotFoundException trace on stderr, after
@@ -579,6 +602,15 @@
             <excludesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</excludesFile>
             <includesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</includesFile>
             <systemPropertiesFile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</systemPropertiesFile>
+            <!-- Surefire's empty pins and variable list; its comments give the reasons. -->
+            <jvm combine.self="override" />
+            <additionalClasspathElements combine.self="override" />
+            <excludes combine.self="override" />
+            <includes combine.self="override" />
+            <excludeJUnit5Engines combine.self="override" />
+            <includeJUnit5Engines combine.self="override" />
+            <classpathDependencyExcludes combine.self="override" />
+            <excludedEnvironmentVariables combine.self="override">JAVA_TOOL_OPTIONS,JDK_JAVA_OPTIONS,_JAVA_OPTIONS,OPENJ9_JAVA_OPTIONS,IBM_JAVA_OPTIONS</excludedEnvironmentVariables>
             <systemPropertyVariables>
               <!-- Where a Quarkus native build puts the runner that @QuarkusIntegrationTest
                    starts. -->
@@ -788,6 +820,13 @@
                  copy stays, since it keeps a module's plugin-level value from reaching
                  add-third-party. -->
             <fileTemplate>/org/codehaus/mojo/license/third-party-file.ftl</fileTemplate>
+            <!-- Empty pins (surefire's comment gives the form): each selects dependencies the
+                 license checks skip or take as licensed. -->
+            <includedGroups combine.self="override" />
+            <includedArtifacts combine.self="override" />
+            <excludedTypes combine.self="override" />
+            <includedTypes combine.self="override" />
+            <missingLicensesFileArtifact combine.self="override" />
           </configuration>
         </plugin>
         <plugin>
@@ -863,6 +902,22 @@
                  .mvn/maven.config or a project property, cannot be absolute or climb out with
                  ../, which would make modules share one file under a parallel (-T) build. -->
             <spotbugsXmlOutputFilename>spotbugsXml.xml</spotbugsXmlOutputFilename>
+            <!-- Empty pins (surefire's comment gives the form): each narrows the analysis, filters
+                 its findings or changes the forked JVM. userPrefs is never pinned to
+                 empty-list.txt: an empty prefs file resets SpotBugs to Medium/rank 15 and silently
+                 drops Low findings. -->
+            <onlyAnalyze combine.self="override" />
+            <visitors combine.self="override" />
+            <omitVisitors combine.self="override" />
+            <chooseVisitors combine.self="override" />
+            <includeFilterFile combine.self="override" />
+            <includeFilterFiles combine.self="override" />
+            <excludeFilterFiles combine.self="override" />
+            <excludeBugsFile combine.self="override" />
+            <excludeBugsFiles combine.self="override" />
+            <userPrefs combine.self="override" />
+            <jvmArgs combine.self="override" />
+            <pluginList combine.self="override" />
             <!-- find-sec-bugs' detectors, under the same threshold and filters. SpotBugs resolves
                  the jar through Maven's resolver, so java/checksums verifies it. A project adding a
                  detector of its own declares <plugins combine.children="append">: Maven merges by
@@ -892,7 +947,22 @@
                  org.jboss.logging.BasicLogger io.quarkus.logging.Log >
                  java/config/findsecbugs-crlf-jboss-logging.txt`. Regenerate it when a Quarkus a
                  consumer runs adds log methods to those types. -->
-            <systemPropertyVariables><findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector>${maven.multiModuleProjectDirectory}/.devkit/java/config/findsecbugs-crlf-jboss-logging.txt|CRLF_INJECTION_LOGS</findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector></systemPropertyVariables>
+            <!-- The four options after the sinks can hide a finding: a taint file that
+                 declares a result safe, a JSTL file that declares an expression safe, a main
+                 method's arguments taken as safe and string concatenation resolved rather than
+                 taken as unknown. find-sec-bugs reads each of its options from the environment too
+                 (under the property's name, or with _ for each .), which the forked JVM inherits,
+                 and a system property set there wins. The two files are the empty list file, so
+                 they name no entry; an entry left empty would reach the fork as the text null. A
+                 module's own entry of the same name replaces one, and parent_check refuses a -D
+                 of any of these names in <jvmArgs>. -->
+            <systemPropertyVariables>
+              <findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector>${maven.multiModuleProjectDirectory}/.devkit/java/config/findsecbugs-crlf-jboss-logging.txt|CRLF_INJECTION_LOGS</findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector>
+              <findsecbugs.taint.customconfigfile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</findsecbugs.taint.customconfigfile>
+              <findsecbugs.jstlsafe.customregexfile>${maven.multiModuleProjectDirectory}/.devkit/java/config/empty-list.txt</findsecbugs.jstlsafe.customregexfile>
+              <findsecbugs.taint.taintedmainargument>true</findsecbugs.taint.taintedmainargument>
+              <findsecbugs.taint.workaroundvisitinvokedynamic>false</findsecbugs.taint.workaroundvisitinvokedynamic>
+            </systemPropertyVariables>
           </configuration>
           <executions>
             <execution>
@@ -1009,6 +1079,9 @@
             <maxAllowedViolations>0</maxAllowedViolations>
             <minimumPriority>5</minimumPriority>
             <suppressMarker>NOPMD</suppressMarker>
+            <!-- An empty pin (surefire's comment gives the form): the file names violations that do
+                 not fail the build. -->
+            <excludeFromFailureFile combine.self="override" />
             <analysisCache>false</analysisCache>
             <analysisCacheLocation>${project.build.directory}/pmd/pmd.cache</analysisCacheLocation>
             <aggregate>false</aggregate>
@@ -1111,6 +1184,12 @@
                  ../, which would make modules share one file under a parallel (-T) build. The
                  project execution sets its own outputFile. -->
             <outputFile>${project.build.directory}/checkstyle-result.xml</outputFile>
+            <!-- Empty pins (surefire's comment gives the form): each drops files or violations from
+                 the check, in both executions. -->
+            <excludes combine.self="override" />
+            <violationIgnore combine.self="override" />
+            <suppressionsLocation combine.self="override" />
+            <resourceExcludes combine.self="override" />
           </configuration>
         </plugin>
         <plugin>
@@ -1213,6 +1292,13 @@
               <goals>
                 <goal>check</goal>
               </goals>
+              <!-- An empty pin (surefire's comment gives the form), on this execution alone:
+                   -DspotlessFiles would narrow the bound check, while spotless:apply and a bare
+                   spotless:check, outside it, still take it; make lint's call is forced
+                   (scripts/lib/forced_args.sh). -->
+              <configuration>
+                <filePatterns combine.self="override" />
+              </configuration>
             </execution>
           </executions>
         </plugin>

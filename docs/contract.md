@@ -1397,12 +1397,32 @@ constant is a `CRLF_INJECTION_LOGS` finding. find-sec-bugs matches the type the
 call names, so a call through any other type, a `@MessageLogger` interface for
 one, is not covered. A project that adds sinks of its own sets that property to
 the parent's value and its own entries, joined with `:`; the parent check
-refuses a value without the parent's entry, a
-`<systemPropertyVariables combine.self="override">` without it, and a
-`<jvmArgs>` that sets the property, since each drops the sinks. SpotBugs splits
-its plugin list, and find-sec-bugs its sink files, on `:`, so in a project path
-containing one find-sec-bugs would silently not load: the parent check refuses
-such a path.
+refuses a value without the parent's entry and a
+`<systemPropertyVariables combine.self="override">` without it, since each drops
+the sinks, and a `<jvmArgs>` that sets the property, which the parent's entry
+defeats. SpotBugs splits its plugin list, and find-sec-bugs its sink files, on
+`:`, so in a project path containing one find-sec-bugs would silently not load:
+the parent check refuses such a path.
+
+find-sec-bugs reads each of its options from the environment too, under the
+property's name or with `_` for every `.`, and SpotBugs' forked JVM inherits
+the environment. A system property set there wins over both, so the parent's
+`<systemPropertyVariables>` also hold four options that can hide a finding:
+
+- `findsecbugs.taint.customconfigfile`, whose file can declare a method's result
+  safe, and `findsecbugs.jstlsafe.customregexfile`, whose file can declare a JSP
+  expression safe: both devkit's empty file `java/config/empty-list.txt`;
+- `findsecbugs.taint.taintedmainargument`, `true`;
+- `findsecbugs.taint.workaroundvisitinvokedynamic`, `false`.
+
+A module that needs another value sets the property in its own
+`<systemPropertyVariables>`, which replaces the parent's; the parent check
+refuses one in `<jvmArgs>`, where the parent's entry defeats it. Accepted: the
+environment still sets find-sec-bugs' other options, the sinks files of its
+other detectors included; a malformed one makes that detector fail, which is an
+analysis error (below). And a module's
+`<systemPropertyVariables combine.self="override">` that keeps the sinks entry
+drops the four.
 
 An analysis error, a detector failing on a class, is written to
 `target/spotbugsXml.xml` but does not fail the check; devkit accepts that risk:
@@ -1892,13 +1912,16 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     `<annotationProcessorPaths>`, or spotbugs-maven-plugin's `<plugins>`,
     without `combine.children="append"` or with `combine.self="override"`, or
     sets `combine.self="override"` on spotbugs-maven-plugin's `<configuration>`;
+  - any project pom sets surefire's or failsafe's
+    `<excludedEnvironmentVariables>` as nested elements without
+    `combine.self="override"`: Maven ignores them beside devkit's list;
   - any project pom sets spotbugs-maven-plugin's `<systemPropertyVariables>`
     property `findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector`
     to a value that does not keep the parent's entry among its `:`-separated
     parts (in every entry, where it repeats the property: Maven uses the
     last, and the check does not rely on which one wins), overrides
-    `<systemPropertyVariables>` without keeping it, or sets that property in
-    `<jvmArgs>`;
+    `<systemPropertyVariables>` without keeping it, or sets in `<jvmArgs>` that
+    property or another one the parent's `<systemPropertyVariables>` hold;
   - a project pom that inherits one of devkit's parents, directly or through
     project poms, has `.java` files other than `package-info.java` and
     `module-info.java` under its `src/main/java`, but none in a package
@@ -1929,8 +1952,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     not, holding whitespace fails the same way, naming the profile's `<id>`;
   - no devkit parent at or above the one a pom inherits defines
     `nullaway.annotated.packages`: a defective release;
-  - the append and sinks rules above fail for a derived parent itself (a
-    defective release, reported as such).
+  - the append, sinks and `<excludedEnvironmentVariables>` rules above fail for
+    a derived parent itself (a defective release, reported as such).
 - maven-enforcer-plugin (execution `environment`, goal `enforce`, at `validate`)
   checks the environment with two rules. `requireJavaVersion` holds the JDK
   Maven runs on to `devkit.jdk.range`, default `[0,)`, any JDK; make passes
@@ -2284,10 +2307,11 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   The exceptions include what the targets force after it: `make test` and
   `make coverage` set `skipTests`, `maven.test.skip` and
   `maven.test.skip.exec` to `false`, and `make lint` `maven.test.skip` (see
-  the pins below); and the gates' selectors, which they empty: `-Dtest`,
-  `-Dit.test`, `-Dgroups` and the includes, excludes and engine selectors no
-  longer narrow `make test` or `make coverage` (see the forcing below). A bare
-  `mvn -Dtest=… test` still narrows, and `ONLY=` narrows by module.
+  the pins below); and the test selectors, which they empty: `-Dtest`,
+  `-Dit.test`, `-Dgroups`, `-DexcludedGroups` and the includes, excludes and
+  engine selectors do not narrow `make test` or `make coverage` (see the forcing
+  below). A bare `mvn -Dtest=… test` still narrows, and `ONLY=` narrows by
+  module.
   What `make audit` forces is listed with that target.
   The resolver keys of [Plugin checksums](#plugin-checksums) override its
   own.
@@ -2473,7 +2497,9 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   on a built `target/` SpotBugs reads the stale classes), JaCoCo's agent
   `<excludes>` (`prepare-agent`), and its `<rules>`, `<skip>` and
   `haltOnFailure` (`check`; prefer the properties: `<skip>` there no longer
-  exempts a module without execution data from `coverage-data`).
+  exempts a module without execution data from `coverage-data`), and Spotless'
+  `filePatterns` (`spotless-check`; `make lint` reads the plugin-level value, so
+  a project that narrows Spotless sets both).
 - The gates' own skip switches are literals, so `checkstyle.skip`,
   `checkstyle.skipExec`, `spotbugs.skip`, `pmd.skip`, `cpd.skip`,
   `spotless.skip`, `spotless.check.skip`, `license.skipAddThirdParty` and
@@ -2594,6 +2620,53 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     exist" for a module without the file;
   - the list files point at the empty file under `.devkit/java/config`, which
     the plugins read as no entry.
+- A parameter whose default is unset is pinned as an empty element with
+  `combine.self="override"`, such as `<excludes combine.self="override" />`: it
+  sets nothing, and keeps the plugin's own `${property}` expression out, so the
+  user property is ignored under a bare `mvn` and an IDE too. A module's own
+  `<configuration>` value, text or nested elements, replaces the pin. By user
+  property, with the parameter where its name differs:
+  - Checkstyle: `checkstyle.excludes`, `checkstyle.resourceExcludes`,
+    `checkstyle.violation.ignore` (`violationIgnore`) and
+    `checkstyle.suppressions.location` (`suppressionsLocation`);
+  - SpotBugs: `spotbugs.onlyAnalyze`, `spotbugs.visitors`,
+    `spotbugs.omitVisitors`, `spotbugs.chooseVisitors`,
+    `spotbugs.includeFilterFile`, `spotbugs.includeFilterFiles`,
+    `spotbugs.excludeFilterFiles`, `spotbugs.excludeBugsFile`,
+    `spotbugs.excludeBugsFiles`, `spotbugs.userPrefs`, `spotbugs.jvmArgs` and
+    `spotbugs.pluginList`;
+  - PMD: `pmd.excludeFromFailureFile`;
+  - license, at plugin level: `license.includedGroups`,
+    `license.includedArtifacts`, `license.includedTypes`,
+    `license.excludedTypes` and `license.missingLicensesFileArtifact`;
+  - surefire and failsafe: `jvm`, `maven.test.additionalClasspath`
+    (`additionalClasspathElements`), `maven.test.dependency.excludes`
+    (`classpathDependencyExcludes`), and, under `surefire.` and `failsafe.`,
+    `excludes`, `includes`, `excludeJUnit5Engines` and `includeJUnit5Engines`.
+    Of two executions alike but that one includes an engine and the other
+    excludes it, the plugin skips the second as a repeat of the first, without a
+    message under the targets, unless it has a `<reportsDirectory>` of its own:
+    `target/<name>-reports`, since `make coverage` reads no other
+    ([Scripts](#scripts));
+  - Spotless: `spotlessFiles` (`filePatterns`), in the execution
+    `spotless-check` only, so `mvn spotless:apply -DspotlessFiles=…` still
+    formats the files it names. A module's own value replaces the pin only in
+    that execution.
+
+  `surefire.excludedEnvironmentVariables` and
+  `failsafe.excludedEnvironmentVariables` (the variables the forked test JVM
+  drops, which switches off a test enabled on one; a CI environment still
+  decides which variables exist itself) are pinned not empty but to
+  `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`,
+  `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`: the forked test JVM would
+  inherit them and read its options from them, so a `-D` there would reach JUnit
+  Platform past every pin. A setting the tests need from one of them (a trust
+  store, a proxy, `-Xmx`) goes into the pom's `<argLine>` property (in
+  `<properties>`), which the parent hands to both plugins' forks beside JaCoCo's
+  agent. A module's own `<excludedEnvironmentVariables>`, written as one
+  comma-separated string, replaces the list, so it names these five too; the
+  parent check refuses nested elements without `combine.self="override"`. The
+  two OpenJ9 names are unmeasured on an OpenJ9 JDK.
 - `make test` and `make coverage` pass `-DskipTests=false
   -Dmaven.test.skip=false -Dmaven.test.skip.exec=false` after `MAVEN_ARGS`,
   so none of the three, from `MAVEN_ARGS`, `.mvn/maven.config` or a project
@@ -2603,48 +2676,21 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   route points the parent at another copy of the files it reads under
   `${maven.multiModuleProjectDirectory}`: devkit's under `.devkit/java/config`
   and the project's own at its root (Checkstyle's `checkstyle-project.xml`).
-  They also force a `-D`, empty except for the last two, for the names below,
-  which have no value to pin (their default is unset), so a `MAVEN_ARGS`,
-  `.mvn/maven.config` or project value of one is ignored there, while a
-  module's own plugin
-  `<configuration>` value still applies (except
-  `maven.test.additionalClasspath` and a nested
-  `<excludedEnvironmentVariables>`, below); the list is in
-  `scripts/lib/forced_args.sh`:
-  - `make lint`: `checkstyle.excludes`, `checkstyle.resourceExcludes`,
-    `checkstyle.violation.ignore`, `checkstyle.suppressions.location`,
-    `spotbugs.onlyAnalyze`, `spotbugs.visitors`, `spotbugs.omitVisitors`,
-    `spotbugs.chooseVisitors`, `spotbugs.includeFilterFile`,
-    `spotbugs.includeFilterFiles`, `spotbugs.excludeFilterFiles`,
-    `spotbugs.excludeBugsFile`, `spotbugs.excludeBugsFiles`,
-    `spotbugs.userPrefs`, `spotbugs.jvmArgs`, `spotbugs.pluginList`,
-    `pmd.excludeFromFailureFile` and `spotlessFiles`;
-  - `make test` and `make coverage`, those and `test`, `it.test`, `groups`,
-    `excludedGroups`, `jvm`, `maven.test.additionalClasspath` (whose `-D`
-    beats a module's own `<additionalClasspathElements>`, so these targets
-    ignore that setting: a module that needs more on its test classpath adds a
-    test-scoped dependency), `surefire.excludes`, `surefire.includes`,
-    `failsafe.excludes`, `failsafe.includes`, `surefire.excludeJUnit5Engines`,
-    `failsafe.excludeJUnit5Engines`, `surefire.includeJUnit5Engines`,
-    `failsafe.includeJUnit5Engines`, `license.includedGroups`,
-    `license.includedArtifacts`, `license.excludedTypes`,
-    `license.missingLicensesFileArtifact`, `maven.surefire.debug` and
-    `maven.failsafe.debug` (surefire and failsafe append any value but `true`
-    to the forked test JVM's command line, so a `-D` there would reach JUnit
-    Platform), `surefire.excludedEnvironmentVariables` and
-    `failsafe.excludedEnvironmentVariables` (the variables the forked test JVM
-    drops, which switches off a test enabled on one; a CI environment still
-    decides which variables exist itself). These two are not passed empty but
-    as `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`,
-    `OPENJ9_JAVA_OPTIONS` and `IBM_JAVA_OPTIONS`: the forked test JVM would
-    inherit them and read its options from them, so a `-D` there would reach
-    JUnit Platform past every pin. A setting the tests need from one of them
-    (a trust store, a proxy, `-Xmx`) goes into the pom's `<argLine>` property
-    (in `<properties>`), which the parent hands to both plugins' forks beside
-    JaCoCo's agent. A module's own `<excludedEnvironmentVariables>` applies
-    only when written as one comma-separated string, and then replaces the
-    list, so it names these five too; written as nested elements it is ignored.
-    The two OpenJ9 names are unmeasured on an OpenJ9 JDK.
+  They also pass a `-D` for the names below, empty where no value is given, so
+  a `MAVEN_ARGS`, `.mvn/maven.config` or project value of one is ignored there
+  (`scripts/lib/forced_args.sh`):
+  - the names the bullet above pins, but for `license.includedTypes` and
+    `maven.test.dependency.excludes`: `make lint` those of Checkstyle, SpotBugs,
+    PMD and Spotless, `make test` and `make coverage` all of them, with the
+    pinned list for the two `excludedEnvironmentVariables`. The `-D` covers what
+    a pin cannot: a module that inherits no devkit parent, and a module's own
+    list with `combine.self="merge"`, which brings the plugin's `${property}`
+    back;
+  - `make test` and `make coverage`: `test`, `it.test`, `groups`,
+    `excludedGroups`, `maven.surefire.debug` and `maven.failsafe.debug`
+    (surefire and failsafe append any value but `true` to the forked test JVM's
+    command line, so a `-D` there would reach JUnit Platform). These are not
+    pinned: a developer passes them to a bare `mvn` on purpose.
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it reads
@@ -2703,15 +2749,15 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     from `MAVEN_ARGS` or `.mvn/maven.config` can turn off checks gated on the
     language level (Error Prone, PMD's `targetJdk`), unmeasured for a
     non-deprecated value.
-  - `license.includedTypes` has no neutral value, since the types form an open
-    set, so `-Dlicense.includedTypes=pom` still lets a forbidden licence pass.
-  - The forced names hold for the three targets only: outside `make lint`,
-    `make test` and `make coverage` (a bare `mvn`, an IDE, `make install`) the
-    forced `-D` is not passed, so a value of one applies there. The pins hold on
-    every route, except that there a value of
-    `maven.multiModuleProjectDirectory` moves the files the parent reads under
-    it. Under the targets too, a goal named in `MAVEN_ARGS` runs as
-    `default-cli`, outside the execution-level pins (#413).
+  - The forced `-D` is passed by `make lint`, `make test` and `make coverage`
+    only, not by a bare `mvn`, an IDE or `make install`. There a value of a name
+    that is only forced applies, and one of `maven.multiModuleProjectDirectory`
+    moves the files the parent reads under it. The pins hold on every route, but
+    not in a module that inherits no devkit parent, nor for a list merged as
+    above: a value of a pinned name applies to those outside the targets, and
+    one of the two names that are not forced under the targets too. Under the
+    targets too, a goal named in `MAVEN_ARGS` runs as `default-cli`, outside the
+    execution-level pins (#413).
   - The hooks' pair of executions refuses a value that is not the derived
     parents', but a `-D` can still apply devkit's own Vaadin relaxations
     reactor-wide, to a module that is not a Vaadin one.
@@ -2733,12 +2779,6 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   `spotbugs.noClassOk` leave every gate enforcing.
   `tests/gate_properties_classified.txt` carries those rows, with the class
   and basis the classification bullet below gives.
-- Accepted, and left unforced because its `-D` beats a module's own
-  `<classpathDependencyExcludes>`: `maven.test.dependency.excludes`. Measured:
-  excluding the JUnit engine still runs the tests (`tests/run.sh`'s java part
-  repeats it), and excluding a dependency the tests use fails them. Not
-  measured: excluding a test dependency whose resources make the tests
-  stricter.
 - Accepted, and left unpinned as tuning points: `reuseForks` (surefire and
   failsafe), `surefire.runOrder` and `failsafe.runOrder`. The default order is
   the filesystem's, so an order-dependent failure is no verdict the gate
@@ -2761,12 +2801,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   it rests on: `pin` or `force` (pinned in `java/parent/pom.xml` or forced in
   `scripts/lib/forced_args.sh`, in `scripts/java/test.sh` for
   `maven.test.failure.ignore` or in `scripts/java/audit.sh` for
-  cyclonedx-maven-plugin, each with a case in `tests/run.sh`), `closed`
-  (a measured record with the plugin version, or a case that shows the value
-  fails), `inert` (a reading of the plugin's descriptor or code, the parent
-  POM or devkit's configuration, or `while` a named pin or force holds),
-  `accepted` (a weakening or an unmeasured property this section names with
-  the reason it is left open, the #379 rows recorded as not weakening but
+  cyclonedx-maven-plugin, each with a case in `tests/run.sh`; a name held both
+  ways is a `pin`, except `spotlessFiles`, pinned for one goal alone and so a
+  `force`), `closed` (a measured record with the plugin version, or a case that
+  shows the value fails), `inert` (a reading of the plugin's descriptor or code,
+  the parent POM or devkit's configuration, or `while` a named pin or force
+  holds), `accepted` (a weakening or an unmeasured property this section names
+  with the reason it is left open, the #379 rows recorded as not weakening but
   without a recorded run included) and `tuning` (an override point this
   section names, whose values change performance or order, not a verdict).
   The shell part of `tests/run.sh` runs `tests/gate_properties_classified.py`,
@@ -2794,7 +2835,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   is #314), JVM options (the bullets on `.mvn/jvm.config` and the JVM options
   variables above refuse the ones they list, and that list is a denylist:
   archive and restore options are unmeasured, #404, and `-XX:OnError` and
-  `-XX:OnOutOfMemoryError` pass, #400), a `-D` in a JVM options variable that
+  `-XX:OnOutOfMemoryError` are accepted: the JVM runs their command only once it
+  has crashed or run out of memory (measured for the second with `-Xmx24m`:
+  Maven then failed), and whoever sets one can run code in the build anyway), a
+  `-D` in a JVM options variable that
   reaches SpotBugs' forked JVM (#428), a `-Djava.home` in `MAVEN_ARGS` or
   `.mvn/maven.config`, whose java surefire and failsafe start (#430),
   dependency-check (see `make audit`) and the tools' version properties
@@ -3141,9 +3185,9 @@ altered in the local repository, fails the build with
   under [Parent POM](#parent-pom)), but `maven.ext.class.path` in
   `.mvn/maven.config` or `MAVEN_ARGS`, `.mvn/extensions.xml` and `-Duser.home`
   in `.mvn/jvm.config` or a JVM options variable can still run unlisted code
-  (#398), as can a mavenrc file (#429), the archive
-  options it leaves unmeasured can too (#404), and `-XX:OnError=` and
-  `-XX:OnOutOfMemoryError=` run a command and pass (#400).
+  (#398), as can a mavenrc file (#429), and the archive options it leaves
+  unmeasured can too (#404). `-XX:OnError=` and `-XX:OnOutOfMemoryError=` run a
+  command too, accepted under [Parent POM](#parent-pom).
 - A per-platform native, an artifact whose id ends in the platform it is
   built for and which a build resolves only for its own platform, through a
   profile the build machine's OS activates (brotli4j's `native-<os>-<arch>`),

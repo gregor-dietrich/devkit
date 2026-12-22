@@ -22,7 +22,7 @@
 # goal without a phase, since the gate plugins' check goals default to verify.
 # An earlier phase is reported too, though verify runs it. A goal named without
 # an id runs the plugin's own configuration, so only an execution without one of
-# its own covers it.
+# its own covers it, spotless-check's empty pin of filePatterns aside.
 # Prints PASS/FAIL per check.
 set -euo pipefail
 
@@ -128,6 +128,14 @@ def plugins(path):
         yield f"{group}:{plugin.findtext('m:artifactId', None, ns)}", plugin
 
 
+def own(name, configuration):
+    """Whether an execution's <configuration> is one of its own: any but Spotless' empty pin of filePatterns alone, under
+    which the bound check covers every file, as make lint's does."""
+    pin = [(child.tag.rpartition("}")[2], child.attrib, len(child), (child.text or "").strip()) for child in configuration]
+    return (name != "com.diffplug.spotless:spotless-maven-plugin" or bool(configuration.attrib)
+            or pin != [("filePatterns", {"combine.self": "override"}, 0, "")])
+
+
 # Executions merge by id, build/plugins over pluginManagement, as Maven merges them.
 active = {name for name, _ in plugins("m:build/m:plugins/m:plugin")}
 executions = {}
@@ -137,7 +145,7 @@ for path in ("m:build/m:pluginManagement/m:plugins/m:plugin", "m:build/m:plugins
             merged = executions.setdefault((name, node.findtext("m:id", "default", ns)), {"goals": set(), "own": False})
             merged["goals"] |= {goal.text for goal in node.findall("m:goals/m:goal", ns)}
             merged["phase"] = node.findtext("m:phase", merged.get("phase"), ns)
-            merged["own"] |= node.find("m:configuration", ns) is not None
+            merged["own"] |= any(own(name, configuration) for configuration in node.findall("m:configuration", ns))
 
 tested = goals(test)
 ran = {plugin_goal(goal) for goal in tested}
@@ -259,6 +267,14 @@ devkit_tree
 # shellcheck disable=SC2016
 edit "$stub/scripts/python/test.sh" '^"\$DEVKIT/scripts/python/lint\.sh"\n' ''
 red "python-uv: test.sh without lint.sh fails" python-uv "ruff check" "ruff format" vulture anchored_match.py duplication.py
+
+devkit_tree
+edit "$pom" '<filePatterns combine.self="override" />' '<filePatterns>x</filePatterns>'
+red "java-maven: a parent whose spotless-check execution sets a value of its own fails" java-maven spotless-maven-plugin:check
+
+devkit_tree
+edit "$pom" '<configuration>(\s*<filePatterns combine.self="override" />)' '<configuration combine.self="override">\g<1>'
+red "java-maven: a parent whose spotless-check execution drops the plugin-level configuration fails" java-maven spotless-maven-plugin:check
 
 devkit_tree
 edit "$pom" '\s*<execution>\s*<id>cpd-check</id>.*?</execution>' ''

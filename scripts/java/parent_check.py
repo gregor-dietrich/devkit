@@ -724,8 +724,10 @@ def shipped_parents() -> list[Parent]:
     return shipped
 
 
-def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) -> None:
-    """The append and sinks rules for one pom: what a merge with devkit's parent would drop.
+def check_lists(path: Path, pom: ET.Element, sinks: str, keys: list[str], advice: bool = True) -> None:
+    """The append and sinks rules for one pom: what a merge with devkit's parent would drop, a nested
+    <excludedEnvironmentVariables>, which Maven ignores beside the parent's text, and a SpotBugs <jvmArgs> -D of a
+    system property the parent sets (keys), which the parent's entry defeats.
 
     Every entry of a repeated sinks property must keep the parent's value: Maven uses the last, and the check does not
     rely on which one wins.
@@ -753,6 +755,14 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
                         f'{shown(path)} sets {artifact} <{name}> without combine.children="append"; '
                         f"Maven merges it with the parent's by position and {dropped}"
                     )
+        if artifact in ("maven-surefire-plugin", "maven-failsafe-plugin"):
+            for element in plugin.iterfind(".//excludedEnvironmentVariables"):
+                if len(element) and element.get("combine.self") != "override":
+                    fail(
+                        f"{shown(path)} sets {artifact} <excludedEnvironmentVariables> as nested elements, which Maven "
+                        "ignores beside devkit's list",
+                        "; write it as one comma-separated string that also names the parent's variables.",
+                    )
         if artifact != "spotbugs-maven-plugin":
             continue
         for element in plugin.iterfind(".//configuration"):
@@ -769,7 +779,7 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
                 fail(
                     f'{shown(path)} sets spotbugs-maven-plugin <systemPropertyVariables> with combine.self="override" '
                     f"and without <{SINKS_KEY}>, which drops find-sec-bugs' JBoss Logging sinks",
-                    f"; drop the override, or keep {sinks} in the ':'-joined value of <{SINKS_KEY}>.",
+                    "; drop the override.",
                 )
             for entry in entries:
                 if sinks not in (entry.text or "").strip(XML_SPACE).split(":"):
@@ -779,13 +789,16 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, advice: bool = True) ->
                         ", so keep that entry in the ':'-joined value.",
                     )
         for element in plugin.iterfind(".//jvmArgs"):
-            if any(token.startswith(f"-D{SINKS_KEY}=") for token in (element.text or "").split()):
-                fail(
-                    f"{shown(path)} sets -D{SINKS_KEY} in spotbugs-maven-plugin <jvmArgs>, which the parent's "
-                    "<systemPropertyVariables> entry defeats",
-                    "; move a sink file into the "
-                    f"value of <systemPropertyVariables><{SINKS_KEY}>, joined to the parent's with ':'.",
-                )
+            for key in keys:
+                if any(token.startswith(f"-D{key}=") for token in (element.text or "").split()):
+                    fail(
+                        f"{shown(path)} sets -D{key} in spotbugs-maven-plugin <jvmArgs>, which the parent's "
+                        "<systemPropertyVariables> entry defeats",
+                        "; move a sink file into the "
+                        f"value of <systemPropertyVariables><{SINKS_KEY}>, joined to the parent's with ':'."
+                        if key == SINKS_KEY
+                        else "; set it in <systemPropertyVariables> instead.",
+                    )
 
 
 def inherits(pom: ET.Element, shipped: list[Parent]) -> tuple[ET.Element, Parent] | None:
@@ -968,10 +981,11 @@ def check() -> str:
         for p in entry.pom.iterfind("properties/*")
         if p.tag.endswith(".version")
     }
-    sinks = None
+    sinks, keys = None, []
     for plugin in base.pom.iterfind(".//plugin"):
         if text(plugin, "artifactId") == "spotbugs-maven-plugin":
             sinks = sinks or text(plugin, f"configuration/systemPropertyVariables/{SINKS_KEY}")
+            keys += [entry.tag for entry in plugin.iterfind("configuration/systemPropertyVariables/*")]
     if sinks is None:
         raise Failure(f"the parent POM has no spotbugs-maven-plugin <{SINKS_KEY}>: a defective devkit release.")
     for path, pom in poms:
@@ -986,10 +1000,10 @@ def check() -> str:
                     "not an override point; remove it."
                 )
         check_plugins(path, pom)
-        check_lists(path, pom, sinks)
+        check_lists(path, pom, sinks, keys)
     for entry in shipped[1:]:
         try:
-            check_lists(DEVKIT / entry.path, entry.pom, sinks, advice=False)
+            check_lists(DEVKIT / entry.path, entry.pom, sinks, keys, advice=False)
         except Failure as exc:
             raise Failure(f"{exc}; devkit's own {entry.path}: a defective devkit release; pin another one.") from exc
     check_nullaway(poms, shipped)

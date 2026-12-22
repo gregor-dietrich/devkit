@@ -86,6 +86,9 @@
 #          checks rejects a copy of the parent that breaks it (a plugin
 #          bumped alone, another pmd.version, a log4j exclusion of another
 #          groupId, no report encoding),
+#          that the parent pins as unset what the targets force empty and the
+#          other way round, and that this check rejects a copy of either file
+#          that breaks it,
 #          and that java/config/empty-list.txt exists and is empty, and that
 #          java/config/findsecbugs-crlf-jboss-logging.txt passes
 #          scripts/java/jboss_logging_sinks.py --check and that the check
@@ -241,16 +244,25 @@
 #          (make coverage), and a test and an integration test enabled on
 #          PATH, under excludedEnvironmentVariables=PATH, to fail make test
 #          across routes, each passing where the module's own
-#          surefire or failsafe configuration holds the same value; the
-#          JUnit parameters in JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or
-#          _JAVA_OPTIONS to leave a test and an integration test failing make
-#          test and make coverage, passing where the module's own surefire
+#          surefire or failsafe configuration holds the same value; the JUnit
+#          parameters in JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or _JAVA_OPTIONS
+#          to leave a test and an integration test failing make test and make
+#          coverage, passing where the module's own surefire
 #          (JAVA_TOOL_OPTIONS) or failsafe (JDK_JAVA_OPTIONS)
-#          excludedEnvironmentVariables, written as one string, replaces the
-#          forced list and failing still where it is written as nested
-#          elements, and a test and an integration test that need those
-#          three, OPENJ9_JAVA_OPTIONS and IBM_JAVA_OPTIONS unset to pass with
-#          all five set; make test
+#          excludedEnvironmentVariables replaces the devkit list, a red test
+#          surefire.excludes names in .mvn/maven.config to fail make test and
+#          make coverage in a module without a devkit parent, and make test in
+#          one that merges its own excludes, an excluded JUnit API to leave the
+#          tests passing, a module's own nested surefire or failsafe excludes
+#          of a red test, surefire additionalClasspathElements, surefire
+#          excludes in the execution default-test and SpotBugs
+#          excludeFilterFiles to apply, and, under a bare mvn,
+#          surefire.excludes to leave a red test failing, -Dtest to select one
+#          test class, -DspotlessFiles to leave the bound spotless-check
+#          failing and spotless:apply to format only the file it names, and a
+#          test and an integration test that need JAVA_TOOL_OPTIONS,
+#          JDK_JAVA_OPTIONS, _JAVA_OPTIONS, OPENJ9_JAVA_OPTIONS and
+#          IBM_JAVA_OPTIONS unset to pass with all five set; make test
 #          with -version in MAVEN_OPTS to fail before Maven, naming the option
 #          and the variable, and make check with -version and a marker in
 #          JAVA_TOOL_OPTIONS to fail so, its output not holding the marker; an
@@ -430,7 +442,11 @@
 #          to pass their test cases,
 #          and find-sec-bugs to run: an XML parser open to external entities
 #          and a JBoss Logging call of an untrusted value to fail lint, the
-#          JAX-RS endpoint marker excluded, with no analysis error. Expect
+#          JAX-RS endpoint marker excluded, with no analysis error; a taint
+#          file, taintedmainargument=false, workaroundvisitinvokedynamic=true
+#          and a JSTL file in the environment not to hide find-sec-bugs'
+#          finding, which fails lint, each passing where the module's own
+#          <systemPropertyVariables> entry holds that value. Expect
 #          javac's serial and this-escape lint to fail lint under -Werror,
 #          naming the file and position (the serial one also in java-quarkus'
 #          api, as the Quarkus parent keeps the lints on); once the module
@@ -1064,9 +1080,52 @@ only_refused() {
 }
 
 # empty_list_empty: java/config/empty-list.txt exists and holds nothing, which the parent's pins of the includes,
-# excludes, systemPropertiesFile, license merge file and artifactFiltersUrl (as a file:// URI) read as no entry.
+# excludes, systemPropertiesFile, license merge file and artifactFiltersUrl (as a file:// URI) read as no entry, as
+# find-sec-bugs does its taint and JSTL files.
 empty_list_empty() {
   [[ -f $root/java/config/empty-list.txt && ! -s $root/java/config/empty-list.txt ]]
+}
+
+# pins_forced POM [ARGS]: each name ARGS (default scripts/lib/forced_args.sh) forces empty, or to the list of environment
+# variables, is pinned as unset, or as a list (tests/hooks_test.sh compares the lists), by POM for every plugin that
+# reads it, at plugin level (Spotless in spotless-check), and each parameter POM pins so is forced, by make lint too
+# where its goals read it: but for the names ARGS says are forced only or pinned only.
+pins_forced() {
+  python3 -I -B -c '
+import re, sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+forced_only = {"test", "it.test", "groups", "excludedGroups", "maven.surefire.debug", "maven.failsafe.debug"}
+pinned_only = {"license.includedTypes", "maven.test.dependency.excludes"}
+lint_plugins = {"maven-checkstyle-plugin", "spotbugs-maven-plugin", "maven-pmd-plugin", "spotless-maven-plugin"}
+pom, args, snapshot = (Path(arg).read_text(encoding="utf-8") for arg in sys.argv[1:])
+local = lambda element: element.tag.rpartition("}")[2]
+pinned = set()
+for plugin in ET.fromstring(pom).iterfind(".//{*}plugin"):
+    name = plugin.findtext("{*}artifactId")
+    level = "{*}executions/{*}execution/" if name == "spotless-maven-plugin" else ""
+    pinned |= {(name, local(child)) for child in plugin.iterfind(level + "{*}configuration/*")
+               if child.get("combine.self") == "override" and (local(child) == "excludedEnvironmentVariables"
+                                                               or not len(child) and not (child.text or "").strip())}
+names = lambda code: set(re.findall(r"-D([\w.]+)=(?=\s|[$]jvm_option_vars)", re.sub(r"(?m)^\s*#.*", "", code)))
+forced, lint = names(args), names(args.partition("DEVKIT_FORCED_TEST=(")[0])
+rows = [line.split("\t") for line in snapshot.splitlines()]
+wanted = {(row[0], row[2]) for row in rows if row[1] in forced - forced_only | pinned_only}
+problems = [f"{plugin} {name} " + ("is pinned, but its name not forced" if (plugin, name) in pinned else "is not pinned as unset")
+            for plugin, name in sorted(pinned ^ wanted)]
+problems += [f"{row[0]} {row[1]} is not forced by make lint" for row in rows if row[0] in lint_plugins and row[1] in forced - lint]
+problems += [f"{name} is not forced" for name in sorted(forced_only - forced)]
+problems += [f"{name} is forced, though its pin is said to stand alone" for name in sorted(pinned_only & forced)]
+sys.exit("\n".join(problems) or None)' "$1" "${2:-$root/scripts/lib/forced_args.sh}" "$root/tests/gate_properties.txt"
+}
+
+forced_reject() { # forced_reject SED TEXT: pins_forced fails on a copy of forced_args.sh run through SED (which must change it), saying TEXT
+  local copy err
+  copy=$(mktemp) && sed "$1" "$root/scripts/lib/forced_args.sh" >"$copy" && ! cmp -s "$copy" "$root/scripts/lib/forced_args.sh" &&
+    ! err=$(pins_forced "$root/java/parent/pom.xml" "$copy" 2>&1) && [[ $err == *"$2"* ]]
+  local status=$?
+  rm -f "$copy"
+  return $status
 }
 
 shell_part() {
@@ -1127,6 +1186,16 @@ config_checks() {
     lists_reject 's|<includedLicense>Plexus</includedLicense>|&&|' "includedLicense entries listed twice"
   check "parent: the license lists check rejects an allowlist without a required name" \
     lists_reject '/<includedLicense>Unknown license</d' "required names missing from the allowlist"
+  check "parent: the parameters java/parent/pom.xml pins as unset and the names the targets force are the same, but for the ones scripts/lib/forced_args.sh sets apart" \
+    pins_forced "$root/java/parent/pom.xml"
+  check "parent: the pins and forced names check rejects a parent that pins a name in one of its two plugins only" \
+    lists_reject '0,/<jvm combine.self/{/<jvm combine.self/d}' "maven-surefire-plugin jvm is not pinned as unset" pins_forced
+  check "parent: the pins and forced names check rejects a pin that holds a value" \
+    lists_reject 's|<userPrefs combine.self="override" />|<userPrefs combine.self="override">empty-list.txt</userPrefs>|' "spotbugs-maven-plugin userPrefs is not pinned as unset" pins_forced
+  check "parent: the pins and forced names check rejects a pinned name the targets do not force" \
+    forced_reject 's/ -Dspotbugs.jvmArgs=//' "spotbugs-maven-plugin jvmArgs is pinned, but its name not forced"
+  check "parent: the pins and forced names check rejects a name of make lint's plugins that only make test forces" \
+    forced_reject 's/ -Dspotbugs.pluginList=//; s/^    -Dtest= /&-Dspotbugs.pluginList= /' "spotbugs.pluginList is not forced by make lint"
   check "pmd-ruleset.xml: sets exactly the assertion helpers, the types AvoidCatchingGenericException reports, the thresholds of TooManyMethods and TooManyFields and LinguisticNaming's two checks, each to devkit's value, so the complexity rules run at PMD's defaults" \
     ruleset_thresholds_default "$root/java/config/pmd-ruleset.xml"
   check "pmd-ruleset.xml: the property check rejects a raised complexity threshold" \
@@ -2180,6 +2249,196 @@ errors = root.find("Errors").get("errors")
 sys.exit(f"SpotBugs reported {sorted(got)!r} on {sorted(logged)!r} with {errors} analysis errors") if got != {"XXE_DOCUMENT", "CRLF_INJECTION_LOGS"} or logged != {"read", "named", "quarkus"} or errors != "0" else None' "$dir/target/spotbugsXml.xml"
 }
 
+# findsecbugs_runner_sources DIR: DIR starts a program whose name passes through a helper, COMMAND_INJECTION, and
+# DIR.options is a taint file declaring that helper's result SAFE.
+findsecbugs_runner_sources() {
+  cat >"$1/src/main/java/devkit/fixture/Runner.java" <<'JAVA' &&
+package devkit.fixture;
+
+import java.io.IOException;
+
+/** Starts a program. */
+public final class Runner {
+
+    /**
+     * Starts the program a name names.
+     *
+     * @param name the name
+     * @return the process
+     * @throws IOException if the program does not start
+     */
+    public Process run(final String name) throws IOException {
+        return new ProcessBuilder(pass(name)).start();
+    }
+
+    private static String pass(final String value) {
+        return value;
+    }
+}
+JAVA
+    printf '%s\n' 'devkit/fixture/Runner.pass(Ljava/lang/String;)Ljava/lang/String;:SAFE' >"$1.options" &&
+    unused_accepted "$1" 'devkit.fixture.Runner#run(java.lang.String)'
+}
+
+# findsecbugs_args_sources DIR: DIR starts the program its main method's first argument names, COMMAND_INJECTION.
+findsecbugs_args_sources() {
+  cat >"$1/src/main/java/devkit/fixture/MainArgs.java" <<'JAVA'
+package devkit.fixture;
+
+import java.io.IOException;
+
+/** Starts a program. */
+public final class MainArgs {
+
+    private MainArgs() {
+    }
+
+    /**
+     * Starts the program the first argument names.
+     *
+     * @param args the arguments
+     * @throws IOException if the program does not start
+     */
+    public static void main(final String[] args) throws IOException {
+        new ProcessBuilder(args[0]).start();
+    }
+}
+JAVA
+}
+
+# findsecbugs_concat_sources DIR: DIR starts a program named by a concatenation of a constant and an int,
+# COMMAND_INJECTION while the concatenation's result is taken as unknown.
+findsecbugs_concat_sources() {
+  cat >"$1/src/main/java/devkit/fixture/Concat.java" <<'JAVA' &&
+package devkit.fixture;
+
+import java.io.IOException;
+
+/** Starts a program. */
+public final class Concat {
+
+    /**
+     * Starts the numbered program.
+     *
+     * @param number the number
+     * @return the process
+     * @throws IOException if the program does not start
+     */
+    public Process run(final int number) throws IOException {
+        return new ProcessBuilder("a" + number).start();
+    }
+}
+JAVA
+    unused_accepted "$1" 'devkit.fixture.Concat#run(int)'
+}
+
+# findsecbugs_jstl_sources DIR: DIR prints a request parameter's JSP expression as compiled JSP does (the Jasper
+# and JSP types stubbed, in packages the pom names and leaves out of NullAway's check), XSS_JSP_PRINT, and DIR.options
+# is a JSTL file declaring every expression safe.
+findsecbugs_jstl_sources() {
+  local src=$1/src/main/java
+  mkdir -p "$src/javax/servlet/jsp" "$src/org/apache/jasper/runtime" || return
+  cat >"$src/javax/servlet/jsp/JspWriter.java" <<'JAVA' &&
+package javax.servlet.jsp;
+
+/** A stub of the JSP writer. */
+public abstract class JspWriter {
+
+    /**
+     * Prints a value.
+     *
+     * @param value the value
+     */
+    public abstract void print(Object value);
+}
+JAVA
+    cat >"$src/javax/servlet/jsp/PageContext.java" <<'JAVA' &&
+package javax.servlet.jsp;
+
+/** A stub of the JSP page context. */
+public interface PageContext {
+}
+JAVA
+    cat >"$src/org/apache/jasper/runtime/HttpJspBase.java" <<'JAVA' &&
+package org.apache.jasper.runtime;
+
+/** A stub of Jasper's base class of a compiled page. */
+public class HttpJspBase {
+}
+JAVA
+    cat >"$src/org/apache/jasper/runtime/ProtectedFunctionMapper.java" <<'JAVA' &&
+package org.apache.jasper.runtime;
+
+/** A stub of Jasper's function mapper. */
+public interface ProtectedFunctionMapper {
+}
+JAVA
+    cat >"$src/org/apache/jasper/runtime/PageContextImpl.java" <<'JAVA' &&
+package org.apache.jasper.runtime;
+
+import javax.servlet.jsp.PageContext;
+
+/** A stub of Jasper's page context. */
+public final class PageContextImpl {
+
+    private PageContextImpl() {
+    }
+
+    /**
+     * Evaluates an expression. Native, so that find-sec-bugs derives no summary of its own from a body.
+     *
+     * @param expression the expression
+     * @param type the result's type
+     * @param context the page context
+     * @param mapper the function mapper
+     * @return the result
+     */
+    public static native Object proprietaryEvaluate(String expression, Class<?> type, PageContext context,
+            ProtectedFunctionMapper mapper);
+}
+JAVA
+    cat >"$src/devkit/fixture/Page.java" <<'JAVA' &&
+package devkit.fixture;
+
+import javax.servlet.jsp.JspWriter;
+import org.apache.jasper.runtime.HttpJspBase;
+import org.apache.jasper.runtime.PageContextImpl;
+
+/** A compiled page. */
+public final class Page extends HttpJspBase {
+
+    /**
+     * Writes the page.
+     *
+     * @param out the writer
+     */
+    public void service(final JspWriter out) {
+        out.print(PageContextImpl.proprietaryEvaluate("${param.evil}", String.class, null, null));
+    }
+}
+JAVA
+    printf '.*\n' >"$1.options" &&
+    pom_props "$1" nullaway.annotated.packages=devkit.fixture,javax.servlet.jsp,org.apache.jasper.runtime \
+      'error-prone.extra.args=-XepOpt:NullAway:UnannotatedSubPackages=javax.servlet.jsp,org.apache.jasper.runtime' &&
+    unused_accepted "$1" 'devkit.fixture.Page#service(javax.servlet.jsp.JspWriter)' &&
+    unused_accepted "$1" 'javax.servlet.jsp.JspWriter#print(java.lang.Object)' &&
+    unused_accepted "$1" 'org.apache.jasper.runtime.PageContextImpl#proprietaryEvaluate(java.lang.String,java.lang.Class,javax.servlet.jsp.PageContext,org.apache.jasper.runtime.ProtectedFunctionMapper)'
+}
+
+# findsecbugs_env NAME OPTION VALUE FINDING: a monolith copy with the sources findsecbugs_NAME_sources writes fails
+# make lint on FINDING although the environment holds find-sec-bugs' OPTION as VALUE, under the name with _ for each
+# . (the one a shell can set), and passes make lint where the module's own <systemPropertyVariables> entry holds that
+# value: the value does hide the finding.
+findsecbugs_env() {
+  local dir=$work/findsecbugs-$1
+  setup "$root/tests/fixtures/java-monolith" "$dir" && "findsecbugs_${1}_sources" "$dir" &&
+    make_says pass "$dir" format &&
+    (export "${2//./_}=$3" && make_says fail "$dir" lint "$4") &&
+    rm -rf "$dir/target" &&
+    sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>com.github.spotbugs</groupId><artifactId>spotbugs-maven-plugin</artifactId><configuration><systemPropertyVariables><$2>$3</$2></systemPropertyVariables></configuration></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" lint
+}
+
 # nullaway_below_src_test FILE: the NullAway-suppression break of FILE in a monolith copy below a
 # src/test directory still fails make lint.
 nullaway_below_src_test() {
@@ -2962,7 +3221,7 @@ license_forbidden() {
   # -Dlicense.failOnBlacklist=false is the plugin's default: the case catches the pin's removal, not a distinct value.
   local weak=(-Dlicense.excludedScopes="compile,runtime,provided,test,system" -Dlicense.includedScopes=none
     '-Dlicense.includedGroups=^none$' '-Dlicense.includedArtifacts=^none$' '-Dlicense.excludedArtifacts=.*'
-    -Dlicense.excludedTypes=jar "-Dlicense.licenseMergesFile=$w/merges.txt" "-Dlicense.overrideFile=$w/override.properties"
+    -Dlicense.excludedTypes=jar -Dlicense.includedTypes=pom "-Dlicense.licenseMergesFile=$w/merges.txt" "-Dlicense.overrideFile=$w/override.properties"
     -Dlicense.failOnBlacklist=false -Dlicense.excludedGroups=devkit.fixture)
   with_dep "$proj" "FSL-1.1-ALv2" &&
     ONLY=app make_says fail "$proj" test "$text" &&
@@ -3744,7 +4003,132 @@ module_config_passes() {
   test_class_copy "$dir" "$2" "$3" && module_config "$dir" "$5" "$6" && make_says pass "$dir" "$4"
 }
 
-# jvm_vars: the variables the JVM reads options from, which the forked test JVM would inherit (forced_args.sh drops them).
+# nested_excludes_passes surefire|failsafe: a red_test_copy (surefire) or red_it_copy (failsafe) whose module's own
+# <excludes> names the red test as nested elements passes make test: the parent's empty pin does not discard it.
+nested_excludes_passes() {
+  local dir=$work/control-excludes-$1 copy=red_test_copy class=RedTest
+  [[ $1 != failsafe ]] || { copy=red_it_copy class=GreeterIT; }
+  "$copy" "$dir" && module_config "$dir" "$1" "<excludes><exclude>**/$class.java</exclude></excludes>" &&
+    make_says pass "$dir" test
+}
+
+# execution_excludes_passes: the same value in the module's own surefire execution default-test, over the parent's
+# plugin-level pin, applies too.
+execution_excludes_passes() {
+  local dir=$work/control-excludes-execution
+  red_test_copy "$dir" &&
+    sed_into "$dir/pom.xml" 's|^</project>|  <build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><executions><execution><id>default-test</id><configuration><excludes><exclude>**/RedTest.java</exclude></excludes></configuration></execution></executions></plugin></plugins></build>\n&|' &&
+    make_says pass "$dir" test
+}
+
+# nested_classpath_applies: a red_test_copy whose module's own surefire <additionalClasspathElements> names, as a nested
+# element, the filter that excludes every test reaches the coverage check, which fails as no test ran: the parent's empty
+# pin does not discard it. Were it ignored, the red test would stop make test before that check.
+nested_classpath_applies() {
+  local dir=$work/control-classpath
+  red_test_copy "$dir" &&
+    module_config "$dir" surefire "<additionalClasspathElements><additionalClasspathElement>$work/weaken/filter-cp</additionalClasspathElement></additionalClasspathElements>" &&
+    make_says fail "$dir" test "Coverage checks have not been met"
+}
+
+# merged_excludes_fails: a red_test_copy whose module's own surefire <excludes> names another class with
+# combine.self="merge", which brings the plugin's ${surefire.excludes} back past the parent's pin, still fails make test
+# with a .mvn/maven.config that names RedTest there: the targets force the name empty.
+merged_excludes_fails() {
+  local dir=$work/merged-excludes
+  red_test_copy "$dir" &&
+    module_config "$dir" surefire '<excludes combine.self="merge" combine.children="append"><exclude>**/NoTest.java</exclude></excludes>' &&
+    printf -- '-Dsurefire.excludes=**/RedTest.java\n' >"$dir/.mvn/maven.config" &&
+    make_says fail "$dir" test "RedTest.fails"
+}
+
+# parentless_red_fails: the red test of a multimodule copy's module that inherits no devkit parent, so has no pin, and
+# that MODULES does not list, so that no check misses its class path file, fails make test and make coverage although
+# .mvn/maven.config excludes it: the targets force the name empty.
+parentless_red_fails() {
+  local dir=$work/parentless junit
+  junit=$(sed -n 's|.*<junit.version>\([^<]*\)</junit.version>.*|\1|p' "$root/tests/fixtures/java-monolith/pom.xml") &&
+    [[ -n $junit ]] && setup "$root/tests/fixtures/java-multimodule" "$dir" &&
+    mkdir -p "$dir/plain/src/test/java/plain" "$dir/.mvn" && cat >"$dir/plain/pom.xml" <<POM &&
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>plain</groupId>
+  <artifactId>plain</artifactId>
+  <version>1</version>
+  <properties>
+    <maven.compiler.release>25</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>$junit</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
+POM
+    cat >"$dir/plain/src/test/java/plain/RedTest.java" <<'JAVA' &&
+package plain;
+
+import org.junit.jupiter.api.Test;
+
+class RedTest {
+
+    @Test
+    void fails() {
+        throw new AssertionError("red");
+    }
+}
+JAVA
+    sed_into "$dir/pom.xml" 's|<module>core</module>|<module>plain</module>\n    &|' &&
+    printf -- '-Dsurefire.excludes=**/RedTest.java\n' >"$dir/.mvn/maven.config" &&
+    make_says fail "$dir" test "RedTest.fails" && make_says fail "$dir" coverage "RedTest.fails"
+}
+
+# dependency_excludes_ignored: a monolith copy with the integration tests on passes make test with a
+# -Dmaven.test.dependency.excludes of the JUnit API, without which neither plugin's tests load: the targets do not force
+# the name, and the parent pins it in both plugins.
+dependency_excludes_ignored() {
+  local dir=$work/dependency-excludes
+  setup "$root/tests/fixtures/java-monolith" "$dir" && opt_into_its "$dir" &&
+    MAVEN_ARGS="${MAVEN_ARGS:+$MAVEN_ARGS }-Dmaven.test.dependency.excludes=org.junit.jupiter:junit-jupiter-api" make_says pass "$dir" test
+}
+
+# bare_test_selects: under a bare mvn, a red_test_copy fails on RedTest although -Dsurefire.excludes names it, the
+# parent pinning the name, while -Dtest, which it does not pin, still selects one class: -Dtest=GreeterTest passes. The
+# make call creates the .devkit link.
+bare_test_selects() {
+  local dir=$work/bare-test mvn out
+  red_test_copy "$dir" && make_says fail "$dir" test "RedTest.fails" &&
+    mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  if out=$(cd "$dir" && "$mvn" -B -q test '-Dsurefire.excludes=**/RedTest.java' 2>&1) || [[ $out != *RedTest.fails* ]]; then
+    printf 'bare_test_selects: -Dsurefire.excludes hid the red test\n%s\n' "$out"
+    return 1
+  fi
+  (cd "$dir" && "$mvn" -B -q test -Dtest=GreeterTest)
+}
+
+# spotless_files_bare: under a bare mvn the bound check (the execution spotless-check) ignores a -DspotlessFiles that
+# matches no file, failing on the format breaks, while spotless:apply takes it: naming Greeter.java formats it alone,
+# GreeterTest.java keeping its break.
+spotless_files_bare() {
+  local dir=$work/spotless-files mvn out
+  local main=src/main/java/devkit/fixture/Greeter.java test=src/test/java/devkit/fixture/GreeterTest.java
+  edited "$dir" "$main" 's/^    public/  public/' && sed_into "$dir/$test" 's/^    @Test$/  @Test/' &&
+    cp "$dir/$test" "$dir.GreeterTest.java" && make_says fail "$dir" lint "format violations" &&
+    mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  if out=$(cd "$dir" && "$mvn" -B -q spotless:check@spotless-check -DspotlessFiles=nothing-matches 2>&1) ||
+    [[ $out != *"format violations"* ]]; then
+    printf 'spotless_files_bare: the bound check did not fail on the format breaks\n%s\n' "$out"
+    return 1
+  fi
+  (cd "$dir" && "$mvn" -B -q spotless:apply '-DspotlessFiles=.*/Greeter\.java') &&
+    cmp "$dir/$main" "$root/tests/fixtures/java-monolith/$main" && cmp "$dir/$test" "$dir.GreeterTest.java"
+}
+
+# jvm_vars: the variables the JVM reads options from, which the forked test JVM would inherit (forced_args.sh and the parent drop them).
 jvm_vars=(JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS)
 
 # jvm_var_fails VAR test|it: with junit_weak in VAR for these make runs only, the CondTest (test) or GreeterIT (it) copy
@@ -3761,24 +4145,12 @@ jvm_var_fails() {
 
 # jvm_var_control VAR test|it: the payload of jvm_var_fails, in VAR, passes make test on a copy whose module's own
 # surefire (test) or failsafe (it) <excludedEnvironmentVariables> is the string FOO: the payload is live in the fork, and
-# a module's string replaces the forced list.
+# a module's string replaces the devkit list.
 jvm_var_control() {
   local class=GreeterIT plugin=failsafe
   [[ $2 != test ]] || { class=CondTest plugin=surefire; }
   local -x "$1=${junit_weak[*]}"
   module_config_passes "jvm-var-$2" write_cond_test "$class" test "$plugin" "<excludedEnvironmentVariables>FOO</excludedEnvironmentVariables>"
-}
-
-# jvm_var_nested_fails VAR test|it: the payload of jvm_var_fails, in VAR, still fails make test on both methods where
-# the module's own surefire (test) or failsafe (it) <excludedEnvironmentVariables> is nested elements, which the forced
-# -D list beats where a string replaces it (jvm_var_control).
-jvm_var_nested_fails() {
-  local class=GreeterIT plugin=failsafe dir=$work/jvm-var-nested-$2
-  [[ $2 != test ]] || { class=CondTest plugin=surefire; }
-  local -x "$1=${junit_weak[*]}"
-  test_class_copy "$dir" write_cond_test "$class" &&
-    module_config "$dir" "$plugin" "<excludedEnvironmentVariables><excludedEnvironmentVariable>FOO</excludedEnvironmentVariable></excludedEnvironmentVariables>" &&
-    make_says fail "$dir" test "$class.conditionActive" "$class.timeoutActive"
 }
 
 # write_no_jvm_vars_test DIR CLASS: CLASS in DIR's tests, which passes only where the forked JVM has none of the five JVM
@@ -3860,7 +4232,6 @@ red_it_fails() {
 # copy built once by the check that opens its group.
 surefire_failsafe_checks() {
   local w=$work/weaken var
-  local engine_excludes=-Dmaven.test.dependency.excludes=org.junit.jupiter:junit-jupiter-engine
   check "java-monolith: a test that fails unless assertions are disabled passes make lint" \
     test_class_lints "$work/red-assert-test" write_assert_test AssertTest
   check "java-monolith: an integration test that fails unless assertions are disabled passes make lint" \
@@ -3877,18 +4248,28 @@ surefire_failsafe_checks() {
     red_unit_fails extra "-Dmaven.test.additionalClasspath=$w/filter-cp"
   check "java-monolith: failsafe's maven.test.additionalClasspath (a PostDiscoveryFilter excluding every test) does not weaken the integration tests, which fails make test on GreeterIT.greetsByName across routes" \
     red_it_fails extra "-Dmaven.test.additionalClasspath=$w/filter-cp"
-  # maven.test.dependency.excludes is not forced, since its -D beats a module's own <classpathDependencyExcludes>: these
-  # cases show that excluding the JUnit engine still runs the red test.
-  check "java-monolith: surefire's maven.test.dependency.excludes of the JUnit engine does not weaken the tests, which fails make test on RedTest.fails across routes" \
-    red_unit_fails excludes "$engine_excludes"
-  check "java-monolith: failsafe's maven.test.dependency.excludes of the JUnit engine does not weaken the integration tests, which fails make test on GreeterIT.greetsByName across routes" \
-    red_it_fails excludes "$engine_excludes"
+  check "java-monolith: -Dmaven.test.dependency.excludes of the JUnit API reaches neither surefire nor failsafe: make test passes" \
+    dependency_excludes_ignored
   check "java-monolith: surefire's -Djvm naming a java that adds the JUnit parameters does not weaken the tests, which fails make test on both CondTest methods across routes" \
     cond_fails test "-Djvm=$w/java-junit/bin/java"
   check "java-monolith: failsafe's -Djvm naming a java that adds the JUnit parameters does not weaken the integration tests, which fails make test on both GreeterIT methods across routes" \
     cond_fails it "-Djvm=$w/java-junit/bin/java"
   check "java-monolith: control: a module's own surefire <jvm> naming that java turns CondTest green, make test passing" \
     surefire_jvm_control
+  check "java-monolith: a module's own surefire <excludes> of the red test, written as nested elements, applies: make test passes" \
+    nested_excludes_passes surefire
+  check "java-monolith: a module's own failsafe <excludes> of the red integration test, written as nested elements, applies: make test passes" \
+    nested_excludes_passes failsafe
+  check "java-monolith: a module's own surefire <additionalClasspathElements> of a filter that excludes every test, written as nested elements, applies: make test passes a red test and fails on the coverage" \
+    nested_classpath_applies
+  check "java-monolith: a module's own surefire <excludes> in the execution default-test applies over the parent's plugin-level pin: make test passes" \
+    execution_excludes_passes
+  check "java-monolith: a surefire.excludes of the red test in .mvn/maven.config does not hide it where the module's own <excludes> has combine.self=\"merge\", which fails make test" \
+    merged_excludes_fails
+  check "java-multimodule: a surefire.excludes of the red test in .mvn/maven.config does not hide it in a module without a devkit parent that MODULES does not list, which fails make test and make coverage" \
+    parentless_red_fails
+  check "java-monolith: under a bare mvn, -Dsurefire.excludes does not hide a red test, and -Dtest still selects one test class: mvn test -Dtest=GreeterTest passes beside it" \
+    bare_test_selects
   check "java-monolith: surefire's systemPropertiesFile and the JUnit conditions and timeout parameters do not weaken the tests, which fails make test on both CondTest methods across routes" \
     cond_fails test "-Dsurefire.systemPropertiesFile=$w/junit-weak.properties" "${junit_weak[@]}"
   check "java-monolith: failsafe's systemPropertiesFile and the JUnit conditions and timeout parameters do not weaken the integration tests, which fails make test on both GreeterIT methods across routes" \
@@ -3946,10 +4327,6 @@ surefire_failsafe_checks() {
     jvm_var_control JAVA_TOOL_OPTIONS test
   check "java-monolith: control: with a module's own failsafe <excludedEnvironmentVariables> of FOO, the JUnit parameters in JDK_JAVA_OPTIONS reach the fork and turn GreeterIT green, make test passing" \
     jvm_var_control JDK_JAVA_OPTIONS it
-  check "java-monolith: with a module's own surefire <excludedEnvironmentVariables> as nested elements, the JUnit parameters in JAVA_TOOL_OPTIONS still fail make test on both CondTest methods" \
-    jvm_var_nested_fails JAVA_TOOL_OPTIONS test
-  check "java-monolith: with a module's own failsafe <excludedEnvironmentVariables> as nested elements, the JUnit parameters in JDK_JAVA_OPTIONS still fail make test on both GreeterIT methods" \
-    jvm_var_nested_fails JDK_JAVA_OPTIONS it
   check "java-monolith: a test that passes only where JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS, _JAVA_OPTIONS, OPENJ9_JAVA_OPTIONS and IBM_JAVA_OPTIONS are unset in surefire's fork passes make lint and make test with all five set" \
     jvm_vars_dropped NoJvmVarsTest
   check "java-monolith: a test that passes only where those five are unset in failsafe's fork passes make lint and make test with all five set" \
@@ -4005,6 +4382,14 @@ negatives() {
     xpath_suppression
   check "java-monolith: find-sec-bugs runs: an XML parser open to external entities and a JBoss Logging or Quarkus Log call of an untrusted value fail make lint, also as the format of a long overload and not under a constant format with a long, the JAX-RS endpoint marker excluded, with no analysis error" \
     find_sec_bugs
+  check "java-monolith: find-sec-bugs' taint file from the environment, declaring a helper SAFE, does not hide its COMMAND_INJECTION, which fails make lint, while the module's own entry naming it passes" \
+    findsecbugs_env runner findsecbugs.taint.customconfigfile "$work/findsecbugs-runner.options" COMMAND_INJECTION
+  check "java-monolith: find-sec-bugs' taintedmainargument=false from the environment does not hide a COMMAND_INJECTION of a main method's argument, which fails make lint, while the module's own entry passes" \
+    findsecbugs_env args findsecbugs.taint.taintedmainargument false COMMAND_INJECTION
+  check "java-monolith: find-sec-bugs' workaroundvisitinvokedynamic=true from the environment does not hide a COMMAND_INJECTION of a concatenated int, which fails make lint, while the module's own entry passes" \
+    findsecbugs_env concat findsecbugs.taint.workaroundvisitinvokedynamic true COMMAND_INJECTION
+  check "java-monolith: find-sec-bugs' JSTL file from the environment, declaring every expression safe, does not hide an XSS_JSP_PRINT, which fails make lint, while the module's own entry naming it passes" \
+    findsecbugs_env jstl findsecbugs.jstlsafe.customregexfile "$work/findsecbugs-jstl.options" XSS_JSP_PRINT
   local main=src/main/java/devkit/fixture/Greeter.java
   local test=src/test/java/devkit/fixture/GreeterTest.java indent='s/^    public/  public/'
   negative format lint "format violations" "$main" "$indent"
@@ -4104,10 +4489,11 @@ negatives() {
   sed_into "$work/negative-red-test-pom-skip/pom.xml" 's|<maven.compiler.release>|<skipTests>true</skipTests>\n    <maven.test.skip>true</maven.test.skip>\n    <maven.test.skip.exec>true</maven.test.skip.exec>\n    &|'
   check "java-monolith: skipTests, maven.test.skip and maven.test.skip.exec properties in the pom do not skip the tests under make test" \
     make_says fail "$work/negative-red-test-pom-skip" test "GreeterTest"
-  # The parent pins the gates' thresholds and selectors, and the targets force the unset selectors and the project
-  # directory (scripts/lib/forced_args.sh): no route sets one to weaken a gate. Each case sets every weakening of its gate at
-  # once, so it passes its break if any single value regressed. Files the values name sit in $work/weaken. The next
-  # two checks are exempt: a case naming a file they write would still pass without it.
+  # The parent pins the gates' thresholds and selectors, the unset ones included, and the targets force the unset
+  # selectors and the project directory too (scripts/lib/forced_args.sh): no route sets one to weaken a gate. Each case
+  # sets every weakening of its gate at once, so it passes its break if any single value regressed; one held both ways
+  # only once both have, and pins_forced (config_checks) fails when either goes. Files the values name sit in
+  # $work/weaken. The next two checks are exempt: a case naming a file they write would still pass without it.
   exempt=1 check "java-monolith: the files the weakening values name are written" \
     weaken_files
   exempt=1 check "java-monolith: the PostDiscoveryFilter, the exiting SpotBugs agent and the exiting SpotBugs detector the weakening values name compile and jar" \
@@ -4142,6 +4528,8 @@ negatives() {
     make_says fail "$work/negative-spotbugs" lint "DM_CONVERT_CASE"
   check "java-monolith: SpotBugs' excludeBugsFile, excludeBugsFiles, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint across routes" \
     spotbugs_extra_weakenings
+  check "java-monolith: a module's own spotbugs-maven-plugin <excludeFilterFiles>, written as nested elements, applies: make lint passes on the SpotBugs break" \
+    spotbugs_module_config filter-files excludeFilterFiles "<excludeFilterFile>$w/exclude-all.xml</excludeFilterFile>" break
   check "java-monolith: SpotBugs' -Dspotbugs.effort=Min does not lower the effort to Min, which fails make lint on NP_NULL_ON_SOME_PATH across routes" \
     spotbugs_effort_pinned
   check "java-monolith: control: a module's own spotbugs-maven-plugin <effort> of Min makes SpotBugs miss NP_NULL_ON_SOME_PATH, make lint passing" \
@@ -4186,6 +4574,8 @@ negatives() {
     's/^import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;$/&\nimport java.util.Locale;/; s/^}$/\n    \/** Returns the root locale. *\/\n    public Locale locale() {\n        return Locale.ROOT;\n    }\n}/'
   MAVEN_ARGS=-DspotlessFiles=nothing-matches check "java-monolith: -DspotlessFiles does not weaken Spotless, which fails make lint" \
     make_says fail "$work/negative-fmt-import" lint "format violations"
+  check "java-monolith: under a bare mvn, the bound spotless-check ignores -DspotlessFiles, and spotless:apply formats only the file it names" \
+    spotless_files_bare
   # javac prints localized messages: -Werror and the file name are what the output holds in any locale.
   negative rawtypes lint "-Werror" "$main" \
     's/^import edu/import java.util.ArrayList;\nimport java.util.List;\n\nimport edu/; s/^}$/\n    \/** Returns a raw list. *\/\n    public List<?> raw() {\n        return new ArrayList();\n    }\n}/'
@@ -4246,11 +4636,11 @@ negatives() {
   pom_props "$work/negative-red-test2-pom" test='!RedTest' 'surefire.excludes=**/RedTest.java' groups=none.Such "surefire.excludesFile=$w/redtest-excludes.txt"
   check "java-monolith: surefire's test, excludes, excludesFile and groups as properties in the pom do not weaken the tests, which fail make test" \
     make_says fail "$work/negative-red-test2-pom" test "RedTest"
-  # The module's own opt-out, which the contract names: a redeclared plugin with its own configuration beats the
-  # forced -D, as the pinned literals.
+  # The module's own opt-out, which the contract names: a redeclared plugin with its own configuration replaces the
+  # parent's pin, an empty one as a literal, and beats the forced -D.
   edited "$work/checkstyle-excludes-opt-out" "$main" "$fqcn"
   sed_into "$work/checkstyle-excludes-opt-out/pom.xml" 's|</project>|  <build><plugins><plugin><artifactId>maven-checkstyle-plugin</artifactId><configuration><excludes>**/Greeter.java</excludes></configuration></plugin></plugins></build>\n&|'
-  check "java-monolith: a module that redeclares maven-checkstyle-plugin with its own excludes passes make lint on a Checkstyle break, which the forced -Dcheckstyle.excludes does not undo" \
+  check "java-monolith: a module that redeclares maven-checkstyle-plugin with its own excludes passes make lint on a Checkstyle break, which neither the parent's empty <excludes> nor the forced -Dcheckstyle.excludes undoes" \
     make_says pass "$work/checkstyle-excludes-opt-out" lint
   # The derived parents' hooks are no override points: each rule sits in its own execution, and the first to fail
   # ends the build, so each has a case.

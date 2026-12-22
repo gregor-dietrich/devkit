@@ -817,7 +817,7 @@ expect "SpotBugs <plugins> without append fails" 14 \
 project "$(parent)$own$(spotbugs "<plugins combine.children=\"append\">$plugins</plugins>")"
 expect "SpotBugs <plugins> with append passes" 0 "$passed"
 key=findsecbugs.injection.customconfigfile.CrlfLogInjectionDetector
-sinks=$(sed -n "s|^ *<systemPropertyVariables><$key>\\([^<]*\\)</$key></systemPropertyVariables>\$|\\1|p" "$root/java/parent/pom.xml")
+sinks=$(sed -n "s|^ *<$key>\\([^<]*\\)</$key>\$|\\1|p" "$root/java/parent/pom.xml")
 # sysprops [ATTRIBUTES] ENTRIES: a SpotBugs <configuration> whose <systemPropertyVariables ATTRIBUTES> holds ENTRIES
 sysprops() { spotbugs "<systemPropertyVariables$1>$2</systemPropertyVariables>"; }
 in_module() { # BUILD: BUILD in a module's profile
@@ -843,13 +843,37 @@ JBoss Logging sinks, so keep that entry in the ':'-joined value."
 in_module "$(sysprops ' combine.self="override"' '<foo>bar</foo>')"
 expect "SpotBugs <systemPropertyVariables> override without a sinks entry fails" 14 \
   "app-api/pom.xml sets spotbugs-maven-plugin <systemPropertyVariables> with combine.self=\"override\" and without <$key>, \
-which drops find-sec-bugs' JBoss Logging sinks; drop the override, or keep $sinks in the ':'-joined value of <$key>."
+which drops find-sec-bugs' JBoss Logging sinks; drop the override."
 in_module "$(spotbugs '<jvmArgs>-Xss4m -Xmx1g</jvmArgs>')"
 expect "SpotBugs <jvmArgs> with other flags passes" 0 "$passed"
 in_module "$(spotbugs "<jvmArgs>-Xss4m -D$key=own.txt|CRLF_INJECTION_LOGS</jvmArgs>")"
 expect "SpotBugs <jvmArgs> setting the sinks property fails" 14 \
   "app-api/pom.xml sets -D$key in spotbugs-maven-plugin <jvmArgs>, which the parent's <systemPropertyVariables> entry defeats; \
 move a sink file into the value of <systemPropertyVariables><$key>, joined to the parent's with ':'."
+# The other names the parent's <systemPropertyVariables> sets: find-sec-bugs' options that can hide a finding
+for option in taint.customconfigfile jstlsafe.customregexfile taint.taintedmainargument taint.workaroundvisitinvokedynamic; do
+  option=findsecbugs.$option
+  in_module "$(spotbugs "<jvmArgs>-Xss4m -D$option=x</jvmArgs>")"
+  expect "SpotBugs <jvmArgs> setting $option fails" 14 \
+    "app-api/pom.xml sets -D$option in spotbugs-maven-plugin <jvmArgs>, which the parent's <systemPropertyVariables> entry \
+defeats; set it in <systemPropertyVariables> instead."
+done
+in_module "$(sysprops '' '<findsecbugs.taint.customconfigfile>own.txt</findsecbugs.taint.customconfigfile>')"
+expect "SpotBugs <systemPropertyVariables> setting a find-sec-bugs option the parent sets passes" 0 "$passed"
+# Surefire's and failsafe's <excludedEnvironmentVariables>: the parent's has text, beside which Maven ignores elements
+dropped_vars() { # PLUGIN ATTRIBUTES VALUE
+  echo "<build><plugins><plugin><artifactId>maven-$1-plugin</artifactId><configuration><excludedEnvironmentVariables$2>$3</excludedEnvironmentVariables></configuration></plugin></plugins></build>"
+}
+for plugin in surefire failsafe; do
+  in_module "$(dropped_vars "$plugin" '' '<v>FOO</v>')"
+  expect "$plugin <excludedEnvironmentVariables> as nested elements, in a module's profile, fails" 14 \
+    "app-api/pom.xml sets maven-$plugin-plugin <excludedEnvironmentVariables> as nested elements, which Maven ignores beside \
+devkit's list; write it as one comma-separated string that also names the parent's variables."
+done
+in_module "$(dropped_vars surefire '' 'FOO,JAVA_TOOL_OPTIONS')"
+expect "surefire <excludedEnvironmentVariables> as a string passes" 0 "$passed"
+in_module "$(dropped_vars surefire ' combine.self="override"' '<v>FOO</v>')"
+expect "surefire <excludedEnvironmentVariables> as nested elements that override the parent's list passes" 0 "$passed"
 project "$(parent)$own$(spotbugs '<jvmArgs>-Xmx1g</jvmArgs>' | sed 's|<configuration>|<configuration combine.self="override">|')"
 expect "SpotBugs <configuration> with combine.self=override fails" 14 \
   "pom.xml sets spotbugs-maven-plugin <configuration> with combine.self=\"override\"; it drops the parent's whole configuration \
