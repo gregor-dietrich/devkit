@@ -15,7 +15,9 @@ A tag or branch can move under the same name, so only a digest or a full commit 
 names fixed content; the tag or version comment beside it says which release that
 content is meant to be, so an update can be checked against it. Exempt: Dockerfile
 build stages, `scratch`, images under a namespace devkit.toml lists in
-`[pins] first-party`, a `./` action or reusable workflow whose file this check reads,
+`[pins] first-party` (an entry names a namespace, never a registry host alone; a
+compose service that builds such an image must also say `pull_policy: build`, or the
+check fails), a `./` action or reusable workflow whose file this check reads,
 and a Docker container action's relative Dockerfile that git lists (read itself). A line
 or reference the readers below cannot read fails rather than being skipped. The
 readers are line-based, not YAML or Dockerfile parsers (stdlib only), and each one's
@@ -430,6 +432,11 @@ _YAML_INDENT_INDICATOR_RE = re.compile(r"[1-9]")
 # Validators: .fullmatch.
 _YAML_SERVICES_RE = re.compile(r"([ \t]*)services:(?:[ \t]+(.*))?")
 _YAML_SERVICE_RE = re.compile(r"[ \t]*[\w.-]+:(?:[ \t]+(.*))?")
+# The keys of a compose service that decide whether its image is built or pulled,
+# quoted or not, behind node properties or not. A validator: .fullmatch.
+_YAML_BUILD_PULL_RE = re.compile(
+    rf"[ \t]*{_YAML_KEY_PROPERTIES}([\"']?)(build|image|pull_policy)\1[ \t]*:(?:[ \t]+(.*))?"
+)
 # Compose sections read entry by entry: `include:` (paths, or `path:` items),
 # `extends:` (`file:` and `service:`) and a build's `args:`, where a list-form name
 # holding an interpolation could spell BUILDKIT_SYNTAX. Validators: .fullmatch.
@@ -453,6 +460,11 @@ _ARGS = "args"
 _EXTENDS_FILE = "extends-file"
 _MAPPING = "mapping"
 _SCALAR = "scalar"
+_BUILD = "build"
+_PULL_POLICY = "pull_policy"
+# Compose's tag that removes a key an earlier file set: `build: !reset null`.
+_RESET = "!reset"
+_BUILT_IMAGE = "built-image"
 # owner/repo plus an optional path inside it (a composite action or a reusable
 # workflow), then the full lowercase commit SHA. A validator: .fullmatch.
 _ACTION_PIN_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}")
@@ -581,14 +593,27 @@ def _section_line(kind: str, line: str) -> tuple[str, str] | None:
     return (_UNCLASSIFIED, line.strip()) if named else None
 
 
+def _built_image(keys: dict[str, tuple[int, str]]) -> Iterator[tuple[int, str, str, None]]:
+    """A compose service's own keys ({key: (line, value)}): its image, when it has
+    `build:` (not `build: !reset`) beside `image:` and no `pull_policy: build`."""
+    built = _BUILD in keys and not keys[_BUILD][1].startswith(_RESET)
+    if built and _IMAGE in keys and keys.get(_PULL_POLICY, (0, ""))[1] != _BUILD:
+        lineno, value = keys[_IMAGE]
+        yield lineno, _BUILT_IMAGE, value, None
+
+
 def yaml_references(text: str, compose: bool = False) -> Iterator[tuple[int, str, str, str | None]]:
     """Every live `uses:`, `image:`, `container:` and `dockerfile:` value in a YAML text,
     and, in a compose file (*compose*), every path its `include:` and `extends:` name.
 
     Yields (lineno, kind, value, comment): kind "uses", "image", "container" (its
     scalar form), "dockerfile", "include" or "extends-file" with the _clean_value'd
-    value and the stripped trailing comment, or None; or kind "unclassified" with the
-    stripped line for a line this reader cannot read:
+    value and the stripped trailing comment, or None; kind "built-image", also in a
+    compose file only, with the image of a service whose own block holds `build:` and
+    `image:` but no `pull_policy` of value `build`, at the `image:` line and yielded
+    when the service ends (keys reaching it through `extends:`, a `<<:` merge or
+    another file are not followed); or kind "unclassified" with the stripped line for
+    a line this reader cannot read:
 
     - a pin key (_YAML_PIN_KEY_RE) in any shape but `key: value` on one line, and any
       `dockerfile_inline:`, BUILDKIT_SYNTAX or additional_contexts line;
@@ -624,6 +649,8 @@ def yaml_references(text: str, compose: bool = False) -> Iterator[tuple[int, str
     scalar: _ScanState | None = None  # a quoted scalar or flow collection still open
     span: tuple[int, str] | None = None  # the line that opened a multi-line flow sequence, if still clean
     span_unread = False  # whether that sequence holds anything but scalars
+    keys: dict[str, tuple[int, str]] = {}  # a compose service's build, image and pull_policy
+    key_column: int | None = None  # the indent of that service's own keys
     for lineno, line in enumerate(_YAML_LINE_BREAK_RE.split(text.removeprefix("\ufeff")), start=1):
         if _YAML_FOREIGN_BREAK_RE.search(line) is not None:
             yield lineno, _UNCLASSIFIED, line.strip(), None
@@ -660,6 +687,13 @@ def yaml_references(text: str, compose: bool = False) -> Iterator[tuple[int, str
             deeper = indent > column
             unread |= deeper if shape == _SCALAR else not (deeper and _YAML_MAPPING_KEY_RE.fullmatch(line))
             expect = None
+        if child is not None and indent <= child:  # the previous service ends
+            yield from _built_image(keys)
+            keys, key_column = {}, None
+        elif child is not None and compose:
+            key_column = indent if key_column is None else key_column
+            if indent == key_column and (key := _YAML_BUILD_PULL_RE.fullmatch(line)) is not None:
+                keys[key.group(2)] = lineno, _inline_value(key.group(3))
         if services is not None and indent <= services:
             services = child = None
         if section is not None and not (indent > section[1] or (indent == section[1] and stripped.startswith("- "))):
@@ -716,6 +750,7 @@ def yaml_references(text: str, compose: bool = False) -> Iterator[tuple[int, str
         yield lineno, kind, value, comment
         if kind != _UNCLASSIFIED and block is None:
             expect = (_SCALAR, column)
+    yield from _built_image(keys)
     if span is not None:
         yield span[0], _UNCLASSIFIED, span[1], None
 
@@ -825,6 +860,14 @@ def _yaml_messages(
             message = _local_action_message(value, listed) if local else _action_message(value, comment, first_party)
         elif kind in (_DOCKERFILE, _INCLUDE, _EXTENDS_FILE):
             message = _named_file_message(kind, path, value, listed)
+        elif kind == _BUILT_IMAGE:
+            message = (
+                f"image {value!r} is first-party and built by this service, which has no "
+                "'pull_policy: build': compose may otherwise take that name from the registry instead "
+                "of building it; write 'pull_policy: build' in the service itself (extends: and merge "
+                "keys are not followed), or, where the image is meant to be pulled, move build: to "
+                "another compose file"
+            ) if _is_first_party(value.removeprefix(_DOCKER_PREFIX), first_party) else None
         elif kind == _IMAGE and action and _URL_MARK not in value and is_dockerfile(value):
             message = _named_file_message(_IMAGE, path, value, listed)  # a Docker container action's Dockerfile
         else:
@@ -874,8 +917,8 @@ def load_pins(toml_path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
     Raises ValueError, naming devkit.toml, on invalid TOML, an unknown key under
     [pins], a value that is not a list, a first-party entry that is not a lowercase
-    image name without tag or digest, and an extra entry that is not a relative
-    `.yml`/`.yaml` pattern inside $PROJECT_ROOT.
+    image name without tag or digest or that names only a registry host, and an extra
+    entry that is not a relative `.yml`/`.yaml` pattern inside $PROJECT_ROOT.
     """
     if not toml_path.is_file():
         return (), ()
@@ -899,6 +942,12 @@ def load_pins(toml_path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
             raise ValueError(
                 f"{toml_path.name}: [pins] first-party entry {entry!r} is not a lowercase image "
                 "namespace without tag or digest, e.g. \"registry.example/team\""
+            )
+        host = familiar_repository(entry)
+        if "/" not in host and _is_registry_host(host):
+            raise ValueError(
+                f"{toml_path.name}: [pins] first-party entry {entry!r} is only a registry host, not a "
+                f'namespace of the project\'s; name one on it, e.g. "{host}/team"'
             )
     for entry in extra:
         if not (

@@ -20,6 +20,7 @@ NOT_EXACT = "where an exact '# vX.Y.Z' is required"
 UNREAD = "is in a shape this check cannot read"
 URL = "is an absolute URL"
 UNPARSED = "does not parse as"
+BUILT = "is first-party and built by this service"
 
 
 def steps(*lines: str) -> dict[str, str]:
@@ -833,6 +834,52 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
         NS,
         (f"ci.yml:8: live line '? uses' {UNREAD}",),
         1,
+    ),
+    (
+        "build: beside an unpinned image outside first-party gets no second violation",
+        {"compose.yaml": "services:\n  app:\n    build: .\n    image: postgres:18\n"},
+        NS,
+        (f"compose.yaml:4: image reference 'postgres:18' {UNPINNED}",),
+        1,
+    ),
+    (
+        "each compose service is judged on its own build:, image: and pull_policy:, in every document",
+        {
+            "compose.yaml": (
+                "services:\n"
+                "  a:\n"
+                "    build: .\n"
+                f"    image: {NS[0]}/a\n"
+                "\n"
+                "  b: # second\n"
+                f"    image: {NS[0]}/b\n"
+                "    pull_policy: build\n"
+                "    build: .\n"
+                "  c:\n"
+                f"    image: {NS[0]}/c\n"
+                "  d: &d\n"
+                "    build: .\n"
+                f"    image: {NS[0]}/d\n"
+                "volumes:\n"
+                "  v:\n"
+                "    build: .\n"
+                "x-e:\n"
+                f"  image: {NS[0]}/e\n"
+                "  build: .\n"
+                "---\n"
+                "services:\n"
+                "  f:\n"
+                "    build: .\n"
+                f"    image: {NS[0]}/f\n"
+            )
+        },
+        NS,
+        (
+            f"compose.yaml:4: image '{NS[0]}/a' {BUILT}",
+            f"compose.yaml:14: image '{NS[0]}/d' {BUILT}",
+            f"compose.yaml:25: image '{NS[0]}/f' {BUILT}",
+        ),
+        3,
     ),
     (
         "a lone backslash at the end of a Dockerfile leaves an empty logical line, which fails",

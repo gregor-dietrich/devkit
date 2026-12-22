@@ -203,8 +203,12 @@ include .devkit/make/java-maven.mk
   knows only the old key refuses a tag signed only by the new one. Limits: a
   checkout cached by an older `devkitw` is not re-checked; a project's copy
   of `devkitw` predating the signature check accepts any tag on `main`, and
-  one predating the `main` check accepts any tagged commit; a signature does
-  not stop a tag's deletion; the tools `devkitw` runs (`git`, `ssh-keygen`,
+  one predating the `main` check accepts any tagged commit; a project's copy at
+  a higher revision than the pinned one's passes `lint-devkitw` whatever else it
+  holds, the release key it trusts included, because a project pinned back to an
+  older release keeps its newer wrapper and devkit's own tree runs ahead of its
+  pin, so only the project's review guards against an edited copy; a signature
+  does not stop a tag's deletion; the tools `devkitw` runs (`git`, `ssh-keygen`,
   `timeout`, `sed`, `grep`, `head`, `tail`, `cut`, …) come from `PATH`; the
   user's own ssh command runs against the host `devkit.toml` names; and a pin
   chosen to evade `lint-devkitw` brings its own gates, so only the wrapper's own
@@ -754,8 +758,9 @@ changes instead.
 - `lint-devkitw` passes when the project's `devkitw` is byte-identical to
   `$DEVKIT/devkitw`, or its `# devkitw revision` line names a greater
   number (a project pinned back to an older release keeps its newer
-  wrapper). Otherwise it fails with one `ERROR` line whose remedy is
-  `cp .devkit/devkitw devkitw`, the wrapper the project's own has just
+  wrapper), whatever else that copy holds: an accepted limit, see
+  [`devkitw`](#devkitw). Otherwise it fails with one `ERROR` line whose remedy
+  is `cp .devkit/devkitw devkitw`, the wrapper the project's own has just
   verified. A copy without the line is revision 0. It reads both files as
   data and runs neither. Like every gate it is the pinned commit's own: it
   makes an honest bump deliver the wrapper, and cannot hold against a pin
@@ -818,17 +823,31 @@ changes instead.
     continuation splits; a `COPY --from=` value holding a `\`; and any
     other `from=` build source, such as a `RUN --mount`'s `from=`.
 - A `first-party` entry is a lowercase image name without tag or digest,
-  and a prefix: every image under `<entry>/` is exempt, so a registry
-  host alone (`ghcr.io`) exempts every image on it. Name the images the
-  project builds itself (compose `build:` beside `image:`) under a
-  declared, host-qualified namespace, with `pull_policy: build`, so that
-  name is never pulled from a registry.
+  and a prefix: every image under `<entry>/` is exempt. It names a
+  namespace (`acme`, `ghcr.io/team`), never a registry host alone:
+  `ghcr.io`, or `docker.io/ghcr.io`, which is read as `ghcr.io`, would
+  exempt every image on that registry, anyone's included. Name the images
+  the project builds itself under a declared, host-qualified namespace.
+- A compose service with `build:` and a first-party `image:` carries
+  `pull_policy: build`, or `lint-pins` fails: without any `pull_policy`,
+  `docker compose create` and `docker compose pull` take the image from the
+  registry when the name exists there, instead of building it (measured
+  with Docker Compose v5.8.1). With it, `docker compose pull` fetches
+  nothing and `docker stack` rejects the file, so where the image is meant
+  to be pulled, move `build:` to another compose file instead. Only keys
+  written in the service itself count, and `build: !reset` is no `build:`.
+  A `build:`, `image:` or `pull_policy:` that reaches it through
+  `extends:`, a merge key (`<<:`) or another compose file is not followed:
+  such a split is not checked, and a service with its own `build:` and
+  first-party `image:` needs its own `pull_policy: build` even where a
+  merge would supply it.
 - It stops with one `ERROR` line when `devkit.toml` is not valid TOML,
   `pins` is not a table, `[pins]` holds another key, `first-party` is not
-  a list or holds an entry that is not such a name, `extra` is not a list
-  or holds an entry that is not such a pattern, and when git cannot list
-  `$PROJECT_ROOT` (not a work tree, such as an unpacked source archive,
-  or one git refuses for dubious ownership). An `extra` entry that is not
+  a list or holds an entry that is not such a name or is only a registry
+  host, `extra` is not a list or holds an entry that is not such a
+  pattern, and when git cannot list `$PROJECT_ROOT` (not a work tree, such
+  as an unpacked source archive, or one git refuses for dubious
+  ownership). An `extra` entry that is not
   a string, is absolute, has a `..` component, holds a NUL or does not
   end in `.yml` or `.yaml` is not such a pattern; one that matches no
   file stops it too, so a typo cannot drop the files it meant. A file it

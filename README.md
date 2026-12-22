@@ -603,6 +603,19 @@ bump:
   lint-repo test`. With a Vaadin frontend it also runs `make install`, whose pin
   check reads the files before a test can rewrite them.
 
+`lint-pins` is stricter about `[pins] first-party` in `devkit.toml`. With the
+bump, `make lint` and `make lint-repo` fail until both steps are done:
+
+- Replace an entry that is only a registry host (`ghcr.io`, `localhost`,
+  `docker.io/ghcr.io`) by the namespaces the project publishes under there
+  (`ghcr.io/team`).
+- Write `pull_policy: build` in each compose service that has `build:` and a
+  first-party `image:`. Without it, compose may take the image from the
+  registry instead of building it. Where the image is meant to be pulled, by a
+  server's `docker compose pull` or `docker stack deploy`, move `build:` to
+  another compose file instead: with `pull_policy: build` the first fetches
+  nothing and the second rejects the file.
+
 ### Upgrading from v0.14.x
 
 `devkitw` is now revision 6. Copy it with the bump

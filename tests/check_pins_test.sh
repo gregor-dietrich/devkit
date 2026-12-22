@@ -386,6 +386,19 @@ project devkit.toml "pins = 1"
 expect "pins that is not a table fails" 1 "ERROR: devkit.toml: pins must be the table [pins]"
 project devkit.toml "[pins]" "first-party = [1]"
 expect "a first-party entry that is not a string fails" 1 "ERROR: devkit.toml: [pins] first-party entry 1"
+for spec in ghcr.io=ghcr.io localhost=localhost docker.io=docker.io index.docker.io=index.docker.io \
+  docker.io/ghcr.io=ghcr.io library/ghcr.io=ghcr.io; do
+  entry=${spec%=*} host=${spec#*=}
+  project devkit.toml "[pins]" "first-party = [\"$entry\"]"
+  expect "a first-party entry $entry, only a registry host, fails" 1 \
+    "ERROR: devkit.toml: [pins] first-party entry '$entry' is only a registry host" "\"$host/team\""
+done
+project devkit.toml "[pins]" 'first-party = ["localhost:5000"]'
+expect "a first-party registry host with a port fails" 1 "ERROR: devkit.toml: [pins] first-party entry 'localhost:5000'"
+for entry in acme docker.io/acme ghcr.io/me localhost/me; do
+  project devkit.toml "[pins]" "first-party = [\"$entry\"]"
+  expect "a first-party namespace $entry passes" 0 "0 compose files"
+done
 project devkit.toml "[pins"
 expect "an invalid devkit.toml fails" 1 "ERROR: cannot read devkit.toml"
 project devkit.toml "[pins]" 'extra = "docs/*.yml"'
@@ -396,6 +409,83 @@ for entry in '"docs/*.md"' '"/docs/*.yml"' '"../x.yml"' '"docs/../x.yml"' '"docs
 done
 project devkit.toml "[pins]" 'extra = ["docs/*.yml"]'
 expect "an extra entry matching no file fails" 1 "ERROR: devkit.toml: [pins] extra entry 'docs/*.yml' matches no file"
+
+# A compose service that builds a first-party image needs pull_policy: build.
+built="is first-party and built by this service, which has no 'pull_policy: build'"
+# service LINE...: a fresh repo, acme first-party, whose compose.yaml has one
+# service "app" holding LINE... (from line 3)
+service() {
+  local lines=() line
+  for line in "$@"; do lines+=("    $line"); done
+  project compose.yaml "services:" "  app:" "${lines[@]}"
+  put devkit.toml '[pins]' 'first-party = ["acme"]'
+}
+# passes LABEL: the check passes and reads one compose file
+passes() { expect "$1" 0 "1 compose file,"; }
+
+service "build: ." "image: acme/app"
+expect "build: beside a first-party image: without pull_policy fails" 1 \
+  "compose.yaml:4: image 'acme/app' $built" "may otherwise take that name from the registry" "in the service itself"
+service "image: acme/app" "build: ."
+expect "image: before build: fails too" 1 "compose.yaml:3: image 'acme/app' $built"
+# shellcheck disable=SC2016 # a literal compose interpolation
+service "build: ." 'image: "acme/app:${TAG:-1}" # ours'
+# shellcheck disable=SC2016 # a literal compose interpolation
+expect "a quoted image with a variable tag fails" 1 'compose.yaml:4: image '"'"'acme/app:${TAG:-1}'"'"
+for build in "build: {context: .}" "build: &b ." "build: # ours" '"build": .' "'build': ." "build : ." "&k build: ."; do
+  service "image: acme/app" "$build"
+  expect "build spelled $build counts" 1 "compose.yaml:3: image 'acme/app' $built"
+done
+service "build:" "  context: ." "  args:" "    - A=1" "image: acme/app"
+expect "a nested build: mapping with args: counts" 1 "compose.yaml:7: image 'acme/app' $built"
+service "build: &b" "  context: ." "image: acme/app"
+expect "an anchored build: mapping counts" 1 "compose.yaml:5: image 'acme/app' $built"
+for policy in "pull_policy: build" 'pull_policy: "build"' "pull_policy: 'build' # ours" '"pull_policy": build'; do
+  service "build: ." "image: acme/app" "$policy"
+  passes "$policy passes"
+  service "image: acme/app" "$policy" "build: ."
+  passes "$policy before image: and build: passes"
+done
+# shellcheck disable=SC2016 # a literal compose interpolation
+for policy in "pull_policy: missing" "pull_policy: always" "pull_policy: never" 'pull_policy: ${P:-build}' \
+  "pull_policy:"; do
+  service "build: ." "image: acme/app" "$policy"
+  expect "$policy is not build" 1 "compose.yaml:4: image 'acme/app' $built"
+done
+service "build: ." "image: acme/app" "x-a:" "  pull_policy: build"
+expect "a pull_policy nested under another key is not the service's" 1 "compose.yaml:4: image 'acme/app' $built"
+service "image: acme/app" "x-a:" "  build: ."
+passes "a build: nested under another key is not the service's"
+service "image: acme/app"
+passes "a first-party image: without build: passes"
+service "build: ."
+passes "build: without image: passes"
+service "build: ." "image: postgres:18$digest"
+passes "build: beside a pinned image outside first-party passes"
+for reset in "build: !reset null" "build: !reset"; do
+  service "image: acme/app" "$reset"
+  passes "$reset, which removes an earlier file's build:, passes"
+done
+service "extends:" "  service: base" "image: acme/app"
+passes "a build: reaching the service through extends: is not followed"
+service "<<: *base" "image: acme/app"
+passes "a build: reaching the service through a merge key is not followed"
+service "<<: *policy" "build: ." "image: acme/app"
+expect "a pull_policy from a merge key does not count" 1 "compose.yaml:5: image 'acme/app' $built"
+service "build: ." "command: |" "  pull_policy: build" "entrypoint: [" '  "a",' "]" "extends:" "  service: base" \
+  "image: acme/app"
+expect "a block scalar, a flow sequence and extends: between the keys do not hide them" 1 \
+  "compose.yaml:11: image 'acme/app' $built"
+project compose.yaml "services:" "    app:" "        ports:" "        - 80:80" "        build: ." "        image: acme/app"
+put devkit.toml '[pins]' 'first-party = ["acme"]'
+expect "a service's keys are found at the file's own indent, a list at the key's column beside them" 1 \
+  "compose.yaml:6: image 'acme/app' $built"
+project compose.yaml "services:" "  a:" "    build: ." "    image: acme/a" "  b:" "    pull_policy: build"
+put devkit.toml '[pins]' 'first-party = ["acme"]'
+expect "the next service's pull_policy does not count" 1 "compose.yaml:4: image 'acme/a' $built"
+project .gitea/workflows/ci.yml "jobs:" "  a:" "    services:" "      db:" "        build: ." "        image: acme/db"
+put devkit.toml '[pins]' 'first-party = ["acme"]'
+expect "a workflow's services are not compose services" 0 "1 workflow,"
 
 # The table of reference shapes, over the pure check.
 PYTHONPATH=$root/scripts python3 "$root/tests/check_pins_corpus.py" || fails=$((fails + 1))
