@@ -44,7 +44,8 @@
 #          tests/vaadin_pnpm_version_test.sh,
 #          tests/vaadin_dev_keys_test.sh, tests/jboss_sinks_current_test.sh,
 #          tests/gate_properties_current_test.sh,
-#          tests/gate_properties_classified_test.sh, tests/sealed_dir_test.sh,
+#          tests/gate_properties_classified_test.sh, tests/pmd_rules_test.sh,
+#          tests/sealed_dir_test.sh,
 #          tests/fetch_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
@@ -286,8 +287,13 @@
 #          failsafe's forkCount=0 with the JUnit parameters to fail make test
 #          on an integration test; SpotBugs'
 #          effort and threshold among the thresholds that leave its break
-#          failing; a SpotBugs break that only effort Default and Max report
-#          (NP_NULL_ON_SOME_PATH) to fail make lint still with
+#          failing; a source PMD cannot process (a pattern switch above a
+#          targetJdk its module names) to fail make lint still with
+#          -Dpmd.skipPmdError=true, in MAVEN_ARGS, .mvn/maven.config and the
+#          pom, and to pass with a warning where the module's own
+#          maven-pmd-plugin sets <skipPmdError> to true, a PMD break in another
+#          class still failing it; a SpotBugs break that only effort Default
+#          and Max report (NP_NULL_ON_SOME_PATH) to fail make lint still with
 #          -Dspotbugs.effort=Min, in MAVEN_ARGS, .mvn/maven.config and the pom,
 #          and to pass where the module's own spotbugs-maven-plugin sets
 #          <effort> to Min; the PMD break to fail make lint still with
@@ -495,8 +501,11 @@
 #          differs or that the checksums do not list. Expect every rule
 #          java/config/pmd-ruleset.xml excludes or configures to be one its
 #          category holds in the parent's PMD (from ~/.m2, its SHA-256
-#          verified) and does not deprecate, and that check to reject a
-#          deprecated exclude and a deprecated reference. Expect
+#          verified) and does not deprecate, and tests/pmd_rules.txt to be the
+#          rules it leaves on there (tests/pmd_rules.py), and that check to
+#          reject a deprecated exclude and a deprecated reference, a copy of
+#          the list with a rule that left and one without a rule that joined,
+#          naming it. Expect
 #          vaadin.node.version in java/vaadin/pom.xml to be the
 #          FrontendTools.DEFAULT_NODE_VERSION that javap reads from the
 #          flow-build-tools shaded jar the committed checksums list (in ~/.m2
@@ -930,6 +939,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "jboss_sinks_current tests" "$root/tests/jboss_sinks_current_test.sh"
   check "gate_properties_current tests" "$root/tests/gate_properties_current_test.sh"
   check "gate_properties_classified tests" "$root/tests/gate_properties_classified_test.sh"
+  check "pmd_rules tests" "$root/tests/pmd_rules_test.sh"
   check "tests/gate_properties_classified.txt classifies every row of tests/gate_properties.txt" \
     python3 -I -B "$root/tests/gate_properties_classified.py" "$root/tests/gate_properties.txt" \
     "$root/tests/gate_properties_classified.txt" "$root/tests/run.sh" "$root/docs/contract.md"
@@ -3422,6 +3432,33 @@ JAVA
     make_says pass "$opt" lint
 }
 
+# pmd_error_copy DIR PMD_CONFIG: a monolith copy in DIR whose Greeter switches on a pattern, which javac compiles at
+# the module's release and PMD cannot parse at the targetJdk of 17 that the module's own maven-pmd-plugin
+# <configuration> names; PMD_CONFIG joins that configuration.
+pmd_error_copy() {
+  edited "$1" src/main/java/devkit/fixture/Greeter.java 's/^}$/\n    \/** Describes {@code value} by its type. *\/\n    public String describe(final Object value) {\n        return switch (value) {\n            case Integer number -> "number " + number;\n            default -> "other";\n        };\n    }\n}/' &&
+    unused_accepted "$1" 'devkit.fixture.Greeter#describe(java.lang.Object)' &&
+    sed_into "$1/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-pmd-plugin</artifactId><configuration><targetJdk>17</targetJdk>$2</configuration></plugin></plugins></build>\n&|"
+}
+
+# pmd_error_fails: a source PMD cannot process fails make lint, saying so, also under -Dpmd.skipPmdError=true across
+# routes (the parent pins it false).
+pmd_error_fails() {
+  local dir=$work/pmd-error
+  pmd_error_copy "$dir" '' &&
+    route_fails "$dir" lint "Found 1 PMD processing error" -Dpmd.skipPmdError=true
+}
+
+# pmd_error_control: the same source passes make lint with a warning in a module whose own <skipPmdError> is true, so it
+# is PMD's processing error alone that fails pmd_error_fails, and PMD still judges the module's other files.
+pmd_error_control() {
+  local dir=$work/pmd-error-skipped
+  pmd_error_copy "$dir" '<skipPmdError>true</skipPmdError>' && make_says pass "$dir" lint "1 PMD processing error" &&
+    sed "s/class Greeter/class Lossy/; $(catch_without_cause)" \
+      "$root/tests/fixtures/java-monolith/src/main/java/devkit/fixture/Greeter.java" >"$dir/src/main/java/devkit/fixture/Lossy.java" &&
+    make_says fail "$dir" lint "Rule:PreserveStackTrace"
+}
+
 # pmd_cache_forge: generate a real PMD 7 cache for a copy with PreserveStackTrace, rewrite its entries to 0
 # violations (valid header + matching file checksum), prove the forged cache silences PMD under an opt-out
 # configuration, and verify -Dpmd.analysisCache=true -Dpmd.analysisCacheLocation=<forged> fails make lint across routes.
@@ -4567,6 +4604,10 @@ negatives() {
   MAVEN_ARGS="-Dpmd.failurePriority=1 -Dpmd.maxAllowedViolations=99 -Dpmd.excludeFromFailureFile=$w/pmd-exclude.properties -DminimumPriority=1 -Dpmd.suppressMarker=XYZZY -Dpmd.failOnViolation=false" \
     check "java-monolith: PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it, nor does -Dpmd.failOnViolation=false, which fails make lint" \
     make_says fail "$work/negative-pmd-marker" lint "Rule:PreserveStackTrace"
+  check "java-monolith: -Dpmd.skipPmdError=true does not let a file PMD cannot process pass, which fails make lint across routes" \
+    pmd_error_fails
+  check "java-monolith: control: a module's own maven-pmd-plugin <skipPmdError> of true passes make lint over a file PMD cannot process, with a warning, and a PMD break in another class still fails it" \
+    pmd_error_control
   MAVEN_ARGS="-Dpmd.maxAllowedViolations=99 -Dpmd.excludeFromFailureFile=$w/cpd-exclude.properties -Dcpd.failOnViolation=false" \
     check "java-monolith: CPD's maxAllowedViolations, excludeFromFailureFile and failOnViolation do not weaken it, which fails make lint" \
     make_says fail "$work/negative-cpd" lint "CPD Failure: Found"
@@ -5703,39 +5744,36 @@ quarkus_test_covered() {
     grep -qx '[^,]*,devkit\.fixture\.api,Greeting,0,[1-9][0-9]*,0,[1-9][0-9]*,0,[1-9][0-9]*,.*' "$api/target/site/jacoco/jacoco.csv"
 }
 
-# pmd_names_live FILE: every rule the PMD ruleset FILE excludes or configures is one that its category holds, not
-# deprecated, in the parent's PMD, read from the pmd-java jar in ~/.m2 once its SHA-256 matched the committed checksums.
-# PMD itself runs a renamed rule whose exclude kept the old name; its warning says so for some of them only, and make
-# lint does not show it.
-pmd_names_live() {
-  local version
-  version=$(parent_property pmd.version)
-  [[ -n $version ]] || { echo "pmd_names_live: the parent sets no pmd.version" >&2; return 1; }
-  python3 -I -X pycache_prefix="$work/pycache" -c 'import io, sys, xml.etree.ElementTree as ET, zipfile
-from pathlib import Path
-sys.path.insert(0, sys.argv[5])
-from vaadin_node_version import listed, verified
-ns = {"p": "http://pmd.sourceforge.net/ruleset/2.0.0"}
-checksums = Path(sys.argv[3])
-rel = "net/sourceforge/pmd/pmd-java/{0}/pmd-java-{0}.jar".format(sys.argv[4])
-jar = zipfile.ZipFile(io.BytesIO(verified(listed(checksums), rel, Path(sys.argv[2]), checksums)))
-live = lambda category: {r.get("name") for r in ET.fromstring(jar.read(category)).iterfind("p:rule", ns) if r.get("deprecated") != "true"}
-rules = ET.parse(sys.argv[1]).getroot().findall("p:rule", ns)
-named = {(r.get("ref"), e.get("name")) for r in rules for e in r.iterfind("p:exclude", ns)}
-named or sys.exit(f"{sys.argv[1]} excludes nothing (namespace or structure changed?)")
-named |= {tuple(r.get("ref").rsplit("/", 1)) for r in rules if not r.get("ref").endswith(".xml")}
-stale = sorted(f"{category}/{name}" for category, name in named if name not in live(category))
-sys.exit(f"{sys.argv[1]} names rules PMD {sys.argv[4]} lacks or deprecates: {stale}") if stale else None' \
-    "$1" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256" "$version" "$root/tests"
+# pmd_rules RULESET LIST: every rule the PMD ruleset RULESET excludes or configures is one that its category holds, not
+# deprecated, in the parent's PMD, and LIST is the rules RULESET leaves on (tests/pmd_rules.py, with the pmd-java jar in
+# ~/.m2, whose SHA-256 it matches against the committed checksums).
+pmd_rules() {
+  python3 -I -X pycache_prefix="$work/pycache" "$root/tests/pmd_rules.py" "$1" \
+    "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository" "$root/java/parent/pom.xml" "$2"
 }
 
-# pmd_names_stale: pmd_names_live rejects a copy of the shipped ruleset that excludes one rule under its deprecated name
+# pmd_rules_current [FILE]: FILE (default tests/pmd_rules.txt) is the rules the shipped ruleset leaves on.
+pmd_rules_current() { pmd_rules "$root/java/config/pmd-ruleset.xml" "${1:-$root/tests/pmd_rules.txt}"; }
+
+# pmd_rules_reject SED MARK NAME: pmd_rules_current fails on a copy of the list run through SED (which must change it),
+# printing NAME after MARK (- left, + joined) and the regeneration command.
+pmd_rules_reject() {
+  local file=$root/tests/pmd_rules.txt copy=$work/pmd-rules-stale.txt out
+  sed "$1" "$file" >"$copy" && ! cmp -s "$copy" "$file" || return
+  if out=$(pmd_rules_current "$copy" 2>&1); then
+    echo "pmd_rules_current passed on a changed list"
+    return 1
+  fi
+  [[ $out == *"regenerate it with:"* && $out == *$'\n'"  $2 $3"$'\n'* ]] || { printf '%s\n' "$out"; return 1; }
+}
+
+# pmd_names_stale: pmd_rules rejects a copy of the shipped ruleset that excludes one rule under its deprecated name
 # and configures another under its old category, naming both.
 pmd_names_stale() {
   local copy=$work/pmd-names-stale.xml out
   sed 's|"JUnitJupiterTestShouldBePackagePrivate"|"JUnit5TestShouldBePackagePrivate"|
     s|errorprone.xml/AvoidCatchingGenericException|design.xml/AvoidCatchingGenericException|' "$root/java/config/pmd-ruleset.xml" >"$copy" &&
-    ! out=$(pmd_names_live "$copy" 2>&1) &&
+    ! out=$(pmd_rules "$copy" "$root/tests/pmd_rules.txt" 2>&1) &&
     [[ $out == *"deprecates: ['category/java/bestpractices.xml/JUnit5TestShouldBePackagePrivate', 'category/java/design.xml/AvoidCatchingGenericException']"* ]]
 }
 
@@ -6616,10 +6654,14 @@ java_part() {
     spotbugs_exclusions_reject unlisted
   check "parent: the SpotBugs exclusions check refuses a listed pom missing from the local repository, naming it" \
     spotbugs_exclusions_reject missing
-  check "pmd-ruleset.xml: every rule it excludes or configures is one the parent's PMD holds and does not deprecate" \
-    pmd_names_live "$root/java/config/pmd-ruleset.xml"
-  check "pmd-ruleset.xml: the rule name check rejects a deprecated exclude and a deprecated reference, naming both" \
+  check "pmd-ruleset.xml: every rule it excludes or configures is one the parent's PMD holds and does not deprecate, and tests/pmd_rules.txt is the rules it leaves on" \
+    pmd_rules_current
+  check "pmd-ruleset.xml: the active rules check rejects a deprecated exclude and a deprecated reference, naming both" \
     pmd_names_stale
+  check "pmd-ruleset.xml: the active rules check rejects a list with a rule that left, naming it" \
+    pmd_rules_reject '1i security/GoneRule' - security/GoneRule
+  check "pmd-ruleset.xml: the active rules check rejects a list without a rule that joined, naming it" \
+    pmd_rules_reject '\|^bestpractices/UnusedPrivateField$|d' + bestpractices/UnusedPrivateField
   check "parent: the committed checksums list the artifacts of the formatter version Spotless runs, whose lockfile spotless-lib-extra embeds" \
     python3 -I "$root/scripts/java/formatter_lockfile.py" "$root/java/parent/pom.xml" "$HOME/.m2/repository" "$root/java/checksums/checksums.sha256"
   check "vaadin parent: vaadin.node.version is the pinned Vaadin's FrontendTools.DEFAULT_NODE_VERSION" \

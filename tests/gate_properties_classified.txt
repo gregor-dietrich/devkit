@@ -284,7 +284,7 @@ maven-pmd-plugin	pmd.renderViolationsByPriority	renderViolationsByPriority	true	
 maven-pmd-plugin	pmd.rulesetsTargetDirectory	rulesetsTargetDirectory	${project.build.directory}/pmd/rulesets	pin	case Checkstyle's output.file, SpotBugs' outputXmlFilename and PMD's rulesetsTargetDirectory pointed outside target/
 maven-pmd-plugin	pmd.showPmdLog	showPmdLog	true	inert	read redirects PMD's log into Maven's, no verdict (descriptor)
 maven-pmd-plugin	pmd.skip	skip	false	pin	case -Dpmd.skip does not silence PMD
-maven-pmd-plugin	pmd.skipPmdError	skipPmdError	true	inert	read false makes processing errors fail the build and the default true is the lenient value already in force (descriptor)
+maven-pmd-plugin	pmd.skipPmdError	skipPmdError	true	pin	case -Dpmd.skipPmdError=true does not let a file PMD cannot process pass
 maven-pmd-plugin	pmd.suppressMarker	suppressMarker		pin	case PMD's failurePriority, maxAllowedViolations, excludeFromFailureFile, minimumPriority and suppressMarker do not weaken it
 maven-pmd-plugin	pmd.typeResolution	typeResolution	true	closed	measured maven-pmd-plugin@3.28.0 2026-12-13: -Dpmd.typeResolution=false on UnitTestShouldIncludeAssert (add_assert_helper, "Rule:UnitTestShouldIncludeAssert") and PreserveStackTrace (catch_without_cause, "Rule:PreserveStackTrace"), make lint, clean, routes args+config+pom: red-break, "PMD Failure: devkit.fixture.HelperTest:8 Rule:UnitTestShouldIncludeAssert" / "devkit.fixture.Greeter:32 Rule:PreserveStackTrace"; no control shows the payload changes PMD at all
 maven-pmd-plugin	pmd.verbose	verbose	false	inert	read prints details of non-failing violations, no verdict (descriptor)

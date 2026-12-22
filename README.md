@@ -301,11 +301,17 @@ both, or an exception in `pins_forced` of `tests/run.sh`) or another class
 that class in `tests/gate_properties_classified.txt` (the shell part fails
 without it).
 
-A bump of `pmd.version` compares the rules `java/config/pmd-ruleset.xml` leaves
-on under the old and the new PMD, which nothing else does: a reference to a
-whole category silently skips a rule PMD deprecates and switches each new one
-on. A rule that dropped out gets its replacement, a new one Checkstyle already
-enforces is excluded, and the upgrade note lists the new and the renamed ones.
+A bump of `pmd.version`, or a change to the rules in
+`java/config/pmd-ruleset.xml`, can leave `tests/pmd_rules.txt`, the rules that
+ruleset leaves on, stale; the java part of `tests/run.sh` then fails and names
+the rules that left and joined. It fails first on a rule the ruleset excludes or
+configures that PMD renamed or dropped: correct that name in the ruleset. A rule
+that left gets its replacement, or its loss is accepted on purpose; a new one
+that Checkstyle already enforces is excluded. Then regenerate the list with
+`python3 -I tests/pmd_rules.py --write java/config/pmd-ruleset.xml
+java/checksums/checksums.sha256 ~/.m2/repository java/parent/pom.xml
+tests/pmd_rules.txt`; its diff is what the upgrade note lists. A rule that keeps
+its name but reports less is out of this check's reach.
 
 A bump of `nullaway.version` compares the types NullAway honours by qualified
 name under the old and the new version, which nothing else does: its default
@@ -680,6 +686,11 @@ bump, `make lint` and `make lint-repo` fail until both steps are done:
   server's `docker compose pull` or `docker stack deploy`, move `build:` to
   another compose file instead: with `pull_policy: build` the first fetches
   nothing and the second rejects the file.
+
+A Maven build that passed with a `PMD processing error` or `Failure executing
+PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set
+`<skipPmdError>true</skipPmdError>` in that module's own maven-pmd-plugin
+`<configuration>` ([contract](docs/contract.md#parent-pom)).
 
 ### Upgrading from v0.14.x
 

@@ -2517,7 +2517,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 - The gates' thresholds and selectors are literals too, so the user property
   of each of these parameters is ignored, whether set with `-D`, in
   `.mvn/maven.config` or as a project property. At plugin level, each the
-  plugin's own default, its widest setting or an empty list (except
+  plugin's own default, its widest or strictest setting or an empty list (except
   `promoteUserPropertiesToSystemProperties`, last below):
   - compiler: `failOnError` `true`, `showWarnings` `true`, `fork` `false` (a
     forked javac runs whatever `maven.compiler.executable` names, so a wrapper
@@ -2552,6 +2552,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     `aggregate` `false`, `ignoreAnnotations` `false`
     (`-Dcpd.ignoreAnnotations=true` drops annotation tokens from CPD's count,
     which turned a duplicate that annotations bring over the minimum green),
+    `skipPmdError` `false` (the plugin's default `true` passes a build although
+    PMD could not process a file, losing that file's findings with only a
+    warning. A module with a source PMD cannot process, such as one using a
+    preview feature, sets `<skipPmdError>true</skipPmdError>` in its own
+    maven-pmd-plugin `<configuration>`; that gives up PMD's findings in such a
+    file and lets later errors of PMD's in the module, a failed run included,
+    pass with a warning, so drop it once PMD reads the source),
     `rulesetsTargetDirectory`
     `${project.build.directory}/pmd/rulesets` (an absolute or `../` value could
     make modules share one directory under `-T`);

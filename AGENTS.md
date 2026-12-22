@@ -16,7 +16,7 @@ break a gate silently.
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh` and `check_versions.sh`, devkit's own `make audit`, `make maven-checksums` and `make check-versions`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, and, in `fixtures/`, the consumer fixtures and the `unused-methods` and `tool-named-annotations` corpora |
+| `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, `pmd_rules.txt`, the PMD rules the shared ruleset leaves on, and, in `fixtures/`, the consumer fixtures and the `unused-methods` and `tool-named-annotations` corpora |
 | `.gitea/` | devkit's own CI: the workflows in `workflows/`, and `apt_install.sh`, which installs the packages their jobs need |
 | `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
 
@@ -85,7 +85,10 @@ break a gate silently.
   what silences or adds a SpotBugs finding for every consumer
   (`java/config/spotbugs-baseline.xml` and
   `java/config/findsecbugs-crlf-jboss-logging.txt`), or for every Vaadin
-  module (`java/config/spotbugs-vaadin.xml`), and the parent POMs
+  module (`java/config/spotbugs-vaadin.xml`), what silences a PMD rule
+  (`java/config/pmd-ruleset.xml` and `java/config/pmd-ruleset-vaadin.xml`), what
+  fails a PMD bump that drops or adds one (`tests/pmd_rules.py` and
+  `tests/pmd_rules.txt`), and the parent POMs
   (`java/parent/pom.xml`, which applies the gates,
   `java/quarkus/pom.xml`, whose BOM import and build extension decide what
   code runs in every Quarkus build, and `java/vaadin/pom.xml`, whose BOM
@@ -103,7 +106,8 @@ break a gate silently.
   the classification of those rows and the check that holds it to the snapshot,
   the cases and the contract (`tests/gate_properties_classified.txt` and
   `tests/gate_properties_classified.py`, whose failure and line helpers
-  are `tests/vaadin_node_version.py`'s, as the snapshot check's are);
+  are `tests/vaadin_node_version.py`'s, as the snapshot check's and the PMD rule
+  check's are);
   the rules of `java/config/checkstyle.xml` that keep a consumer's code from
   silencing a gate (the annotation bans, `MatchXpath.NullAwayPackage`,
   `MatchXpath.AnnotationProcessorInMain`, the bans on the NOPMD, CPD and

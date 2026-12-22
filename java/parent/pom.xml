@@ -1065,6 +1065,11 @@
               <ruleset>${project.build.directory}/devkit/${devkit.pmd.ruleset}</ruleset>
             </rulesets>
             <failOnViolation>true</failOnViolation>
+            <!-- The plugin's own default is true, under which a file PMD cannot process leaves an
+                 <error> in target/pmd.xml and only a warning, and its findings are lost while the
+                 build passes. A module with such a source, one using a preview feature for example,
+                 sets it to true in its own <configuration> (docs/contract.md, Parent POM). -->
+            <skipPmdError>false</skipPmdError>
             <!-- Logs each failing violation, at WARN, which devkit's targets keep under -q
                  (scripts/lib/mvn_checked.sh). -->
             <printFailingErrors>true</printFailingErrors>

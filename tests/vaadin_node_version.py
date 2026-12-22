@@ -15,8 +15,7 @@ against the listing, reads DEFAULT_NODE_VERSION from its FrontendTools class wit
 unless that is vaadin.node.version. A missing property, listing, jar or constant fails it; it never
 passes without comparing the two values. It runs javap on a private copy of the bytes it verified.
 
-tests/run.sh's inline checks, tests/vaadin_pnpm_version.py, tests/vaadin_dev_keys.py,
-tests/jboss_sinks_current.py and tests/gate_properties_current.py import from this module.
+Other checks of tests/ import from this module.
 """
 
 import hashlib
@@ -74,7 +73,7 @@ def listed(checksums: Path) -> dict[str, str]:
 
 def verified(paths: dict[str, str], rel: str, repo: Path, checksums: Path) -> bytes:
     """The bytes of REPO/REL, which the listing PATHS (read from CHECKSUMS) must hold at the SHA-256 they have."""
-    rel in paths or fail(f"{checksums} does not list {rel}")
+    rel in paths or fail(f"{checksums} does not list {rel}; run make maven-checksums")
     file = repo / rel
     file.is_file() or fail(f"{file} is missing from the local repository; build a java project so Maven resolves it")
     data = file.read_bytes()
