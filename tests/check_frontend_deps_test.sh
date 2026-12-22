@@ -99,6 +99,7 @@ dev_jar_without_vaadin() {
 }
 no_toml() { rm "$proj/devkit.toml"; }
 bad_package_json() { echo '{' > "$proj/${frontend:-.}/package.json"; }
+scalar_package_json() { echo null > "$proj/${frontend:-.}/package.json"; }
 array_package_lock() { echo '[]' > "$proj/${frontend:-.}/package-lock.json"; }
 
 # A stand-in for mvn, run as the script runs Maven: from PROJECT_ROOT, with
@@ -253,6 +254,7 @@ resolve=fail expect "a minimum's error still shows when the bundle step fails" 1
 # Unreadable project files.
 project 1.2.3 1.2.3 "$pins"
 expect "an invalid package.json fails naming it" 1 "package.json is not valid JSON" bad_package_json
+expect "a package.json that is not an object fails naming it" 1 "package.json is not a JSON object" scalar_package_json
 project 1.2.3 1.2.3 "$pins"
 expect "a package-lock.json that is not an object fails naming it" 1 "package-lock.json is not a JSON object" \
   array_package_lock
@@ -342,6 +344,27 @@ pnpm_enable=true expect "a correct pnpm project passes" 0 "$passed" core_jar dev
 pnpm_project 1.2.3 1.2.3 "$pins"
 pnpm_enable=true expect "a pnpm project without a pnpm-workspace.yaml passes" 0 "$passed" core_jar dev_jar
 pnpm_enable=true expect "a pnpm project without a pnpm-lock.yaml passes" 0 "$passed" core_jar dev_jar no_pnpm_lock
+# pnpm can switch to the version these name; npx passes a devEngines list that names npm too.
+field() { # JSON: the member JSON added to package.json
+  sed "s/^{/{$1, /" "$proj/package.json" > "$proj/new.json"
+  mv "$proj/new.json" "$proj/package.json"
+}
+package_manager() { field '"packageManager": "pnpm@10.28.0"'; }
+dev_engines() { field '"devEngines": {"packageManager": [{"name": "npm"}, {"name": "pnpm", "onFail": "download"}]}'; }
+dev_engines_runtime() { field '"devEngines": {"runtime": {"name": "node"}}'; }
+pnpm_enable=true expect "a packageManager in a pnpm project's package.json fails" 1 \
+  "package.json sets packageManager, which can make pnpm run another version" core_jar dev_jar package_manager
+pnpm_project 1.2.3 1.2.3 "$pins"
+pnpm_enable=true expect "a devEngines.packageManager in a pnpm project's package.json fails" 1 \
+  "package.json sets devEngines.packageManager, which can make pnpm run another version" core_jar dev_jar dev_engines
+pnpm_project 1.2.3 1.2.3 "$pins"
+pnpm_enable=true expect "both fields in a pnpm project's package.json are named at once" 1 \
+  "package.json sets packageManager and devEngines.packageManager, which can make" core_jar dev_jar package_manager dev_engines
+pnpm_project 1.2.3 1.2.3 "$pins"
+pnpm_enable=true expect "a devEngines without a packageManager passes" 0 "$passed" core_jar dev_jar dev_engines_runtime
+project 1.2.3 1.2.3 "$pins"
+expect "a packageManager and a devEngines.packageManager in an npm project's package.json pass" 0 "$passed" \
+  core_jar dev_jar package_manager dev_engines
 pnpm_project 1.2.3 1.2.3 "$pins" "$ws_ok"
 printf 'minimumReleaseAge: 1440\nonlyBuiltDependencies:\n  - esbuild\nlist:\n- x\n' >> "$pws"
 pnpm_enable=true expect "a user's sections and list items in pnpm-workspace.yaml pass" 0 "$passed" core_jar dev_jar

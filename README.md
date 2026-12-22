@@ -97,7 +97,10 @@ written against it. In short, a project:
    namespaces it publishes itself in `[pins] first-party` and further YAML
    files `lint-pins` reads as workflows in `[pins] extra`;
 3. adds `/.devkit` to `.gitignore` (a uv project also `/.venv`; a Maven
-   project that keeps its NVD key in `.env.build` also `/.env.build`);
+   project also the directories `make clean` is to remove: `/logs/` (in a
+   multi-module project `/<module>/logs/`), `node_modules/` and
+   `**/src/main/frontend/generated/`, and, when it keeps its NVD key in
+   `.env.build`, `/.env.build`);
 4. shapes its `Makefile` as the contract shows: profile variables,
    `DEVKIT := $(shell ./devkitw path)` and its empty-result guard,
    `include .devkit/make/common.mk` and one language file,
@@ -603,6 +606,20 @@ bump:
   needs `make lint`, and `make lint test` runs these checks twice: use `make
   lint-repo test`. With a Vaadin frontend it also runs `make install`, whose pin
   check reads the files before a test can rewrite them.
+
+In a Maven project, `make clean` now removes `logs`, `node_modules` and
+`src/main/frontend/generated` only when git ignores the directory, not just the
+files in it, and tracks nothing in it. It names each one it leaves. Add those
+that hold only build output to `.gitignore`, with the patterns of step 3 in
+[Adopting devkit](#adopting-devkit); one that holds a tracked file, such as a
+`logs/.gitkeep`, stays until that file goes. Outside a git work tree it leaves
+all of them.
+
+When the project uses pnpm, the frontend pin check now fails on a
+`packageManager` and on a `devEngines.packageManager` in the frontend's
+`package.json`: remove it, since it can make pnpm run another version than the
+one Vaadin runs. A CI step that took pnpm's version from it then names the
+version itself.
 
 `lint-pins` is stricter about `[pins] first-party` in `devkit.toml`. With the
 bump, `make lint` and `make lint-repo` fail until both steps are done:

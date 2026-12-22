@@ -923,9 +923,18 @@ def main() -> None:
     lock: Optional[str] = None
     project_locked: Dict[str, Set[str]] = {}
     try:
-        pkg_json: Dict[str, Any] = load_json(pkg_json_path)
+        pkg_json = load_json(pkg_json_path)
+        if not isinstance(pkg_json, dict):
+            raise ValueError(f"{pkg_json_path} is not a JSON object.")
         files["package.json"] = collect_pkg_json(pkg_json, guarded, {})
         if pnpm:
+            fields = {"packageManager": pkg_json, "devEngines.packageManager": pkg_json.get("devEngines")}
+            present = [name for name, holder in fields.items() if isinstance(holder, dict) and "packageManager" in holder]
+            if present:
+                raise ValueError(
+                    f"{pkg_json_path} sets {' and '.join(present)}, which can make pnpm run another version than the "
+                    "one Vaadin runs, without a message; remove it."
+                )
             above = None if workspace_path.is_file() else workspace_above()
             if above is not None:
                 raise ValueError(

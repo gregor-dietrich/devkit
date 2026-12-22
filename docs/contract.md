@@ -22,7 +22,7 @@ devkit is written against this page; change it here first.
 | `pyproject.toml` | uv: the package, or a virtual workspace root (no `[project]` table) whose members are the packages; its `dev` dependency group lists ruff, pytest, pytest-cov, vulture, pip-audit and uv, and `[tool.vulture]` sets `paths` (see uv projects) |
 | `.python-version` | uv: the CPython version, `major.minor` or `major.minor.patch`, 3.11 or later |
 | `uv.lock` | uv: committed; `make install` syncs `.venv` from it and never rewrites it |
-| `.gitignore` entry `/.devkit` | The link `devkitw` creates; a uv project also ignores `/.venv`, and a Maven project that keeps its NVD key in `.env.build` ignores that file (see Scripts) |
+| `.gitignore` entry `/.devkit` | The link `devkitw` creates; a uv project also ignores `/.venv`, and a Maven project that keeps its NVD key in `.env.build` ignores that file (see Scripts); `make clean` removes a Maven project's `logs`, `node_modules` and `src/main/frontend/generated` only when git ignores these directories (see Scripts) |
 | `docs/decisions.md` | Optional: the project's decisions log, whose entry format `lint-decisions` checks (see Repository gates) |
 | `.gitleaks.toml` | Optional: the project's gitleaks configuration, read by `lint-secrets` (see Repository gates) |
 | `.gitleaksignore` | Optional: the fingerprints of gitleaks findings the project has triaged, read by `lint-secrets` |
@@ -516,6 +516,9 @@ include .devkit/make/python-uv.mk
     `excludeLinksFromLockfile`, `cacheDir`, `storeDir`, `configDependencies`
     and `pnpmfile`. So does a `pnpm-workspace.yaml` in a directory above
     `FRONTEND_DIR`, up to the project root, when `FRONTEND_DIR` has none.
+  - In a project that uses pnpm, a `packageManager` or a
+    `devEngines.packageManager` in `package.json` fails the check: either can
+    make pnpm run another version than the one Vaadin runs, without a message.
   - Accepted: it checks names and versions, not where a package comes from. A
     `.pnpmfile.cjs`, which runs during the install, a registry set in `.npmrc`
     or `pnpm-workspace.yaml`, a pnpm setting the list above lacks, and a
@@ -527,7 +530,10 @@ include .devkit/make/python-uv.mk
     no devkit parent sets that property.
 - A Maven project's `make clean` runs `mvn clean` on the selection, then removes
   each selected module's `logs` and, when the frontend is selected,
-  `FRONTEND_DIR`'s `node_modules` and `src/main/frontend/generated`. devkit
+  `FRONTEND_DIR`'s `node_modules` and `src/main/frontend/generated`, each only
+  when git ignores the directory, not just the files in it, and tracks nothing
+  in it. Otherwise, and always outside a git work tree, it leaves the directory
+  in place and says so in one line: it may hold more than build output. devkit
   never removes `package.json`, `package-lock.json`, `pnpm-lock.yaml` or
   `pnpm-workspace.yaml`; what a clean goal bound in the project's own POM
   removes is the project's.

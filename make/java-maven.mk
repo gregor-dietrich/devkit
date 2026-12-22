@@ -67,7 +67,7 @@ coverage: ## Run all tests incl. ITs with JaCoCo; write .coverage.md
 audit: ## Check the dependencies against OSV and the NVD (NVD_API_KEY or .env.build)
 	@"$(DEVKIT)/scripts/java/audit.sh"
 
-clean: ## mvn clean, plus logs and frontend build output
+clean: ## mvn clean, plus logs and frontend build output that git ignores
 	@"$(DEVKIT)/scripts/java/clean.sh"
 
 kill: ## Stop this project's Quarkus/Maven JVMs and its docker compose services
