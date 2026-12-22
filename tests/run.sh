@@ -11,11 +11,14 @@
 # is honoured); java and python also share the tree under test, published once
 # by whichever runs first. A check still running after check_limit seconds ends
 # as a timed-out FAIL that prints the output its make runs (make_out) had
-# captured, and ends the run.
+# captured and a thread dump of each JVM it was running, or why there is none
+# (thread_dumps), and ends the run.
 #   shell  that PARENTS (scripts/java/parent_check.py) lists two or more
 #          existing files, that a check outliving check_limit ends the run as
-#          timed out, prints what make printed and leaves no process behind
-#          (check_times_out), that --only runs the matching and the exempt
+#          timed out, prints what make printed, says why there is no thread dump
+#          (also where jcmd hangs) and leaves no process behind
+#          (check_times_out), that each other reason for no thread dump is named
+#          (thread_dump_reasons), that --only runs the matching and the exempt
 #          checks alone, fails when none matches and is refused with another
 #          part or a bad REGEX, that run.sh runs make only through make_out
 #          and logged (and that the check rejects a run elsewhere), run
@@ -162,9 +165,11 @@
 #          the shell part needs, python3 with venv and pip, and the network
 #          (PyPI, github.com for uv's Python downloads, the npm registry).
 #   java   tag the tree under test, committed or not, as v<the version of
-#          java/parent/pom.xml> in a temp bare repo and run every
-#          tests/fixtures/java-* consumer, pinned to that tag over file://
-#          and committed as a git repository of its own, through make help,
+#          java/parent/pom.xml> in a temp bare repo, check that a timed-out
+#          check prints a thread dump of its hung JVM (check_times_out jvm,
+#          with the JDK's jcmd), and run every tests/fixtures/java-* consumer,
+#          pinned to that tag over file:// and committed as a git repository of
+#          its own, through make help,
 #          check, lint, test, coverage and format, the passing lint, test
 #          and coverage logs without a [WARNING] line, java-quarkus' make
 #          coverage missing no instruction, branch or line of the bean only
@@ -676,7 +681,8 @@ newest_python=3.15 # the newest stable CPython; floor_newest_stable fails when t
 # takes about 3 minutes on a CI runner (174 s in a green run), so this leaves more than three times that: a check
 # beyond it is hung, and ending the run beats holding it open for hours. A check runs one case (a bundle of more than
 # a handful of make runs is split into one check per case), so a new case adds a check, not seconds to one.
-check_limit=600 check_grace=10
+# Before the TERM, the thread dumps of its JVMs take at most dump_limit seconds in all.
+check_limit=600 check_grace=10 dump_limit=20
 # shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
 . "$root/scripts/lib/tree.sh"
 # shellcheck source=SCRIPTDIR/swap_signers.sh
@@ -712,20 +718,62 @@ descendants() {
 # make_logs DIR: the files make_out wrote into DIR, one per make run, in order.
 make_logs() { compgen -G "$1/make.*" || :; }
 
+# jcmd_ends PID END FILE: wait for the jcmd job PID until SECONDS reaches END, then KILL it. When it did not succeed,
+# append why to FILE and fail.
+jcmd_ends() {
+  local rc=0 why
+  while ((SECONDS < $2)) && kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+  { kill -KILL "$1" || :; wait "$1" || rc=$?; } 2>/dev/null # the redirect also takes bash's "Killed" job message
+  ((rc)) || return 0
+  why="exited $rc"
+  ((rc != 137 || SECONDS < $2)) || why="did not finish within ${dump_limit}s" # 137 before that: something else KILLed it
+  echo "no thread dump: jcmd $why" >>"$3"
+  return 1
+}
+
+# thread_dumps DIR PID...: a thread dump of each JVM among the given pids, within dump_limit seconds for all of it.
+# Every outcome is a file DIR/threads.*, which check prints as it is, the first line as its heading: threads.PID per
+# JVM (a line naming it, jcmd's output and, where jcmd failed, why), else threads.none, saying why no JVM was asked.
+# jcmd is that of JAVA_HOME's JDK, which the Maven targets run on, else PATH's. Only a pid jcmd -l lists is asked,
+# never one picked by name: a process of that name need not be a JVM (as check_times_out's is not), nor a JVM have it.
+thread_dumps() {
+  local dir=$1 end=$((SECONDS + dump_limit)) none=$1/threads.none line pid job asked=() jcmd=${JAVA_HOME:+$JAVA_HOME/bin/}jcmd
+  shift
+  command -v "$jcmd" >/dev/null || { echo "no thread dump: $jcmd not found" >"$none"; return; }
+  echo "jcmd -l:" >"$none"
+  "$jcmd" -l </dev/null >>"$none" 2>&1 &
+  jcmd_ends $! "$end" "$none" || return 0
+  while read -r line; do
+    pid=${line%% *}
+    [[ $pid =~ ^[0-9]+$ && " $* " == *" $pid "* ]] || continue
+    echo "thread dump of JVM $line" >"$dir/threads.$pid"
+    "$jcmd" "$pid" Thread.print </dev/null >>"$dir/threads.$pid" 2>&1 &
+    asked+=("$!:$pid")
+  done <"$none"
+  ((${#asked[@]})) || { echo "no thread dump: no JVM among the check's processes" >"$none"; return; }
+  rm "$none"
+  for job in "${asked[@]}"; do jcmd_ends "${job%:*}" "$end" "$dir/threads.${job#*:}" || :; done
+}
+
 # check_watchdog PARENT PID DIR: after check_limit seconds, TERM the check job PID and what it started (all at once),
 # then KILL what remains check_grace seconds later. It stays in run.sh's process group, so the tree is found by parent
 # pids: a process that detaches (setsid, a double fork that reparents it to init) is out of reach. The sleeps are
 # waited for, so a TERM to the watchdog ends its sleep with it. It leaves when PARENT, the shell running check, is
 # gone, so an orphan watchdog signals nothing. Accepted: the KILL pass signals the pids it remembered from the TERM
-# pass, and one of them could be reused within check_grace (a pid counter wrapping in seconds). Errexit is inherited:
-# nothing here may end it early.
+# pass, and one of them could be reused within check_grace (a pid counter wrapping in seconds); likewise the pid of a
+# check, or of a jcmd, that ends by itself during the thread dumps, within dump_limit. Errexit is inherited: nothing
+# here may end it early. The thread dumps come before the TERM, which ends the JVMs; the jcmds are the watchdog's
+# children, so no part of the tree it signals.
 check_watchdog() {
   local parent=$1 pid=$2 dir=$3 tree
-  # Kills the watchdog's children (its sleep), whichever has started, and reaps them.
+  # Kills the watchdog's children (a sleep, the jcmds), whichever have started, and reaps them.
   trap 'pkill -P "$BASHPID" 2>/dev/null || :; wait; exit 0' TERM INT
   sleep "$check_limit" &
   wait
   : >"$dir/timed_out" || :
+  kill -0 "$parent" 2>/dev/null || exit 0
+  # shellcheck disable=SC2046 # a list of pids
+  thread_dumps "$dir" $(descendants "$pid") || :
   kill -0 "$parent" 2>/dev/null || exit 0
   tree=$(descendants "$pid") || : # what TERM orphans to init is only found again through this list
   # shellcheck disable=SC2086 # a list of pids
@@ -769,6 +817,9 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
     for i in "${!files[@]}"; do
       printf '    -- make run %d\n' "$((i + 1))"
       sed 's/^/    /' "${files[i]}"
+    done
+    for i in "$dir"/threads.*; do
+      [[ ! -e $i ]] || sed '1s/^/    -- /; 1!s/^/    /' "$i"
     done
     echo "The run stops at the first timed-out check ($fails failed so far)."
     rm -rf "$dir"
@@ -902,27 +953,54 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "apt_install tests" "$root/tests/apt_install_test.sh"
 }
 
-# check_times_out: a check that outlives check_limit ends the run with a timed-out FAIL that prints what the check's
-# make_out had captured, and leaves no process of the check (its JVM stand-in, built as in kill_test.sh, which ignores
-# TERM so that the KILL pass is what ends it) or watchdog behind.
+# check_times_out [wedged|jvm]: a check that outlives check_limit ends the run with a timed-out FAIL that prints what
+# the check's make_out had captured and then its thread dumps, or why there are none, and leaves no process of the
+# check, jcmd or watchdog behind. The check hangs in a JVM stand-in (built as in kill_test.sh, which ignores TERM so
+# that the KILL pass is what ends it), with no jcmd; wedged: a stub jcmd lists the stand-in and then hangs, ignoring
+# TERM; jvm: it hangs in a real JVM, whose dump must show where.
 check_times_out() {
   (
     # shellcheck disable=SC2030 # the subshell counts its own fails, which the checks inside it add to
-    local dir out rc=0 start=$SECONDS fails=0 check_limit=2 check_grace=2 found self=$BASHPID
+    local mode=${1-} dir out rc=0 start=$SECONDS fails=0 check_limit=2 check_grace=2 dump_limit=20 found self=$BASHPID
+    local only='' home text after says # only: the checks inside run under --only too
     dir=$(mktemp -d "${TMPDIR:-/tmp}/devkit-timeout.XXXXXX")
     # Guarded as cleanup is: the checks' watchdogs, signalled early, would run the inherited trap.
     trap '[[ $BASHPID != "$self" ]] || { pkill -KILL -f "$dir" 2>/dev/null || :; rm -rf "$dir"; }' EXIT
     mkdir "$dir/bin"
     ln -s "$(command -v sleep)" "$dir/bin/java"
+    home=$dir says=("-- no thread dump: $dir/bin/jcmd not found") # home: the JAVA_HOME the watchdog takes jcmd from
     # The stand-in ignores TERM and its parent does not, so TERM orphans it and only the remembered list finds it.
     printf 'all:\n\t@echo marker-line\n\t@bash -c '\''(trap "" TERM; exec "%s/bin/java" 300) & wait'\''\n' "$dir" >"$dir/Makefile"
-    out=$(check "stuck" make_says pass "$dir" all) || rc=$?
-    [[ $rc == 1 && $out == *"FAIL stuck (timed out after 2s)"* && $out == *"-- make run 1"* && $out == *"    marker-line"* &&
+    case $mode in
+      '') ;;
+      wedged)
+        # What the stub sleeps in names $dir too, so the search for survivors finds it.
+        # shellcheck disable=SC2016 # the stub's own $1 and sed's $
+        printf '#!/bin/sh\nif [ "$1" = -l ]; then pgrep -fx "%s/bin/java 300" | sed "s/$/ Stand-in/"\nelse trap "" TERM; exec "%s/bin/java" 299; fi\n' \
+          "$dir" "$dir" >"$dir/bin/jcmd"
+        chmod +x "$dir/bin/jcmd"
+        dump_limit=5
+        says=("-- thread dump of JVM " "Stand-in" "no thread dump: jcmd did not finish within 5s")
+        ;;
+      jvm)
+        home=${JAVA_HOME-} check_limit=10 # for the JVM to be up on a slow runner
+        printf '%s\n' 'public class Hang {' '  public static void main(String[] args) throws Exception { hangHere(); }' \
+          '  static void hangHere() throws Exception { Thread.sleep(300_000); }' '}' >"$dir/Hang.java"
+        # By its full path, so the search for survivors finds the JVM.
+        printf 'all:\n\t@echo marker-line\n\t@"%s" "%s/Hang.java"\n' "${home:+$home/bin/}java" "$dir" >"$dir/Makefile"
+        says=("-- thread dump of JVM " "Full thread dump" "at Hang.hangHere(")
+        ;;
+      *) echo "check_times_out: no mode '$mode'"; exit 1 ;;
+    esac
+    out=$(JAVA_HOME=$home check "stuck" make_says pass "$dir" all) || rc=$?
+    after=${out#*"    marker-line"}
+    for text in "${says[@]}"; do [[ $after == *"$text"* ]] || rc="$rc, without '$text' after the make log"; done
+    [[ $rc == 1 && $out == *"FAIL stuck (timed out after ${check_limit}s)"* && $out == *"-- make run 1"* && $out == *"    marker-line"* &&
       $out == *"stops at the first timed-out check (1 failed so far)"* ]] || {
       printf '%s\n(status %s)\n' "$out" "$rc"
       exit 1
     }
-    ((SECONDS - start < 30)) || { echo "returned after $((SECONDS - start))s"; exit 1; }
+    ((SECONDS - start < check_limit + dump_limit + check_grace + 6)) || { echo "returned after $((SECONDS - start))s"; exit 1; }
     found=0
     pgrep -f "$dir" >/dev/null || found=$?
     [[ $found == 1 ]] || { echo "pgrep -f $dir exited $found: a process naming it survived, or pgrep failed"; exit 1; }
@@ -934,6 +1012,27 @@ check_times_out() {
     pgrep -fx "sleep 7331" >/dev/null || found=$?
     [[ $found == 1 ]] || { echo "pgrep exited $found: a watchdog survived a check that passed, or pgrep failed"; exit 1; }
   )
+}
+
+# thread_dump_reasons: thread_dumps says why there is no dump where jcmd -l fails, where no JVM it lists is among the
+# asked pids (that one is not asked), and where the dump itself fails.
+thread_dump_reasons() {
+  local dir=$check_dir/dumps name list want got
+  mkdir -p "$dir/bin"
+  # shellcheck disable=SC2016 # the stub's own $1
+  printf '#!/bin/sh\nif [ "$1" = -l ]; then . "%s/list"; else echo "asked $1"; exit 4; fi\n' "$dir" >"$dir/bin/jcmd"
+  chmod +x "$dir/bin/jcmd"
+  while IFS='|' read -r name list want; do
+    rm -f "$dir"/threads.*
+    echo "$list" >"$dir/list"
+    JAVA_HOME=$dir thread_dumps "$dir" 41 42
+    got=$(cd "$dir" && for i in threads.*; do echo "$i: $(paste -sd '~' "$i")"; done)
+    [[ $got == "$want" ]] || { printf '%s: got  %s\nwant %s\n' "$name" "$got" "$want"; return 1; }
+  done <<'EOF'
+jcmd -l fails|echo junk; exit 3|threads.none: jcmd -l:~junk~no thread dump: jcmd exited 3
+no JVM of the check|echo 7 Other|threads.none: no thread dump: no JVM among the check's processes
+the dump fails|echo 7 Other; echo 42 Mine|threads.42: thread dump of JVM 42 Mine~asked 42~no thread dump: jcmd exited 4
+EOF
 }
 
 # only_selects: with --only, check runs the matching and the exempt checks alone, and only_ran counts the matching ones
@@ -973,7 +1072,9 @@ empty_list_empty() {
 shell_part() {
   check "parent: PARENTS in parent_check.py parses to two or more existing parent POMs" parent_poms_parse
   check "parent: java/config/empty-list.txt exists and is empty, so the parent's pinned selector files name no entry" empty_list_empty
-  check "run.sh: a check that outlives its limit ends the run as timed out, prints what make printed, and leaves no process behind" check_times_out
+  check "run.sh: a check that outlives its limit ends the run as timed out, prints what make printed, says why there is no thread dump, and leaves no process behind" check_times_out
+  check "run.sh: a timed-out check whose jcmd hangs says no dump was taken, within dump_limit, and leaves no process behind" check_times_out wedged
+  check "run.sh: thread_dumps asks only the check's own JVMs, and says why there is no dump where jcmd fails or none is among its processes" thread_dump_reasons
   check "run.sh: --only runs the matching and the exempt checks alone, counts the matching ones, and fails when there are none" only_selects
   check "run.sh: --only is refused with a part other than java" only_refused --only x shell
   check "run.sh: --only is refused beside a second part" only_refused --only x java python
@@ -6074,6 +6175,7 @@ tool_named_edges() {
 java_part() {
   prepare
   publish
+  check "run.sh: a timed-out check prints a thread dump of its hung JVM, showing the method it hangs in" check_times_out jvm
   for fixture in "$root"/tests/fixtures/java-*/; do
     run_fixture "${fixture%/}" "check lint test coverage format"
     check "$(basename "$fixture"): passing Maven targets print no [WARNING] line" \
