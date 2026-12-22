@@ -494,7 +494,9 @@ binds the commit, type, tag name and namespace, not the repository.
 Then, in a pull request of its own, point `devkit.toml` at the new release,
 so that CI's `GATES=release` run gates the next changes with it: `version`
 the tag, `commit` the peeled commit the tag names (as for a consumer's bump,
-below). The snippet takes the highest release-shaped `vX.Y.Z` tag on the
+below). The forge's weekly Renovate run opens that pull request
+(`renovate.json`); the snippet makes the same change by hand when it should
+not wait. It takes the highest release-shaped `vX.Y.Z` tag on the
 remote (an `-rc`/`rc` name sorts before its final, so the final is taken
 when both exist; a name such as `vfoo` is never taken), comparing ref names
 whole (a ref such as `refs/tags/x/refs/tags/v9.0.0` is not a tag `v9.0.0`).

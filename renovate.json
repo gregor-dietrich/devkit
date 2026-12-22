@@ -1,0 +1,37 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "The forge's weekly Renovate run proposes one thing here: the bump of devkit.toml's pin to devkit's own newest release, version and commit together (README, \"Releasing\").",
+    "This file is the opt-in: without it the runner skips the repository."
+  ],
+  "enabledManagers": [
+    "custom.regex"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "devkit pin: the tag and the commit it peels to, in devkit.toml",
+      "managerFilePatterns": [
+        "/^devkit\\.toml$/"
+      ],
+      "matchStrings": [
+        "version = \"(?<currentValue>v[^\"]+)\"[^\\[]*?commit = \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "depNameTemplate": "devkit",
+      "packageNameTemplate": "gregor/devkit",
+      "datasourceTemplate": "gitea-tags",
+      "registryUrlTemplate": "https://git.vptr.de"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The runner forces its own manager list over enabledManagers, so the other managers are switched off here: the actions, and the images in tests/fixtures/, are not this file's to bump.",
+      "matchManagers": [
+        "dockerfile",
+        "docker-compose",
+        "github-actions"
+      ],
+      "enabled": false
+    }
+  ]
+}
