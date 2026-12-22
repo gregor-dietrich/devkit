@@ -287,8 +287,9 @@ waits, and a Quarkus release off the LTS line stays out.
 A plugin bump regenerates `tests/gate_properties.txt`, the user properties of
 the gate goals in the pinned plugin jars, with `python3 -I
 tests/gate_properties_current.py --write java/checksums/checksums.sha256
-~/.m2/repository tests/gate_properties.txt` (the java part of `tests/run.sh`
-fails when the file is stale). Each row carries its parameter's name, so a
+~/.m2/repository tests/gate_properties.txt`. It reads the new jars from `~/.m2`,
+where the java part of `tests/run.sh` puts them before it checks the file and
+fails when the file is stale. Each row carries its parameter's name, so a
 renamed parameter makes the file stale too. Each added or re-defaulted name,
 and each renamed parameter, is classified: a literal in `java/parent/pom.xml`,
 a forced `-D` in `scripts/lib/forced_args.sh` or another class

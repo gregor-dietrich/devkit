@@ -263,7 +263,7 @@ java_ran "JAVA_VERSION 24 runs java" yes
 rm -r "$proj/b/target"
 expect "a module without its class path file fails, java not run" 1 "$stub" . a b -- "ERROR: module b has no target/devkit/classpath" \
   "the Maven run before this check writes it through the execution unused-methods of maven-dependency-plugin" \
-  "Maven does not build the module, or its pom redeclares this execution or sets another build directory." "!mdep.skip"
+  "Maven does not build the module, or its pom inherits no devkit parent, redeclares this execution or sets another build directory." "!mdep.skip"
 java_ran "a missing class path file does not run java" no
 fresh
 

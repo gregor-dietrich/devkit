@@ -80,7 +80,7 @@ def check_inputs(java: str, modules: list[str]) -> str:
             raise Failure(
                 f"module {module} has no target/devkit/classpath; the Maven run before this check writes it "
                 "through the execution unused-methods of maven-dependency-plugin. Maven does not build the module, "
-                "or its pom redeclares this execution or sets another build directory."
+                "or its pom inherits no devkit parent, redeclares this execution or sets another build directory."
             )
     return java_program.java_command(java)
 
