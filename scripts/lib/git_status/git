@@ -1,0 +1,14 @@
+#!/bin/bash -p
+# scripts/secrets.sh puts this directory first on gitleaks' PATH: gitleaks
+# ignores git's exit status, so a git that fails or is killed without a word
+# would leave a scan incomplete and passing. This runs the next git on PATH and
+# appends "<exit status> <first three arguments>" to $DEVKIT_GIT_STATUS, as in
+# "0 -C . log"; a later argument can hold a path. -p keeps BASH_ENV, SHELLOPTS
+# and exported functions from writing into what gitleaks reads.
+set -euo pipefail
+
+PATH=${PATH#*:} # or git would be this script again
+rc=0
+git "$@" || rc=$?
+echo "$rc ${*:1:3}" >>"$DEVKIT_GIT_STATUS"
+exit "$rc"

@@ -314,7 +314,8 @@
 #          an image digest, Markdown, a secret
 #          committed, staged or unstaged, behind a -diff attribute, in a
 #          conflict resolution, a change a clean merge adds or behind a
-#          textconv driver, a missing git object, a devkitw without its
+#          textconv driver, a missing git object, a git killed or failing
+#          silently inside the history scan, a devkitw without its
 #          revision line) and expect lint, test or coverage to fail for
 #          that reason (and the conflict resolution's fingerprint in .gitleaksignore to
 #          pass lint), and make format to
@@ -938,7 +939,7 @@ git_isolated_rejects() {
 }
 
 shellcheck_all() {
-  (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh tests/*.sh)
+  (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh scripts/lib/git_status/git tests/*.sh)
 }
 
 shell_tests() { # every test file of the shell part, run again by the floor part
@@ -5440,7 +5441,21 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   blob=$(git -C "$proj" rev-parse HEAD:compose.yaml)
   rm -f "$proj/.git/objects/${blob:0:2}/${blob:2}"
   check "java-monolith: a missing object fails make lint" \
+    make_says fail "$proj" lint "git failed under gitleaks git --log-opts=HEAD" "(its ERR [git] lines above)"
+  # A git that ends partway through the history, which gitleaks passes too: killed (the git wrapper's bash says so on
+  # stderr, which the gate reads first), or failing without a word.
+  proj=$work/negative-secret-git-ends
+  setup "$root/tests/fixtures/java-monolith" "$proj"
+  mkdir "$work/ending-git"
+  # shellcheck disable=SC2016 # expands when the stub runs
+  printf '#!/bin/sh\n%s\n' 'PATH=${PATH#*:}
+case "$*" in "-C . log -p "*) git "$@" | head -c 2000; [ "$GIT_ENDS" != killed ] || kill -KILL $$; exit 3 ;; esac
+exec git "$@"' >"$work/ending-git/git"
+  chmod +x "$work/ending-git/git"
+  GIT_ENDS=killed PATH=$work/ending-git:$PATH check "java-monolith: a git killed inside the secret history scan fails make lint" \
     make_says fail "$proj" lint "git failed under gitleaks git --log-opts=HEAD"
+  GIT_ENDS=silent PATH=$work/ending-git:$PATH check "java-monolith: a git failing without a word inside the secret history scan fails make lint" \
+    make_says fail "$proj" lint "git failed under gitleaks git --log-opts=HEAD" "(exit status 3)"
 }
 
 prepare() { # once per run: the temp dir and a clean environment

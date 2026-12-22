@@ -58,9 +58,10 @@ break a gate silently.
   osv-scanner `make audit` runs and decides whether a scan that did not happen
   can pass, `scripts/lib/sha256.sh`,
   `scripts/lib/sealed_dir.sh`,
-  `scripts/secrets.sh`, `scripts/python/uv_project.py`, which writes the
-  uv bootstrap's hashes, and the lockfiles in `markdown/`, `jscpd/` and
-  `tests/pnpm-yaml/`);
+  `scripts/secrets.sh` and `scripts/lib/git_status/git`, the wrapper that
+  tells it whether gitleaks' git failed, `scripts/python/uv_project.py`, which
+  writes the uv bootstrap's hashes, and the lockfiles in `markdown/`,
+  `jscpd/` and `tests/pnpm-yaml/`);
   what decides whether an advisory against them is silenced
   (`scripts/closure_audit.sh`, `scripts/closure_audit.py` and each
   closure's `audit-ignore`), and against a uv consumer's dependencies

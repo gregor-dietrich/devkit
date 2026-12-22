@@ -17,6 +17,7 @@ trap 'uncache "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
 unset $(git rev-parse --local-env-vars) GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML GIT_TEMPLATE_DIR
 export HOME=$work/home XDG_CACHE_HOME=$work/cache GIT_CEILING_DIRECTORIES=$work
+export LC_ALL=C # no locale warning in the stderr the cases compare
 export GIT_CONFIG_GLOBAL=$work/gitconfig GIT_CONFIG_NOSYSTEM=1 # no signing, no hooks from the user
 git config --file "$work/gitconfig" maintenance.auto false # no automatic gc or maintenance (zombies under a PID 1 that does not reap)
 git config --file "$work/gitconfig" gc.auto 0
@@ -32,14 +33,26 @@ installed=$tools/gitleaks-$version-linux_x64
 # The release asset stand-in: a tarball with a gitleaks that logs its argv
 # (one bracketed field per argument, so a split or merged one shows)
 # and the config variables it sees, logs the git configuration values it would
-# run git with, prints $FAKE_GL_LOG to stderr when argv
+# run git with, the git directory, work tree and index entries its git sees,
+# the status file it was given and its locale, runs the git commands the real
+# one runs for its mode (none when $FAKE_GL_NO_GIT is set; the ls-remote fails,
+# as no project scanned here has a remote), ignoring their status as it does,
+# prints $FAKE_GL_LOG to stderr when argv
 # holds $FAKE_GL_LOG_ON, and fails when argv holds $FAKE_GL_FAIL.
 mkdir "$work/asset"
 # shellcheck disable=SC2016 # expands when the fake runs
 printf '%s\n' '#!/bin/sh' \
   'echo "gitleaks$(printf " [%s]" "$@") config=${GITLEAKS_CONFIG-unset} toml=${GITLEAKS_CONFIG_TOML-unset}" >>"$LOG"' \
-  'c() { git config --get "$1" || echo unset; }' \
-  'echo "gitcfg $(c log.showRoot) $(c color.ui) $(c color.diff) $(c diff.noprefix) $(c core.quotePath) $(c user.name)" >>"$LOG"' \
+  'cfg() { for k; do printf " %s" "$(git config --get "$k" || echo unset)"; done; }' \
+  'echo "gitcfg$(cfg log.showRoot color.ui color.diff diff.noprefix core.quotePath format.pretty log.date log.abbrevCommit diff.renames user.name)" >>"$LOG"' \
+  'echo "repo $(git rev-parse --absolute-git-dir --show-toplevel; git ls-files)" | tr "\n" " " >>"$LOG"; echo >>"$LOG"' \
+  'echo "status ${DEVKIT_GIT_STATUS-unset}" >>"$LOG"' \
+  'echo "locale ${LC_ALL-unset}" >>"$LOG"' \
+  '[ -n "${FAKE_GL_NO_GIT-}" ] || case $3 in' \
+  '--log-opts=*) git ls-remote --quiet --get-url; git -C . log -p -U0 ${3#--log-opts=} ;;' \
+  '--staged) git -C . diff -U0 --no-ext-diff --staged . ;;' \
+  '--pre-commit) git -C . diff -U0 --no-ext-diff . ;;' \
+  'esac >/dev/null 2>&1' \
   'case " $* " in *" ${FAKE_GL_LOG_ON:-none} "*) printf "%s\n" "$FAKE_GL_LOG" >&2 ;; esac' \
   'case " $* " in *" ${FAKE_GL_FAIL:-none} "*) exit 1 ;; esac' >"$work/asset/gitleaks"
 chmod +x "$work/asset/gitleaks"
@@ -79,6 +92,19 @@ while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "$FAKE_ASSET" "$2"; shift; done'
   mkdir "$work/failmv"
   printf '#!/bin/sh\nexit 1\n' >"$work/failmv/mv"
   chmod +x "$work/failmv/mv"
+  # A git that, for a call starting with $FAKE_GIT_ON, is killed or exits
+  # $FAKE_GIT_DO in silence; every other call reaches the real one.
+  mkdir "$work/badgit"
+  printf '#!/bin/sh\n%s\n' 'case "$*" in "${FAKE_GIT_ON:-none}"*)
+  [ "$FAKE_GIT_DO" != kill ] || kill -KILL $$
+  exit "$FAKE_GIT_DO" ;;
+esac
+PATH=${PATH#*:}; exec git "$@"' >"$work/badgit/git"
+  chmod +x "$work/badgit/git"
+  # A git that shows the arguments it got, writes to stderr and exits 5.
+  mkdir "$work/echogit"
+  printf '#!/bin/sh\n%s\n' 'printf "[%s]" "$@"; echo warned >&2; exit 5' >"$work/echogit/git"
+  chmod +x "$work/echogit/git"
 }
 export PATH=$work/bin:$PATH FAKE_ASSET=$work/good.tar.gz
 
@@ -200,14 +226,43 @@ case_git_error() { # gitleaks exits 0 when git fails under it; the gate does not
   FAKE_GL_LOG_ON=--staged FAKE_GL_LOG=$(gl_log ERR 'something [git] said') run
   [[ $rc == 0 && -z $err ]]
 }
-case_git_config() { # the overrides beat the repository's config; the caller's stay
+case_git_config() { # the overrides beat the repository's config and an outer git -c; the caller's stay
   local kv
   project "$work/cfg"
-  for kv in log.showRoot=false color.ui=always color.diff=always diff.noprefix=true core.quotePath=false; do
+  for kv in log.showRoot=false color.ui=always color.diff=always diff.noprefix=true core.quotePath=false \
+    format.pretty=oneline log.date=relative log.abbrevCommit=true diff.renames=false; do
     git -C "$work/cfg" config "${kv%%=*}" "${kv#*=}"
   done
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=caller run "$work/cfg"
-  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true caller$' "$LOG") == 3 ]]
+  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true caller$' "$LOG") == 3 ]] || return 1
+  GIT_CONFIG_PARAMETERS="'log.showRoot'='false' 'color.ui'='always'" \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=caller run "$work/cfg"
+  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true caller$' "$LOG") == 3 ]]
+}
+case_git_pointers() {
+  local pointer
+  project "$work/other"
+  git -C "$work/other" mv file elsewhere
+  mkdir "$proj/.git/below" # as a linked worktree's or a submodule's git directory is
+  cp "$work/other/.git/index" "$proj/.git/below/index"
+  for pointer in GIT_DIR="$work/other/.git" GIT_WORK_TREE="$work/other" GIT_INDEX_FILE="$work/other/.git/index" \
+    GIT_INDEX_FILE="$proj/.git/below/index" GIT_INDEX_FILE="$proj/.git/no-index"; do
+    export "${pointer?}"
+    run
+    unset "${pointer%%=*}"
+    [[ $rc == 0 && -z $err && $(grep -cFx "repo $proj/.git $proj file " "$LOG") == 3 ]] && scanned "${scans[@]}" || return 1
+  done
+}
+case_commit_index() { # the temporary index git commit -a hands its hook, by the path the shell came by
+  local path ok=0
+  ln -s "$proj" "$work/link"
+  cp "$work/other/.git/index" "$proj/.git/index.lock"
+  for path in "$proj" "$work/link"; do
+    GIT_INDEX_FILE=$path/.git/index.lock run
+    [[ $rc == 0 && $(grep -cFx "repo $proj/.git $proj elsewhere " "$LOG") == 3 ]] || ok=1
+  done
+  rm -f "$proj/.git/index.lock"
+  return $ok
 }
 case_scan_fails() { # the other two still run, and the gate fails at the end
   local scan
@@ -215,6 +270,67 @@ case_scan_fails() { # the other two still run, and the gate fails at the end
     FAKE_GL_FAIL=$scan run
     one_error "rotate it; history keeps a committed one" && [[ $err == *.gitleaksignore* ]] &&
       scanned "${scans[@]}" || return 1
+  done
+}
+# The git call each of the scans makes, as $FAKE_GIT_ON.
+gitcalls=("-C . log -p " "-C . diff -U0 --no-ext-diff --staged " "-C . diff -U0 --no-ext-diff .")
+# git_fails DO STATUS: each scan in turn, its git ending as FAKE_GIT_DO=DO, fails
+# alone, naming STATUS.
+git_fails() {
+  local i scan
+  for i in 0 1 2; do
+    scan=${scans[i]#git . }
+    FAKE_GIT_ON=${gitcalls[i]} FAKE_GIT_DO=$1 PATH=$work/badgit:$PATH run
+    [[ $rc == 1 && $err == "ERROR: lint-secrets: git failed under gitleaks git $scan (exit status $2), so that scan is incomplete"$'\n'"ERROR: lint-secrets: gitleaks failed"* ]] &&
+      scanned "${scans[@]}" || return 1
+  done
+}
+case_git_killed() { git_fails kill 137; }
+case_git_silent() { git_fails 3 3; }
+case_no_git() { # a gitleaks that never runs git leaves no record
+  local scan
+  FAKE_GL_NO_GIT=1 run
+  [[ $rc == 1 ]] && scanned "${scans[@]}" || return 1
+  for scan in "${scans[@]#git . }"; do
+    [[ $err == *"ERROR: lint-secrets: git failed under gitleaks git $scan (exit status not recorded), so that scan is incomplete"* ]] ||
+      return 1
+  done
+  # One that failed before it ran git has said why.
+  FAKE_GL_NO_GIT=1 FAKE_GL_FAIL=--staged run
+  [[ $rc == 1 && $err != *"gitleaks git --staged ("* && $err == *"gitleaks git --pre-commit (exit status not recorded)"* ]]
+}
+case_locale() { # git warns in English, and bash not at all of an uninstalled locale; gitleaks fails on either
+  LC_ALL=POSIX run
+  [[ $rc == 0 && $(grep -c '^locale C$' "$LOG") == 3 ]]
+}
+case_rev_parse() { # neither a failing rev-parse nor a missing commit skips the history scan
+  local oid
+  FAKE_GIT_ON="rev-parse -q --verify" FAKE_GIT_DO=128 PATH=$work/badgit:$PATH run
+  one_error "git rev-parse failed (exit status 128)" && ! logged gitleaks || return 1
+  project "$work/lost"
+  oid=$(git -C "$work/lost" rev-parse HEAD)
+  rm -f "$work/lost/.git/objects/${oid:0:2}/${oid:2}"
+  run "$work/lost"
+  [[ $rc == 1 && $err == *"git failed under gitleaks git --log-opts=HEAD "*"(exit status 128)"* ]] && scanned "${scans[@]}"
+}
+case_wrapper() { # the next git on PATH, no function, gets the arguments; its output and status come back; no path is recorded
+  local wrapper=$devkit/scripts/lib/git_status
+  rc=0
+  : >"$work/record"
+  # shellcheck disable=SC2317,SC2329 # bash -p keeps the wrapper from calling it
+  out=$(git() { echo function; } && export -f git &&
+    DEVKIT_GIT_STATUS=$work/record PATH=$wrapper:$work/echogit:$PATH "$wrapper/git" -C . diff "a \\cb" 2>&1) || rc=$?
+  err=''
+  [[ $rc == 5 && $out == "[-C][.][diff][a \\cb]warned" && $(<"$work/record") == "5 -C . diff" ]]
+}
+case_no_leftovers() { # neither the log nor the status file survives, pass or fail
+  local fail file
+  mkdir "$work/tmpdir"
+  for fail in none --staged; do
+    FAKE_GL_FAIL=$fail TMPDIR=$work/tmpdir run
+    [[ $rc == $([[ $fail == none ]] && echo 0 || echo 1) && -z $(ls -A "$work/tmpdir") &&
+      $(grep -c '^status /' "$LOG") == 3 ]] || return 1
+    while read -r _ file; do [[ ! -e ${file%/*} ]] || return 1; done < <(grep '^status ' "$LOG")
   done
 }
 case_shallow() {
@@ -266,6 +382,15 @@ t "6 the three scans run in order, and never dir" case_three_scans
 t "7 a failing scan does not stop the others; the gate fails at the end" case_scan_fails
 t "7b a git error gitleaks exits 0 on fails that scan" case_git_error
 t "7c git config overrides reach gitleaks' git, after the caller's" case_git_config
+t "7ca an inherited GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE does not lead the scans elsewhere" case_git_pointers
+t "7cb the index that git commit hands its hook is the one read" case_commit_index
+t "7d a git killed by a signal fails that scan" case_git_killed
+t "7e a git failing without a word fails that scan" case_git_silent
+t "7f a gitleaks that runs no git fails every scan" case_no_git
+t "7g gitleaks and its git run in the C locale" case_locale
+t "7h the git wrapper passes the call to the next git on PATH" case_wrapper
+t "7i no log or status file is left, pass or fail" case_no_leftovers
+t "7j a git rev-parse that fails is no unborn HEAD" case_rev_parse
 t "8 a shallow clone fails before any scan" case_shallow
 t "9 an unborn HEAD skips the history scan and passes" case_unborn
 t "10 GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML do not reach gitleaks" case_config_env

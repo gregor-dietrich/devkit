@@ -909,26 +909,42 @@ changes instead.
   files. A shallow clone fails: CI checks out with full history. gitleaks
   reads the project's `.gitleaks.toml` and `.gitleaksignore`.
   - All three scans run, and the gate fails at the end if any failed. A
-    scan also fails when gitleaks logs git's stderr at level `ERR` with
-    `[git]`, then exits 0 having scanned part of it, or none; the few git
-    warnings it logs through its own warning path without `[git]` (rename
-    limit, automatic packing; from a reading of v8.30.1's sources) do not fail
-    it. A git that ends without writing to stderr, killed by a signal for one,
-    is not detected (#186), and the scan passes over the part it read. A
-    line-ending warning (`LF will be replaced by CRLF`) is one: normalize the
-    file's line endings, or commit it.
+    scan also fails unless the `git log` or `git diff` gitleaks runs for it is
+    recorded as ending with status 0: gitleaks itself passes over what a git
+    that fails or is killed left out. The record comes from devkit's `git`
+    wrapper (`scripts/lib/git_status/`), first on gitleaks' `PATH`, which runs
+    the next `git` there. A `:` in the cache's path fails every scan, as no
+    `PATH` entry can hold one.
+  - A scan fails too when gitleaks logs git's stderr at level `ERR` with
+    `[git]`, whatever git's status; the few git warnings it logs through its
+    own warning path without `[git]` (rename limit, automatic packing; from a
+    reading of v8.30.1's sources) do not fail it. A line-ending warning (`LF
+    will be replaced by CRLF`) does: normalize the file's line endings, or
+    commit it. gitleaks, git and whatever git starts run with `LC_ALL=C`, as
+    gitleaks knows git's warnings in English only.
   - It stops with one `ERROR` line, before any scan, when `$PROJECT_ROOT`
     is not a git work tree, on a shallow clone, on a platform devkit pins
     no gitleaks build for (Linux and macOS, x86-64 and arm64 are pinned),
-    when the download fails and when its sha256 differs from the pin.
-    Before the first commit it skips the history scan.
+    when the download fails, when its sha256 differs from the pin and when
+    `git rev-parse` cannot tell whether there is a commit. Before the first
+    commit it skips the history scan, and so it does on a damaged branch ref,
+    which git reports the same way.
   - `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML` are ignored. git runs with
     `log.showRoot=true`, `color.ui=never`, `color.diff=never`,
-    `diff.noprefix=false` and `core.quotePath=true` over the user's and the
-    repository's configuration, which could otherwise hide the root commit or
-    every line from gitleaks; git before 2.31 ignores these overrides, which
-    matters only before the first commit. The rest of the configuration,
-    `safe.directory` included, applies.
+    `diff.noprefix=false`, `core.quotePath=true`, `format.pretty=medium`,
+    `log.date=default`, `log.abbrevCommit=false` and `diff.renames=true` over
+    the user's and the repository's configuration, which could otherwise hide
+    the root commit or every line from gitleaks, or change the fingerprints
+    `.gitleaksignore` is matched against; git before 2.31 ignores these
+    overrides, which matters only before the first commit. Settings given with
+    `git -c`, which an alias hands down, are dropped, a `safe.directory` among
+    them: set that in the global or system configuration, whose other settings
+    apply, as the repository's do. `GIT_DIR` and `GIT_WORK_TREE`, which git sets
+    for its hooks, are dropped too, and so is a `GIT_INDEX_FILE` that names no
+    file directly in the git directory of `$PROJECT_ROOT`: a hook of another
+    repository or worktree does not lead the scans there. The index `git commit
+    -a` or `git commit <path>` hands a project's own hook is read; devkit's
+    `pre-commit` drops it.
   - It needs curl (7.52 or later, which added `--retry-connrefused`), tar,
     `sha256sum` or `shasum`, and git 2.36 or later for the history scan; a
     failed download is retried up to three times, none decided later than 300

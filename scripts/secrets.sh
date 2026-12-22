@@ -16,10 +16,11 @@
 # check. git skips an octopus merge's lines with a warning on stdout.
 # `--no-textconv` makes that scan ignore textconv drivers, which would rewrite
 # what it reads. gitleaks itself may still skip content it detects as binary.
-# Commit messages are in no scan, and a git that dies without writing to stderr
-# (killed by a signal) is not detected. The staged and unstaged scans read
-# changes as `git diff` shows them, so a path git treats as binary, or one a
-# textconv driver rewrites, is read only once committed, by the history scan.
+# Commit messages are in no scan. A scan passes only if its git ended with
+# status 0, which scripts/lib/git_status/git records. The staged and unstaged
+# scans read changes as `git diff` shows them, so a path git treats as binary,
+# or one a textconv driver rewrites, is read only once committed, by the history
+# scan.
 # Never `gitleaks dir`: it reads ignored files too, such as a local env file
 # holding a real key, build output and installed dependencies.
 #
@@ -38,8 +39,10 @@
 # the ERR [git] log format scan() matches (tests/run.sh java provokes it), the
 # merge-finding fingerprint forms (`b/` before a conflicted file's path, none
 # elsewhere; tests/run.sh java pins both), the commit-less forms after a
-# re-merge line holding `commit` (#189), and the path matching the contract
-# advises (`^(b/)?`).
+# re-merge line holding `commit` (#189), the path matching the contract
+# advises (`^(b/)?`), and that gitleaks reads all it scans from one
+# `git -C . log` or `git -C . diff` per scan: scan() does not judge its other git
+# calls (`cat-file` for archives, unread at the default archive depth).
 set -euo pipefail
 
 # shellcheck source=SCRIPTDIR/lib/fetch.sh
@@ -51,8 +54,19 @@ die() {
 }
 
 cd "$PROJECT_ROOT"
+# Dropped before the first git call: the variables that lead git to another
+# repository, which it sets for its hooks, and the settings of a git -c, which
+# an alias hands down and which would beat the ones forced below.
+unset GIT_DIR GIT_WORK_TREE GIT_CONFIG_PARAMETERS
 [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]] ||
-  die "$PROJECT_ROOT is not a git work tree, or git refuses it (dubious ownership)"
+  die "$PROJECT_ROOT is not a git work tree (GIT_DIR and GIT_WORK_TREE are ignored)," \
+    "or git refuses it (dubious ownership)"
+# In a hook of git commit -a or git commit PATH, git names the index it is about
+# to commit, a file directly in the git directory (-ef: by the path the shell
+# came by, a symlink included). Any other index, or a missing one, would hide
+# what is staged here.
+[[ ${GIT_INDEX_FILE-} == /* && ${GIT_INDEX_FILE%/*} -ef $(git rev-parse --absolute-git-dir) && -f $GIT_INDEX_FILE ]] ||
+  unset GIT_INDEX_FILE
 # A shallow clone holds a fraction of the history, and gitleaks passes it.
 [[ $(git rev-parse --is-shallow-repository) == false ]] ||
   die "shallow clone; lint-secrets scans the full history:" \
@@ -83,43 +97,64 @@ unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
 # Nor may the user's git configuration shape what gitleaks reads: with
 # log.showRoot=false the root commit's diff is not shown, and colour codes
 # from color.ui or color.diff hide every line from gitleaks' parser; either
-# passes the scan. These override it, appended to any the caller set; git
+# passes the scan. Other values of format.pretty, log.date, log.abbrevCommit
+# and diff.renames change fingerprints, so .gitleaksignore entries no longer
+# match. These override it, appended to any the caller set; git
 # reads them since 2.31 (older git ignores them, which matters only before the
 # first commit: the history scan fails on it anyway). The global configuration
 # (safe.directory, for one) still applies.
 n=${GIT_CONFIG_COUNT:-0}
-for kv in log.showRoot=true color.ui=never color.diff=never diff.noprefix=false core.quotePath=true; do
+for kv in log.showRoot=true color.ui=never color.diff=never diff.noprefix=false core.quotePath=true \
+  format.pretty=medium log.date=default log.abbrevCommit=false diff.renames=true; do
   export "GIT_CONFIG_KEY_$n=${kv%%=*}" "GIT_CONFIG_VALUE_$n=${kv#*=}"
   n=$((n + 1))
 done
 export GIT_CONFIG_COUNT=$n
+# gitleaks takes a line on git's stderr that it does not know for an error, and
+# it knows git's English only. An uninstalled locale would add a line of bash's,
+# from the git wrapper.
+export LC_ALL=C
 flags=(--redact --no-banner --verbose)
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+log=$tmp/log
+status=$tmp/status
 esc=$(printf '\033')
 
-# scan MODE: one gitleaks scan, its output shown; it fails on gitleaks' exit
-# status and on anything git wrote to stderr, which gitleaks logs at level ERR
-# with the marker [git] (git's own text is localized) and then exits 0 on,
-# having scanned part of the history or diff, or none of it.
+# scan MODE: one gitleaks scan, its output shown. It fails on gitleaks' exit
+# status; on an ERR [git] line, after which gitleaks exits 0 on a partial scan;
+# and unless its one git log or git diff recorded status 0 (git ls-remote, which
+# it also runs, exits 128 without a remote).
 scan() {
-  local rc=0 plain
-  "$gitleaks" git . "$1" "${flags[@]}" >"$log" 2>&1 || rc=$?
+  local rc=0 plain code
+  : >"$status"
+  PATH=$DEVKIT/scripts/lib/git_status:$PATH DEVKIT_GIT_STATUS=$status \
+    "$gitleaks" git . "$1" "${flags[@]}" >"$log" 2>&1 || rc=$?
   cat "$log"
   plain=$(sed "s/$esc\[[0-9;]*m//g" "$log")
   if grep -qE '^([^ ]* )?ERR \[git\] ' <<<"$plain"; then
     echo "ERROR: lint-secrets: git failed under gitleaks git $1 (its ERR [git] lines above), so that scan is incomplete" >&2
     return 1
   fi
+  code=$(sed -nE 's/^([0-9]+) -C \. (log|diff)$/\1/p' "$status")
+  # Where gitleaks failed before it ran git (its configuration, say), its own error says why.
+  [[ $code == 0 || -z $code && $rc != 0 ]] || {
+    echo "ERROR: lint-secrets: git failed under gitleaks git $1 (exit status ${code:-not recorded}), so that scan is incomplete" >&2
+    return 1
+  }
   return "$rc"
 }
 
 failed=false
-# gitleaks passes a history scan on an unborn HEAD, where git log fails.
-if git rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then
-  scan "--log-opts=HEAD --text --diff-merges=remerge --no-textconv" || failed=true
-else
+# On an unborn HEAD, where git log fails, rev-parse exits 1, as it does on a
+# damaged branch ref. A HEAD naming a missing commit exits 0, and its scan fails.
+head=0
+git rev-parse -q --verify HEAD >/dev/null || head=$?
+((head < 2)) || die "git rev-parse failed (exit status $head), so whether there is a history to scan is unknown"
+if ((head)); then
   echo "lint-secrets: no commit yet; skipping the history scan"
+else
+  scan "--log-opts=HEAD --text --diff-merges=remerge --no-textconv" || failed=true
 fi
 scan --staged || failed=true
 scan --pre-commit || failed=true
