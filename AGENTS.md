@@ -94,6 +94,8 @@ break a gate silently.
   code runs in every Quarkus build, and `java/vaadin/pom.xml`, whose BOM
   import, extension and production profile's `vaadin-maven-plugin` decide what
   code runs in every Vaadin build);
+  what names the failing tests and unfinished runs that fail `make coverage`
+  (`scripts/java/failed_tests.py`);
   what forces the gates' neutral values and the project directory onto the
   targets' Maven calls (`scripts/lib/forced_args.sh`, and the scripts that
   place them after `MAVEN_ARGS`: `scripts/java/lint.sh`,

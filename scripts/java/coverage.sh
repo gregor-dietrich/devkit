@@ -41,12 +41,17 @@ echo "Running tests (including ITs) with JaCoCo${ONLY:+ for $ONLY}..."
 echo "Generating coverage report..."
 
 # Test classes whose report from this run, in any module below the root (MODULES need not list it),
-# records a failure or an error, or cannot be read.
+# records a failure or an error, or cannot be read, and the test runs that did not finish: surefire and
+# failsafe write a marker beside the report directory as a run starts (target/.surefire-reports-run-in-progress)
+# and leave it when a test JVM crashed, hit its timeout or did not start. The tests such a JVM had not
+# finished have no report, and Maven, told to ignore test failures, only logs the timeout. The marker is the
+# plugins' own bookkeeping (RunInProgressMarker), so a bump may rename it: own_timeout_fails in tests/run.sh
+# then fails.
 # A find that fails (a directory it cannot read, say) still prints the reports it reached; its
 # status fails the run below, as the tests it did not reach may be failing ones. Its output goes to a
 # file, which failed_tests.py reads by redirect: an empty string piped in would be one empty line.
 find_status=0
-find . \( -name node_modules -o -name .git \) -prune -o -path '*/target/*-reports/TEST-*.xml' -newer "$marker" -print > "$found" || find_status=$?
+find . \( -name node_modules -o -name .git \) -prune -o \( -path '*/target/*-reports/TEST-*.xml' -o -path '*/target/*' -name '.*-run-in-progress' \) -newer "$marker" -print > "$found" || find_status=$?
 failing=$(python3 -I "$DEVKIT/scripts/java/failed_tests.py" < "$found")
 
 # One JaCoCo CSV per selected module (the project root for a monolith) that this run wrote.

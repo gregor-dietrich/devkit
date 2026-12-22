@@ -687,6 +687,12 @@ bump, `make lint` and `make lint-repo` fail until both steps are done:
   another compose file instead: with `pull_policy: build` the first fetches
   nothing and the second rejects the file.
 
+`make coverage` (Java) now fails when a test JVM hits the timeout a module sets
+in surefire's or failsafe's own `<forkedProcessTimeoutInSeconds>`. It could pass
+although the killed tests left no report. Where it fails, raise the timeout or
+fix the test that hangs. The contract's [Scripts](docs/contract.md#scripts)
+section names the setups where it still passes.
+
 A Maven build that passed with a `PMD processing error` or `Failure executing
 PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set
 `<skipPmdError>true</skipPmdError>` in that module's own maven-pmd-plugin
@@ -1710,8 +1716,7 @@ properties that each left a planted break passing. A project that sets
 by any route (`MAVEN_ARGS`, `.mvn/maven.config` or a pom property) moves it
 into the plugin's own `<configuration>`: `<rerunFailingTestsCount>` in
 surefire's or failsafe's, `<forkedProcessTimeoutInSeconds>` in surefire's or
-failsafe's (a module's own value still passes a killed fork, #411),
-`<outputDirectory>` on the compiler's `default-compile` execution,
+failsafe's, `<outputDirectory>` on the compiler's `default-compile` execution,
 `<fileTemplate>` on license's `add-third-party` execution, `<debuglevel>` in
 the compiler's own configuration (one without `lines` voids the line minimum's
 check) and `<ignoreAnnotations>` in PMD's. A

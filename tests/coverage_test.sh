@@ -5,11 +5,12 @@
 # call it directly): per case, small CSV fixtures made in a temp dir, a
 # monolith (module ".") and a multi-module build, and the whole report
 # compared with the expected one; then scripts/java/failed_tests.py over small
-# test reports; then scripts/java/coverage.sh itself, through a fake Maven in
-# devkit's tools cache (a seeded XDG_CACHE_HOME, a failing curl stub first on
-# PATH, as tests/java_clean_test.sh does) that writes the case's reports: a
-# module without a CSV, a module whose report directory is not searchable, a
-# find that fails on a CSV, an unreadable directory elsewhere in the tree, and
+# test reports and in-progress markers; then scripts/java/coverage.sh itself,
+# through a fake Maven in devkit's tools cache (a seeded XDG_CACHE_HOME, a
+# failing curl stub first on PATH, as tests/java_clean_test.sh does) that writes
+# the case's reports: a module without a CSV, a test run that did not finish, in
+# this run or an earlier one, a module whose report directory is not searchable,
+# a find that fails on a CSV, an unreadable directory elsewhere in the tree, and
 # a find that fails on the test reports (the unreadable-directory cases skip as
 # root). No real Maven, no network. Prints PASS/FAIL per case.
 set -euo pipefail
@@ -181,6 +182,15 @@ else
   echo "FAIL failed_tests.py names each failing, erroring or unreadable report's class once: got $out"
   fails=$((fails + 1))
 fi
+want='core/target/failsafe-reports (unfinished run: a test JVM died, hit its timeout or did not start), target/surefire-reports (unfinished run: a test JVM died, hit its timeout or did not start)'
+out=$(printf '%s\n' ./target/.surefire-reports-run-in-progress core/target/.failsafe-reports-run-in-progress |
+  python3 -I "${script%/*}/failed_tests.py" 2>&1) || out="exit $?: $out"
+if [[ $out == "$want" ]]; then
+  echo "PASS failed_tests.py names the report directory of each run that left its in-progress marker"
+else
+  echo "FAIL failed_tests.py names the report directory of each run that left its in-progress marker: got $out"
+  fails=$((fails + 1))
+fi
 out=$(python3 -I "${script%/*}/failed_tests.py" </dev/null 2>&1) || out="exit $?: $out"
 if [[ -z $out ]]; then
   echo "PASS failed_tests.py prints nothing for no reports"
@@ -220,9 +230,11 @@ mkdir -p "$work/findstub-csvb"
 # shellcheck disable=SC2016 # $1 and $@ are for the stub to expand
 printf '#!/bin/sh\ncase "$1" in b/target/site/jacoco/jacoco.csv) echo "find: stub failure" >&2; exit 2 ;; esac\nexec %q "$@"\n' "$real_find" >"$work/findstub-csvb/find"
 chmod +x "$work/findstub-prune/find" "$work/findstub-csv/find" "$work/findstub-csvb/find"
-# csvfile DIR: a valid JaCoCo CSV of module DIR; failreport DIR: a failing test report of DIR
+# csvfile DIR: a valid JaCoCo CSV of module DIR; failreport DIR: a failing test report of DIR; marker FILE: the
+# in-progress marker surefire leaves when a test JVM died
 cat >"$work/lib.sh" <<LIB
 csvfile() { mkdir -p "\$1/target/site/jacoco"; printf '%s\\n' '$header' 'p,com.a,Foo,4,16,1,3,2,8,1,3,0,2' >"\$1/target/site/jacoco/jacoco.csv"; }
+marker() { mkdir -p "\${1%/*}"; echo x.Slow >"\$1"; }
 failreport() { mkdir -p "\$1/target/surefire-reports"; printf '<testsuite name="x.Fail" failures="1" errors="0"/>' >"\$1/target/surefire-reports/TEST-x.Fail.xml"; }
 LIB
 
@@ -274,6 +286,21 @@ mkdir -p b/target
 SETUP
 seam_expect "coverage.sh: a module that wrote no CSV next to one that did only warns" 0 \
   "WARNING: module b wrote no coverage report this run; it is left out." "Coverage report generated at .coverage.md."
+
+seam unfinished "a b" "" : <<'SETUP'
+csvfile a
+csvfile b
+marker a/target/own/.results-run-in-progress
+marker b/target/.surefire-reports-run-in-progress
+SETUP
+seam_expect "coverage.sh: a test run that left its in-progress marker fails the run, naming its report directory, also one deeper in target/" 1 \
+  "ERROR: failing tests: a/target/own/results (unfinished run: a test JVM died, hit its timeout or did not start), b/target/surefire-reports (unfinished run: a test JVM died, hit its timeout or did not start)" \
+  "Coverage report generated at .coverage.md."
+# shellcheck disable=SC2016 # for seam to eval
+seam unfinishedold a "" '. "$work/lib.sh"; marker a/target/.surefire-reports-run-in-progress; touch -t 202001010000 a/target/.surefire-reports-run-in-progress' <<'SETUP'
+csvfile a
+SETUP
+seam_expect "coverage.sh: an earlier run's in-progress marker is ignored" 0 "Coverage report generated at .coverage.md."
 
 seam csvfind "a b" findstub-csv : <<'SETUP'
 csvfile a

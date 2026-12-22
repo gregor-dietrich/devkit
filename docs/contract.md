@@ -551,6 +551,19 @@ include .devkit/make/python-uv.mk
   reached fails the target, naming it; the target also fails when none wrote
   one. When Maven failed, it still reports the modules Maven reached, says so,
   and exits with Maven's status.
+  - It also fails, naming the report directory, on a test run that did not
+    finish: a test JVM crashed or did not start, or the module's own
+    `<forkedProcessTimeoutInSeconds>` killed it. The tests it had not finished
+    have no report, and Maven, which this target tells to ignore test failures,
+    only logs the timeout. The sign is the marker surefire and failsafe leave
+    beside the report directory (`target/.surefire-reports-run-in-progress`,
+    `target/.failsafe-reports-run-in-progress`), found by the same search as
+    the reports.
+  - Accepted: such a timeout passes where there is no marker. A later execution
+    of either plugin that finishes on the same report directory removes it, so
+    give each execution its own `<reportsDirectory>`, `target/<name>-reports`.
+    None is written for a `<reportsDirectory>` that holds a fork number, and one
+    outside `target/` is not found.
 - A Maven project's `make audit` checks the dependencies against two sources, as
   each misses advisories the other has: the OSV database, by Maven coordinates,
   and the NVD, by matching names. Both look at the build one set of Maven
@@ -2578,10 +2591,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     `systemPropertiesFile` warns on every run; a nonexistent
     `systemPropertiesFile` only warns, which `-q` hides); surefire and failsafe
     also `forkedProcessTimeoutInSeconds` `0` (user properties
-    `surefire.timeout` and `failsafe.timeout`; a killed fork can leave
-    `make coverage` green, and an empty `-D` fails int parsing, so it is
-    pinned, not forced; a module's own value still passes a killed fork:
-    #411);
+    `surefire.timeout` and `failsafe.timeout`; the unfinished tests of a killed
+    fork have no report, so the failure names none of them, and `make coverage`
+    passes where no marker is left; an empty `-D` fails int parsing, so it is
+    pinned, not forced);
   - `promoteUserPropertiesToSystemProperties`, which has no user property and
     is `false` there, not its default, so that `-D` user properties in
     `MAVEN_ARGS` or `.mvn/maven.config`, such as JUnit Platform configuration
@@ -2700,8 +2713,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     pinned: a developer passes them to a bare `mvn` on purpose.
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
-  fails it from any route; `make coverage` keeps its own `true`, since it reads
-  the failures from the test reports. `make lint` passes
+  fails it from any route; `make coverage` keeps its own `true`, since it finds
+  the failures itself. `make lint` passes
   `-Dmaven.test.skip=false` likewise, so `maven.test.skip` does not skip
   test-compile there, nor `-Werror`, Error Prone and NullAway on `src/test`;
   it runs no tests and forces no other test switch. `make install` forces none

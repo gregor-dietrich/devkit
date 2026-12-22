@@ -245,10 +245,11 @@
 #          (make coverage), and a test and an integration test enabled on
 #          PATH, under excludedEnvironmentVariables=PATH, to fail make test
 #          across routes, each passing where the module's own
-#          surefire or failsafe configuration holds the same value; the JUnit
-#          parameters in JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or _JAVA_OPTIONS
-#          to leave a test and an integration test failing make test and make
-#          coverage, passing where the module's own surefire
+#          surefire or failsafe configuration holds the same value, but for the
+#          timeout, which fails make coverage on the run it left unfinished;
+#          the JUnit parameters in JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or
+#          _JAVA_OPTIONS to leave a test and an integration test failing make
+#          test and make coverage, passing where the module's own surefire
 #          (JAVA_TOOL_OPTIONS) or failsafe (JDK_JAVA_OPTIONS)
 #          excludedEnvironmentVariables replaces the devkit list, a red test
 #          surefire.excludes names in .mvn/maven.config to fail make test and
@@ -4001,7 +4002,7 @@ module_config() {
 
 # sleep_unit_copy DIR: a monolith copy in DIR with a sleeping failing SleepTest, and the integration tests on, with one
 # covering all of Greeter: failsafe appends to jacoco.exec, so make coverage still meets the coverage minimum once the
-# unit fork is killed, and only the failing test's report (which a killed fork never writes) can fail it.
+# unit fork is killed.
 sleep_unit_copy() {
   setup "$root/tests/fixtures/java-monolith" "$1" && write_sleep_test "$1" SleepTest && write_cover_it "$1" CoverIT &&
     opt_into_its "$1"
@@ -4014,13 +4015,18 @@ sleep_unit_fails() {
   sleep_unit_copy "$dir" && route_fails "$dir" coverage "failing tests: devkit.fixture.SleepTest" -Dsurefire.timeout=1
 }
 
-# sleep_unit_control: the module's own surefire <forkedProcessTimeoutInSeconds> of 1, in the plugins element opt_into_its
-# wrote (module_config would add a second <build>), kills the sleeping test's fork without a report: make coverage passes.
-sleep_unit_control() {
-  local dir=$work/control-timeout-test
-  sleep_unit_copy "$dir" &&
-    sed_into "$dir/pom.xml" 's|<build><plugins>|&<plugin><artifactId>maven-surefire-plugin</artifactId><configuration><forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds></configuration></plugin>|' &&
-    make_says pass "$dir" coverage
+# own_timeout_fails test|it: the module's own <forkedProcessTimeoutInSeconds> of 1, surefire's (test) or failsafe's (it),
+# kills the sleeping test's fork without a report, which Maven passes; make coverage fails on the run's in-progress marker.
+# surefire's goes into the plugins element opt_into_its wrote (module_config would add a second <build>).
+own_timeout_fails() {
+  local dir=$work/negative-own-timeout-$1 plugin=surefire timeout='<forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds>'
+  if [[ $1 == it ]]; then
+    plugin=failsafe
+    test_class_copy "$dir" write_sleep_test SleepIT && module_config "$dir" failsafe "$timeout"
+  else
+    sleep_unit_copy "$dir" &&
+      sed_into "$dir/pom.xml" "s|<build><plugins>|&<plugin><artifactId>maven-surefire-plugin</artifactId><configuration>$timeout</configuration></plugin>|"
+  fi && make_says fail "$dir" coverage "failing tests: target/$plugin-reports (unfinished run"
 }
 
 # property_fails NAME WRITER CLASS TARGET TEXT FLAG...: a test_class_copy of WRITER's CLASS fails make TARGET saying
@@ -4337,15 +4343,12 @@ surefire_failsafe_checks() {
     module_config_passes rerun-it write_flaky_test FlakyIT test failsafe "<rerunFailingTestsCount>1</rerunFailingTestsCount>"
   check "java-monolith: failsafe's -Dfailsafe.timeout=1 does not hide a sleeping failing integration test from make coverage, which fails on SleepIT across routes" \
     property_fails timeout-it write_sleep_test SleepIT coverage "failing tests: devkit.fixture.SleepIT" -Dfailsafe.timeout=1
-  # The remaining gap: a fork killed without a report leaves make coverage green, here by the module's own timeout
-  # (#411: its fix turns this case red, and the case then becomes its regression case).
-  check "java-monolith: control: a module's own failsafe <forkedProcessTimeoutInSeconds> of 1 kills the sleeping integration test's fork without a report, make coverage passing" \
-    module_config_passes timeout-it write_sleep_test SleepIT coverage failsafe "<forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds>"
+  check "java-monolith: a module's own failsafe <forkedProcessTimeoutInSeconds> of 1, which kills the sleeping integration test's fork without a report, fails make coverage on the unfinished run" \
+    own_timeout_fails it
   check "java-monolith: surefire's -Dsurefire.timeout=1 does not hide a sleeping failing test from make coverage, which fails on SleepTest across routes" \
     sleep_unit_fails
-  # The same remaining gap (#411) for the unit fork.
-  check "java-monolith: control: a module's own surefire <forkedProcessTimeoutInSeconds> of 1 kills the sleeping test's fork without a report, make coverage passing" \
-    sleep_unit_control
+  check "java-monolith: a module's own surefire <forkedProcessTimeoutInSeconds> of 1, which kills the sleeping test's fork without a report, fails make coverage on the unfinished run" \
+    own_timeout_fails test
   check "java-monolith: surefire's -Dsurefire.excludedEnvironmentVariables=PATH does not switch off a test enabled on PATH, which fails make test on EnvTest.envRed across routes" \
     property_fails env-test write_env_test EnvTest test "EnvTest.envRed" -Dsurefire.excludedEnvironmentVariables=PATH
   check "java-monolith: control: a module's own surefire <excludedEnvironmentVariables> of PATH switches the test enabled on PATH off, make test passing" \
