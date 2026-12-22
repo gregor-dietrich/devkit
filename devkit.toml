@@ -2,5 +2,5 @@
 # (README, "Gating devkit itself").
 [devkit]
 url = "ssh://git@git.vptr.de:222/gregor/devkit.git"
-version = "v0.14.1"
-commit = "a5d69478f3a5e8bb76beed02c0e06534c2199604"
+version = "v0.15.0"
+commit = "001b52129f886bccde80d365687a1d501633ad1a"
