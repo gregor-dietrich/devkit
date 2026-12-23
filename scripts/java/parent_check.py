@@ -73,7 +73,9 @@ XML_SPACE = " \t\n\r"
 # The elements holding a pom's modules and properties: its own and its profiles', not those of a plugin's configuration.
 MODULES = ("modules/module", "profiles/profile/modules/module")
 PROPERTIES = ("properties/*", "profiles/profile/properties/*")
-PLUGIN_LISTS = tuple(f"{p}build/{q}plugins/plugin" for p in ("", "profiles/profile/") for q in ("", "pluginManagement/"))
+PLUGIN_LISTS = tuple(
+    f"{p}build/{q}plugins/plugin" for p in ("", "profiles/profile/") for q in ("", "pluginManagement/")
+)
 
 
 class PluginRule(NamedTuple):
@@ -593,7 +595,11 @@ def is_plugin(plugin: ET.Element, wanted: tuple[str, str]) -> bool:
 def if_another(kind: str, *coordinate: str | None) -> str:
     """What a refusal adds, inside its closing parenthesis, for a coordinate written with ${: stands_for counts it as the
     refused one, and it may be another plugin or BOM (kind)."""
-    return f"; if it is another {kind}, write its coordinates literally" if any("${" in (c or "") for c in coordinate) else ""
+    return (
+        f"; if it is another {kind}, write its coordinates literally"
+        if any("${" in (c or "") for c in coordinate)
+        else ""
+    )
 
 
 def check_plugins(path: Path, pom: ET.Element, inheritor: bool) -> None:
@@ -778,7 +784,11 @@ def shipped_parents() -> list[Parent]:
         # below: an own <version> that differs from the pin makes Maven skip the local file and look the
         # parent up remotely. Checked here, before any coordinate is matched, so the defect is named.
         if shipped and (text(pom, "version") is not None or text(pom, "groupId") is None):
-            defect = "declares no <groupId> of its own" if text(pom, "groupId") is None else "declares a <version> of its own"
+            defect = (
+                "declares no <groupId> of its own"
+                if text(pom, "groupId") is None
+                else "declares a <version> of its own"
+            )
             raise Failure(f"devkit {pinned_version()}'s {entry} {defect}: a defective devkit release; pin another one.")
         shipped.append(Parent(entry, pom, f"{text(pom, 'groupId') or '?'}:{text(pom, 'artifactId') or '?'}"))
     return shipped
@@ -1043,9 +1053,7 @@ def check() -> str:
                     f"{literal} where a pom refers to it, then remove the property."
                 )
             if prop.tag in owned:
-                raise Failure(
-                    f"partial migration: remove <{prop.tag}> from {shown(path)}; the parent owns it."
-                )
+                raise Failure(f"partial migration: remove <{prop.tag}> from {shown(path)}; the parent owns it.")
             if prop.tag in HOOKS:
                 raise Failure(
                     f"<{prop.tag}> in {shown(path)} is a hook of devkit's derived parents, "

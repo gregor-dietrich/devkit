@@ -40,8 +40,10 @@ from vaadin_node_version import fail, lines, listed, prop, verified
 NS = "{http://pmd.sourceforge.net/ruleset/2.0.0}"
 # a reference to a category of the Java rules, or to one rule of one
 REF = re.compile(r"category/java/([a-z]+)\.xml(?:/(\w+))?")
-REGENERATE = ("python3 -I tests/pmd_rules.py --write java/config/pmd-ruleset.xml java/checksums/checksums.sha256 "
-              "~/.m2/repository java/parent/pom.xml tests/pmd_rules.txt")
+REGENERATE = (
+    "python3 -I tests/pmd_rules.py --write java/config/pmd-ruleset.xml java/checksums/checksums.sha256 "
+    "~/.m2/repository java/parent/pom.xml tests/pmd_rules.txt"
+)
 
 
 def references(ruleset: Path) -> list[tuple[str, str | None, list[str]]]:
@@ -83,8 +85,13 @@ def active(ruleset: Path, checksums: Path, repo: Path, version: str) -> list[str
     named |= {(category, rule) for category, rule, _ in refs if rule}
     stale = sorted(f"category/java/{category}.xml/{name}" for category, name in named if name not in held[category])
     stale and fail(f"{ruleset} names rules PMD {version} lacks or deprecates: {stale}")
-    return sorted({f"{category}/{name}" for category, rule, excluded in refs
-                   for name in ([rule] if rule else held[category].difference(excluded))})
+    return sorted(
+        {
+            f"{category}/{name}"
+            for category, rule, excluded in refs
+            for name in ([rule] if rule else held[category].difference(excluded))
+        }
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -105,16 +112,25 @@ def main(argv: list[str]) -> int:
     current = committed.read_bytes().decode("utf-8")
     if current != text:
         names = set(current.splitlines())
-        detail = [*lines("left (only the list has):", "-", sorted(names - set(computed))),
-                  *lines("joined (the list lacks):", "+", sorted(set(computed) - names))]
-        fail("\n".join([
-            f"{committed} is not the rules {ruleset} leaves on in PMD {version}",
-            *(detail or ["its names are the computed ones in another order, with duplicates or with other line ends"]),
-            "give each rule that left its replacement or accept the loss on purpose and exclude a new one "
-            "Checkstyle already enforces",
-            f"then regenerate it with: {REGENERATE}",
-            "and list its diff in the upgrade note",
-        ]))
+        detail = [
+            *lines("left (only the list has):", "-", sorted(names - set(computed))),
+            *lines("joined (the list lacks):", "+", sorted(set(computed) - names)),
+        ]
+        fail(
+            "\n".join(
+                [
+                    f"{committed} is not the rules {ruleset} leaves on in PMD {version}",
+                    *(
+                        detail
+                        or ["its names are the computed ones in another order, with duplicates or with other line ends"]
+                    ),
+                    "give each rule that left its replacement or accept the loss on purpose and exclude a new one "
+                    "Checkstyle already enforces",
+                    f"then regenerate it with: {REGENERATE}",
+                    "and list its diff in the upgrade note",
+                ]
+            )
+        )
     print(f"{committed} is the rules {ruleset} leaves on in PMD {version} ({len(computed)} rules)")
     return 0
 

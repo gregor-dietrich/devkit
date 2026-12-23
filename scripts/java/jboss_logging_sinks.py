@@ -64,13 +64,16 @@ def generate(classpath: str, classes: list[str]) -> list[str]:
     for cls in classes:
         javap = subprocess.run(
             ["javap", "-s", "-public", "-cp", classpath, cls],
-            capture_output=True, text=True, check=True, timeout=JAVAP_TIMEOUT_SECONDS,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=JAVAP_TIMEOUT_SECONDS,
         ).stdout.splitlines()
         for signature, descriptor in zip(javap, javap[1:]):
             name = re.match(r"\s+public .*?(\w+)\(", signature)
             desc = re.fullmatch(r"\s+descriptor: (\(.*\)V)", descriptor)
             if name and desc and name[1] in NAMES:
-                params = re.findall(PARAM, desc[1][1:desc[1].index(")")])
+                params = re.findall(PARAM, desc[1][1 : desc[1].index(")")])
                 slots = ",".join(map(str, sink_slots(name[1], params)))
                 lines.add(f"{cls.replace('.', '/')}.{name[1]}{desc[1]}:{slots}")
     return sorted(lines)

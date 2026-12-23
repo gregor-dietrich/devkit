@@ -72,7 +72,9 @@ def group_files(default: str, files: list[str], profiles: dict[str, str]) -> lis
         held[max(subtrees, key=len, default=None)].append(file)
     for subtree, group in held.items():
         if subtree and not group:
-            raise ValueError(f"devkit.toml: [markdown.profiles] subtree {subtree!r} holds no Markdown file lint-md checks (symlinks and deleted files are skipped)")
+            raise ValueError(
+                f"devkit.toml: [markdown.profiles] subtree {subtree!r} holds no Markdown file lint-md checks (symlinks and deleted files are skipped)"
+            )
     return [(profiles[subtree] if subtree else default, group) for subtree, group in held.items() if group]
 
 

@@ -155,7 +155,10 @@ class Collector(ast.NodeVisitor):
         for alias in node.names:
             # "import re", "import re._parser" and "import re as r" bind the module; "import os.path" binds "os".
             top = alias.name.partition(".")[0]
-            self.bind(alias.asname or top, ("import", "re") if (alias.name if alias.asname else top) == "re" else ("other", None))
+            self.bind(
+                alias.asname or top,
+                ("import", "re") if (alias.name if alias.asname else top) == "re" else ("other", None),
+            )
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
@@ -342,7 +345,9 @@ def accepted_keys(entries: Any) -> set[Key]:
     found: set[Key] = set()
     for number, entry in enumerate(entries, 1):
         if stray := sorted(set(entry) - ENTRY_KEYS):
-            raise Failure(f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only file, function and reason.")
+            raise Failure(
+                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only file, function and reason."
+            )
         for name, example in (("file", '"src/app/names.py"'), ("function", '"check_name", or "<module>"')):
             value = entry.get(name)
             if not isinstance(value, str) or not value.strip():
@@ -350,7 +355,9 @@ def accepted_keys(entries: Any) -> set[Key]:
         key = (os.path.normpath(entry["file"]), entry["function"])
         reason = entry.get("reason")
         if not isinstance(reason, str) or not reason.strip():
-            raise Failure(f"{ACCEPTED} entry {number} ({show(key)}) needs a reason saying why the match is safe on a trailing newline.")
+            raise Failure(
+                f"{ACCEPTED} entry {number} ({show(key)}) needs a reason saying why the match is safe on a trailing newline."
+            )
         if key in found:
             raise Failure(f"{ACCEPTED} accepts {show(key)} twice; remove one entry.")
         found.add(key)
@@ -363,7 +370,9 @@ def excluded_files(entries: Any) -> set[str]:
     found: set[str] = set()
     for number, entry in enumerate(entries, 1):
         if stray := sorted(set(entry) - EXCLUDED_KEYS):
-            raise Failure(f"{EXCLUDED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only file and reason.")
+            raise Failure(
+                f"{EXCLUDED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only file and reason."
+            )
         value = entry.get("file")
         if not isinstance(value, str) or not value.strip():
             raise Failure(f'{EXCLUDED} entry {number} needs file = "src/fixtures/py2.py".')
@@ -390,7 +399,9 @@ def config() -> tuple[set[Key], set[str]]:
         raise Failure(f"{TABLE} sets unknown key(s) {', '.join(stray)}; it reads only {', '.join(sorted(KEYS))}.")
     accepted, excluded = accepted_keys(table.get("accepted", [])), excluded_files(table.get("excluded", []))
     if both := sorted(key for key in accepted if key[0] in excluded):
-        raise Failure(f"{ACCEPTED} accepts {show(both[0])}, a file {EXCLUDED} excludes; remove the accepted entry, an excluded file is not scanned.")
+        raise Failure(
+            f"{ACCEPTED} accepts {show(both[0])}, a file {EXCLUDED} excludes; remove the accepted entry, an excluded file is not scanned."
+        )
     return accepted, excluded
 
 
@@ -432,8 +443,20 @@ def run() -> str:
     errors += [f"ERROR: stale {ENTRY} entry, no anchored .match() or .search() in: {show(key)}" for key in stale]
     errors += [f"ERROR: stale {EXCLUDED_ENTRY} entry, git lists no such Python file: {name}" for name in gone]
     if errors:
-        remedies = [f"fix the file so that the Python .python-version pins parses it, or exclude it with an {EXCLUDED_ENTRY} entry in devkit.toml (file and a reason)"] if unparsed else []
-        remedies += [f"use re.fullmatch (or \\A...\\Z), or accept the function with an {ENTRY} entry in devkit.toml (file, function and a reason)"] if new else []
+        remedies = (
+            [
+                f"fix the file so that the Python .python-version pins parses it, or exclude it with an {EXCLUDED_ENTRY} entry in devkit.toml (file and a reason)"
+            ]
+            if unparsed
+            else []
+        )
+        remedies += (
+            [
+                f"use re.fullmatch (or \\A...\\Z), or accept the function with an {ENTRY} entry in devkit.toml (file, function and a reason)"
+            ]
+            if new
+            else []
+        )
         remedies += ["remove the stale entries from devkit.toml"] if stale or gone else []
         print("\n".join(errors), file=sys.stderr)
         print(f"To fix: {'; '.join(remedies)}.", file=sys.stderr)

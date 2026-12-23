@@ -176,8 +176,6 @@ def _image_message(token: str, first_party: tuple[str, ...]) -> str | None:
     )
 
 
-
-
 # --- Dockerfiles -----------------------------------------------------------
 #
 # A Dockerfile's basename, case-insensitive: dockerfile or containerfile alone or
@@ -403,9 +401,7 @@ _YAML_ODD_KEY_RE = re.compile(
 # A `services` key wherever a key can start, in any spelling: the reader takes only a
 # plain `services:` line (_YAML_SERVICES_RE), so a quoted, spaced, anchored or flow
 # one is unreadable. A scan: .search.
-_YAML_SERVICES_KEY_RE = re.compile(
-    rf"(?:^|[{{\[,])[ \t]*(?:-[ \t]+)*{_YAML_KEY_PROPERTIES}([\"']?)services\1[ \t]*:"
-)
+_YAML_SERVICES_KEY_RE = re.compile(rf"(?:^|[{{\[,])[ \t]*(?:-[ \t]+)*{_YAML_KEY_PROPERTIES}([\"']?)services\1[ \t]*:")
 # Compose build keys that replace the frontend or a stage's image: unreadable in every
 # shape, map or `- KEY=value` list. A scan: .search.
 _YAML_BUILD_OVERRIDE_RE = re.compile(r"BUILDKIT_SYNTAX|additional_contexts")
@@ -657,9 +653,13 @@ def yaml_references(text: str, compose: bool = False) -> Iterator[tuple[int, str
             continue
         if scalar is not None:
             scalar, escaped, mapped = _yaml_scan(line, scalar)
-            span_unread |= escaped or mapped or any(
-                pattern.search(line) is not None
-                for pattern in (_YAML_PIN_KEY_RE, _YAML_SERVICES_KEY_RE, _YAML_BUILD_OVERRIDE_RE)
+            span_unread |= (
+                escaped
+                or mapped
+                or any(
+                    pattern.search(line) is not None
+                    for pattern in (_YAML_PIN_KEY_RE, _YAML_SERVICES_KEY_RE, _YAML_BUILD_OVERRIDE_RE)
+                )
             )
             if scalar is None and span is not None and span_unread:
                 yield span[0], _UNCLASSIFIED, span[1], None
@@ -862,12 +862,16 @@ def _yaml_messages(
             message = _named_file_message(kind, path, value, listed)
         elif kind == _BUILT_IMAGE:
             message = (
-                f"image {value!r} is first-party and built by this service, which has no "
-                "'pull_policy: build': compose may otherwise take that name from the registry instead "
-                "of building it; write 'pull_policy: build' in the service itself (extends: and merge "
-                "keys are not followed), or, where the image is meant to be pulled, move build: to "
-                "another compose file"
-            ) if _is_first_party(value.removeprefix(_DOCKER_PREFIX), first_party) else None
+                (
+                    f"image {value!r} is first-party and built by this service, which has no "
+                    "'pull_policy: build': compose may otherwise take that name from the registry instead "
+                    "of building it; write 'pull_policy: build' in the service itself (extends: and merge "
+                    "keys are not followed), or, where the image is meant to be pulled, move build: to "
+                    "another compose file"
+                )
+                if _is_first_party(value.removeprefix(_DOCKER_PREFIX), first_party)
+                else None
+            )
         elif kind == _IMAGE and action and _URL_MARK not in value and is_dockerfile(value):
             message = _named_file_message(_IMAGE, path, value, listed)  # a Docker container action's Dockerfile
         else:
@@ -941,7 +945,7 @@ def load_pins(toml_path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
         if not (isinstance(entry, str) and entry == entry.lower() and _IMAGE_NAME_RE.fullmatch(entry)):
             raise ValueError(
                 f"{toml_path.name}: [pins] first-party entry {entry!r} is not a lowercase image "
-                "namespace without tag or digest, e.g. \"registry.example/team\""
+                'namespace without tag or digest, e.g. "registry.example/team"'
             )
         host = familiar_repository(entry)
         if "/" not in host and _is_registry_host(host):
@@ -959,7 +963,7 @@ def load_pins(toml_path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
         ):
             raise ValueError(
                 f"{toml_path.name}: [pins] extra entry {entry!r} is not a relative pattern of .yml or "
-                ".yaml files inside the project, e.g. \"docs/*.yml\""
+                '.yaml files inside the project, e.g. "docs/*.yml"'
             )
     return tuple(first_party), tuple(extra)
 

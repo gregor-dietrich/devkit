@@ -27,7 +27,16 @@ def python_files(root: Path, tops: list[Path]) -> list[Path]:
     under tops, each once; a tracked file deleted from disk, and a symlink, are skipped. The
     user's global excludes (core.excludesFile) do not apply.
     """
-    command = ["git", "-c", "core.excludesFile=/dev/null", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    command = [
+        "git",
+        "-c",
+        "core.excludesFile=/dev/null",
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]
     try:
         listed = subprocess.run(command, cwd=root, capture_output=True, check=False)
     except OSError as exc:
@@ -37,5 +46,7 @@ def python_files(root: Path, tops: list[Path]) -> list[Path]:
         raise Failure(f"git cannot list the files in {root}: {said or f'exit {listed.returncode}'}")
     found = {root / os.fsdecode(name) for name in listed.stdout.split(b"\0") if name.endswith(b".py")}
     return sorted(
-        path for path in found if not path.is_symlink() and path.is_file() and any(path.is_relative_to(top) for top in tops)
+        path
+        for path in found
+        if not path.is_symlink() and path.is_file() and any(path.is_relative_to(top) for top in tops)
     )

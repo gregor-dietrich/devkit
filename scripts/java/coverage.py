@@ -143,14 +143,12 @@ def main() -> None:
         if module_rows[module]:
             line_pct, branch_pct = calculate_coverage(module_rows[module])
             module_coverages[module] = (line_pct, branch_pct)
-            module_table_data.append(
-                [module, f"{line_pct:.1f}%", f"{branch_pct:.1f}%"])
+            module_table_data.append([module, f"{line_pct:.1f}%", f"{branch_pct:.1f}%"])
 
     if len(module_coverages) > 1:
         # Calculate true weighted average across all modules
         total_line_pct, total_branch_pct = calculate_coverage(rows)
-        module_table_data.append(
-            ["**Total**", f"**{total_line_pct:.1f}%**", f"**{total_branch_pct:.1f}%**"])
+        module_table_data.append(["**Total**", f"**{total_line_pct:.1f}%**", f"**{total_branch_pct:.1f}%**"])
         md += "## Summary by Module\n\n"
         md += render_table(module_headers, module_alignments, module_table_data)
         md += "\n"
@@ -168,16 +166,11 @@ def main() -> None:
 
     pkg_sorted = sorted(
         pkg_data.items(),
-        key=lambda x: (
-            x[1]["lc"] / (x[1]["lm"] + x[1]["lc"])
-            if (x[1]["lm"] + x[1]["lc"]) > 0
-            else 1.0
-        ),
+        key=lambda x: x[1]["lc"] / (x[1]["lm"] + x[1]["lc"]) if (x[1]["lm"] + x[1]["lc"]) > 0 else 1.0,
     )
 
     md += "## By Package (sorted by line coverage)\n\n"
-    pkg_headers = ["Package", "Lines Missed",
-                   "Lines Covered", "Line %", "Branch %"]
+    pkg_headers = ["Package", "Lines Missed", "Lines Covered", "Line %", "Branch %"]
     pkg_alignments = ["left", "right", "right", "right", "right"]
     pkg_table_data: List[List[str]] = []
 
@@ -199,13 +192,15 @@ def main() -> None:
     tl = total_lm + total_lc
     tb = total_bm + total_bc
     if tl > 0:
-        pkg_table_data.append([
-            "**Total**",
-            f"**{total_lm}**",
-            f"**{total_lc}**",
-            f"**{total_lc / tl * 100:.1f}%**",
-            f"**{total_bc / tb * 100:.1f}%**" if tb > 0 else "**100.0%**"
-        ])
+        pkg_table_data.append(
+            [
+                "**Total**",
+                f"**{total_lm}**",
+                f"**{total_lc}**",
+                f"**{total_lc / tl * 100:.1f}%**",
+                f"**{total_bc / tb * 100:.1f}%**" if tb > 0 else "**100.0%**",
+            ]
+        )
     else:
         pkg_table_data.append(["**Total**", "0", "0", "100.0%", "100.0%"])
 
@@ -216,8 +211,7 @@ def main() -> None:
     rows_sorted = sorted(
         rows,
         key=lambda r: (
-            (int(r["LINE_COVERED"]) /
-             (int(r["LINE_MISSED"]) + int(r["LINE_COVERED"])))
+            (int(r["LINE_COVERED"]) / (int(r["LINE_MISSED"]) + int(r["LINE_COVERED"])))
             if (int(r["LINE_MISSED"]) + int(r["LINE_COVERED"])) > 0
             else 1.0
         ),
@@ -225,8 +219,7 @@ def main() -> None:
 
     md += "## By File (sorted by line coverage)\n\n"
     md += "> **Note:** Files with full line _and_ branch coverage have been omitted.\n\n"
-    file_headers = ["Package", "Class", "Lines Missed",
-                    "Lines Covered", "Line %", "Branch %"]
+    file_headers = ["Package", "Class", "Lines Missed", "Lines Covered", "Line %", "Branch %"]
     file_alignments = ["left", "left", "right", "right", "right", "right"]
     file_table_data: List[List[str]] = []
 

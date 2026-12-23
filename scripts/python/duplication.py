@@ -82,7 +82,9 @@ def accepted_pairs(entries: Any) -> dict[Pair, int | None]:
     found: dict[Pair, int | None] = {}
     for number, entry in enumerate(entries, 1):
         if stray := sorted(set(entry) - ENTRY_KEYS):
-            raise Failure(f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only files, max-tokens and reason.")
+            raise Failure(
+                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only files, max-tokens and reason."
+            )
         files = entry.get("files")
         if not is_strings(files) or len(files) != 2:
             raise Failure(
@@ -92,12 +94,16 @@ def accepted_pairs(entries: Any) -> dict[Pair, int | None]:
         key = pair(*files)
         reason = entry.get("reason")
         if not isinstance(reason, str) or not reason.strip():
-            raise Failure(f"{ACCEPTED} entry {number} ({show(key)}) needs a reason saying why the duplication is deliberate.")
+            raise Failure(
+                f"{ACCEPTED} entry {number} ({show(key)}) needs a reason saying why the duplication is deliberate."
+            )
         if key in found:
             raise Failure(f"{ACCEPTED} accepts {show(key)} twice; remove one entry.")
         ceiling = entry.get("max-tokens")
         if "max-tokens" in entry and (isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 1):
-            raise Failure(f"{ACCEPTED} entry {number} ({show(key)}): max-tokens must be a positive integer, not {ceiling!r}.")
+            raise Failure(
+                f"{ACCEPTED} entry {number} ({show(key)}): max-tokens must be a positive integer, not {ceiling!r}."
+            )
         found[key] = ceiling
     return found
 
@@ -107,7 +113,9 @@ def config() -> Config:
     table = python.get("duplication") if isinstance(python, dict) else None
     example = 'e.g. paths = ["src", "tests"]'
     if not isinstance(table, dict):
-        raise Failure(f"devkit.toml has no [python.duplication] table; add one whose paths lists what jscpd scans, {example}.")
+        raise Failure(
+            f"devkit.toml has no [python.duplication] table; add one whose paths lists what jscpd scans, {example}."
+        )
     if stray := sorted(set(table) - KEYS):
         raise Failure(f"{TABLE} sets unknown key(s) {', '.join(stray)}; it reads only {', '.join(sorted(KEYS))}.")
     if "paths" not in table:
@@ -116,12 +124,16 @@ def config() -> Config:
         raise Failure(f"{TABLE}: paths must be a non-empty list of project-relative paths, {example}.")
     min_tokens = table.get("min-tokens", DEFAULT_MIN_TOKENS)
     if isinstance(min_tokens, bool) or not isinstance(min_tokens, int) or min_tokens < 1:
-        raise Failure(f"{TABLE}: min-tokens must be a positive integer (default {DEFAULT_MIN_TOKENS}), not {min_tokens!r}.")
+        raise Failure(
+            f"{TABLE}: min-tokens must be a positive integer (default {DEFAULT_MIN_TOKENS}), not {min_tokens!r}."
+        )
     ignore = table.get("ignore", [])
     if not is_strings(ignore):
         raise Failure(f'{TABLE}: ignore must be a list of jscpd glob patterns, e.g. ignore = ["**/migrations/**"].')
     if comma := next((glob for glob in ignore if "," in glob), None):
-        raise Failure(f"{TABLE}: ignore pattern {comma} holds a comma, which jscpd splits on; list each glob on its own.")
+        raise Failure(
+            f"{TABLE}: ignore pattern {comma} holds a comma, which jscpd splits on; list each glob on its own."
+        )
     paths = [project_path(name) for name in table["paths"]]
     accepted = accepted_pairs(table.get("accepted", []))
     if not (files := python_files(ROOT, paths)):
@@ -149,12 +161,18 @@ def scan(jscpd: str, files: list[Path], min_tokens: int, ignore: list[str]) -> l
         command = [jscpd, "--min-tokens", str(min_tokens), "--format", "python", "--absolute"]
         command += ["--reporters", "json", "--output", str(output)]
         command += [f"--ignore={glob}" for glob in ignore] + [str(path) for path in files]
-        env = {name: value for name, value in os.environ.items() if name not in {"XDG_CONFIG_HOME", "NODE_PATH", "NODE_OPTIONS"}}
+        env = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in {"XDG_CONFIG_HOME", "NODE_PATH", "NODE_OPTIONS"}
+        }
         run_jscpd(command, work / "cwd", env | {"HOME": str(work / "home")})
         try:
             report = json.loads((output / "jscpd-report.json").read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
-            raise Failure("jscpd wrote no report, so its clones are unknown; its output format changed under devkit.") from exc
+            raise Failure(
+                "jscpd wrote no report, so its clones are unknown; its output format changed under devkit."
+            ) from exc
         except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError both subclass it
             raise Failure(f"cannot read jscpd's report: {exc}") from exc
     clones = report.get("duplicates") if isinstance(report, dict) else None
@@ -168,7 +186,13 @@ def run_jscpd(command: list[str], cwd: Path, env: dict[str, str]) -> None:
     runs the platform binary as a child."""
     try:
         process = subprocess.Popen(
-            command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+            command,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
         )
     except OSError as exc:
         # The files are its arguments: beyond the system's limit (ARG_MAX, some 2 MB on Linux) exec fails.
@@ -197,10 +221,14 @@ def by_pair(clones: list[dict[str, Any]], root: Path) -> dict[Pair, tuple[int, l
             key = pair(os.path.relpath(first["name"], root), os.path.relpath(second["name"], root))
             where = [f"{os.path.relpath(f['name'], root)}:{f['start']}-{f['end']}" for f in (first, second)]
         except (KeyError, TypeError, ValueError) as exc:  # ValueError: os.path.relpath of an empty name
-            raise Failure(f"jscpd's report has a clone without its files ({exc!r}); its format changed under devkit.") from exc
+            raise Failure(
+                f"jscpd's report has a clone without its files ({exc!r}); its format changed under devkit."
+            ) from exc
         tokens = clone.get("tokens")
         if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 1:
-            raise Failure(f"jscpd's report has a clone without its tokens ({tokens!r}); its format changed under devkit.")
+            raise Failure(
+                f"jscpd's report has a clone without its tokens ({tokens!r}); its format changed under devkit."
+            )
         total, lines = found.get(key, (0, []))
         lines.append(f"    {where[0]} and {where[1]} ({tokens} tokens)")
         found[key] = (total + tokens, lines)
@@ -212,12 +240,16 @@ def control(jscpd: str) -> None:
     found = by_pair(scan(jscpd, sorted(CONTROLS.glob("*.py")), DEFAULT_MIN_TOKENS, []), CONTROLS)
     if list(found) != [CONTROL_PAIR]:
         reported = ", ".join(show(key) for key in found) or "no clone"
-        raise Failure(f"jscpd's detector control failed: it reported {reported}, not exactly {show(CONTROL_PAIR)} in {CONTROLS}.")
+        raise Failure(
+            f"jscpd's detector control failed: it reported {reported}, not exactly {show(CONTROL_PAIR)} in {CONTROLS}."
+        )
 
 
 def check_config() -> str:
     settings = config()
-    if unset := [(number, key) for number, (key, ceiling) in enumerate(settings.accepted.items(), 1) if ceiling is None]:
+    if unset := [
+        (number, key) for number, (key, ceiling) in enumerate(settings.accepted.items(), 1) if ceiling is None
+    ]:
         for number, key in unset:
             said = f"ERROR: {ACCEPTED} entry {number} ({show(key)}) sets no max-tokens;"
             print(f"{said} make lint reports the figure jscpd measures for the pair.", file=sys.stderr)
@@ -236,7 +268,8 @@ def run(jscpd: str) -> str:
     grown = [key for key in sorted(found) if (ceiling := settings.accepted.get(key)) and found[key][0] > ceiling]
     unset = [key for key in sorted(found) if key in settings.accepted and settings.accepted[key] is None]
     errors = [
-        f"ERROR: duplicated code not accepted in devkit.toml: {show(key)} ({found[key][0]} tokens)\n" + "\n".join(found[key][1])
+        f"ERROR: duplicated code not accepted in devkit.toml: {show(key)} ({found[key][0]} tokens)\n"
+        + "\n".join(found[key][1])
         for key in new
     ]
     errors += [
@@ -244,7 +277,10 @@ def run(jscpd: str) -> str:
         f"over its max-tokens of {settings.accepted[key]}\n" + "\n".join(found[key][1])
         for key in grown
     ]
-    errors += [f"ERROR: {ENTRY} entry for {show(key)} sets no max-tokens; jscpd measures {found[key][0]} tokens" for key in unset]
+    errors += [
+        f"ERROR: {ENTRY} entry for {show(key)} sets no max-tokens; jscpd measures {found[key][0]} tokens"
+        for key in unset
+    ]
     errors += [f"ERROR: stale {ENTRY} entry, no longer duplicated: {show(key)}" for key in stale]
     if errors:
         accept = (
@@ -261,7 +297,9 @@ def run(jscpd: str) -> str:
     for key in sorted(found):
         if (ceiling := settings.accepted[key]) and found[key][0] < ceiling:
             total = found[key][0]
-            print(f"NOTE: {show(key)} measures {total} tokens, below its max-tokens of {ceiling}; lower max-tokens to {total}.")
+            print(
+                f"NOTE: {show(key)} measures {total} tokens, below its max-tokens of {ceiling}; lower max-tokens to {total}."
+            )
     return f"jscpd: no duplicated code beyond the {len(settings.accepted)} accepted file pair(s)."
 
 

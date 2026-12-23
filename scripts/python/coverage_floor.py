@@ -61,7 +61,10 @@ def main() -> None:
         sys.exit(2)
     path, floor, label = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
     if not FLOOR.fullmatch(floor):
-        print(f"ERROR: COVERAGE_FLOOR '{floor}' is not a percent from 0 to 100; fix it in the project Makefile.", file=sys.stderr)
+        print(
+            f"ERROR: COVERAGE_FLOOR '{floor}' is not a percent from 0 to 100; fix it in the project Makefile.",
+            file=sys.stderr,
+        )
         sys.exit(2)
     try:
         print(f"{label}: {check(path, floor)}")

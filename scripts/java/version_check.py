@@ -331,8 +331,10 @@ def get_latest_version(bases: list[str], group: str, artifact: str) -> str | Non
                     while chunk := response.read1(65536):  # chunks, so the size cap is checked as they arrive
                         body += chunk
                         if len(body) > MAX_METADATA_BYTES:
-                            print(f"Error: {group}:{artifact} — metadata over {MAX_METADATA_BYTES} bytes, given up",
-                                  file=sys.stderr)
+                            print(
+                                f"Error: {group}:{artifact} — metadata over {MAX_METADATA_BYTES} bytes, given up",
+                                file=sys.stderr,
+                            )
                             return None
             finally:
                 signal.setitimer(signal.ITIMER_REAL, 0)
@@ -343,8 +345,10 @@ def get_latest_version(bases: list[str], group: str, artifact: str) -> str | Non
                 continue
             return None
         except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError, LookupTimeout) as exc:
-            print(f"Error: {group}:{artifact} — {str(exc)!r} from {base}, which the rest of this run skips",
-                  file=sys.stderr)
+            print(
+                f"Error: {group}:{artifact} — {str(exc)!r} from {base}, which the rest of this run skips",
+                file=sys.stderr,
+            )
             bases.remove(base)
             continue
         break

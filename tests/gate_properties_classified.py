@@ -77,20 +77,28 @@ def main(argv: list[str]) -> int:
         return 2
     snapshot, table, run_sh, contract = (Path(arg) for arg in argv)
     snap = read(snapshot).splitlines()
-    entries = [(number, line) for number, line in enumerate(read(table).splitlines(), 1)
-               if line.strip() and not line.startswith("#")]
+    entries = [
+        (number, line)
+        for number, line in enumerate(read(table).splitlines(), 1)
+        if line.strip() and not line.startswith("#")
+    ]
     run_text = "\n".join(line for line in read(run_sh).splitlines() if not line.lstrip().startswith("#"))
     texts, section = labels(run_text), parent_pom(read(contract))
     distinct = sorted(set(texts))
     problems: list[str] = []
     rows = ["\t".join(line.split("\t")[:4]) for _, line in entries]
     if rows != snap:
-        shown = [[row.replace("\t", " | ") for row in side]
-                 for side in ([r for r in snap if r not in rows], [r for r in rows if r not in snap])]
+        shown = [
+            [row.replace("\t", " | ") for row in side]
+            for side in ([r for r in snap if r not in rows], [r for r in rows if r not in snap])
+        ]
         first = next((i for i, (a, b) in enumerate(zip(rows, snap)) if a != b), min(len(rows), len(snap)))
         where = f"table line {entries[first][0]}" if first < len(entries) else "the end of the table"
-        problems += [f"the table's rows differ from {snapshot} line for line: first difference at row {first + 1} ({where})",
-                     *lines("rows the table lacks:", "-", shown[0]), *lines("rows the snapshot lacks:", "+", shown[1])]
+        problems += [
+            f"the table's rows differ from {snapshot} line for line: first difference at row {first + 1} ({where})",
+            *lines("rows the table lacks:", "-", shown[0]),
+            *lines("rows the snapshot lacks:", "+", shown[1]),
+        ]
     parsed = []
     for number, line in entries:
         fields = line.split("\t")

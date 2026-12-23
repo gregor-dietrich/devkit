@@ -43,9 +43,11 @@ def main(argv: list[str]) -> int:
     flow, jar, listing = frontend_tools(vaadin, checksums, repo)
     default = constant(listing, "DEFAULT_PNPM_VERSION", jar)
     if default != pnpm:
-        fail(f"devkit.vaadinPnpm in {package} is {pnpm}, but flow-build-tools {flow} (Vaadin {vaadin}) "
-             f"defaults to pnpm {default}; check the parser pin and the model of pnpm against {default} as the "
-             f"README's \"Gating devkit itself\" describes, then set devkit.vaadinPnpm to {default}")
+        fail(
+            f"devkit.vaadinPnpm in {package} is {pnpm}, but flow-build-tools {flow} (Vaadin {vaadin}) "
+            f"defaults to pnpm {default}; check the parser pin and the model of pnpm against {default} as the "
+            f'README\'s "Gating devkit itself" describes, then set devkit.vaadinPnpm to {default}'
+        )
     print(f"devkit.vaadinPnpm {pnpm} is the default pnpm of flow-build-tools {flow} (Vaadin {vaadin})")
     return 0
 

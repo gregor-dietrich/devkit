@@ -200,8 +200,17 @@ SPACES = ["\u00a0", "\u2003", "\u3000", "\u2028", "\x85", "\ufeff", "\u1680", "\
 EXACTS = ["1.0.0-rc.1", "'1.0.0-rc.1'", "1.0.0+b", "2.0.0-0", "1.0.0-rc.1+b.2", "6.6.6-x", '"1.0.0+b"']
 # Versions with a peer suffix of the shapes pnpm cuts at, and of those it does not.
 SUFFIXED = [
-    "6.6.6())(", "6.6.6)(", "6.6.6((x)", "6.6.6(x))", "6.6.6(x)y", "6.6.6(x)(y)", "6.6.6(x(y))", "1.0.0(patch_hash=h)",
-    "1.0.0(patch_hash=h)(p@1.0.0)", "1.0.0(p@1.0.0)(patch_hash=h)", "1.0.0(patch_hash=h)x(p@1.0.0)",
+    "6.6.6())(",
+    "6.6.6)(",
+    "6.6.6((x)",
+    "6.6.6(x))",
+    "6.6.6(x)y",
+    "6.6.6(x)(y)",
+    "6.6.6(x(y))",
+    "1.0.0(patch_hash=h)",
+    "1.0.0(patch_hash=h)(p@1.0.0)",
+    "1.0.0(p@1.0.0)(patch_hash=h)",
+    "1.0.0(patch_hash=h)x(p@1.0.0)",
 ]
 # A line a carriage return starts after a comment: a YAML parser reads it as a line, the readers as the comment.
 AFTER_CR = ["a: 6.6.6", "b: 6.6.6", "version: 6.6.6", "dependencies:", "- a", "x: 1", "  specifier: 1.0.0"]

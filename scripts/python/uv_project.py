@@ -108,7 +108,9 @@ def certifi_versions() -> list[str]:
         version = package.get("version")
         match = VERSION.fullmatch(version) if isinstance(version, str) else None
         if not match:
-            raise Failure(f"uv.lock's certifi package has no usable version ({version!r}); relock it with uv lock --upgrade-package certifi.")
+            raise Failure(
+                f"uv.lock's certifi package has no usable version ({version!r}); relock it with uv lock --upgrade-package certifi."
+            )
         versions.append(version)
         if below_floor(version, match, CERTIFI_FLOOR):
             below.append(version)
@@ -165,7 +167,9 @@ def members() -> list[str]:
     found: set[str] = set()
     for name in names:
         if name not in by_name:
-            raise Failure(f"uv.lock lists workspace member {name} but no package entry for it; regenerate it with uv lock.")
+            raise Failure(
+                f"uv.lock lists workspace member {name} but no package entry for it; regenerate it with uv lock."
+            )
         found.update(by_name[name])
     # A single project is no workspace member: its own package is the one at ".".
     if any("." in paths for paths in by_name.values()):

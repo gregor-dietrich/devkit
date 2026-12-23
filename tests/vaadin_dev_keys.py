@@ -38,8 +38,10 @@ BUILD = "vaadin.build."
 
 def keys(pom: Path) -> list[str]:
     """The tags of the systemProperties of POM's quarkus-maven-plugin configuration."""
-    found = [child.tag.removeprefix(NS)
-             for child in plugin(pom, "quarkus-maven-plugin").iterfind(f"{NS}configuration/{NS}systemProperties/*")]
+    found = [
+        child.tag.removeprefix(NS)
+        for child in plugin(pom, "quarkus-maven-plugin").iterfind(f"{NS}configuration/{NS}systemProperties/*")
+    ]
     return found or fail(f"{pom} sets no systemProperties on quarkus-maven-plugin")
 
 
@@ -69,8 +71,7 @@ def main(argv: list[str]) -> int:
     constants or fail(f"javap found no String constant in {CLASS} of {jar}")
     for name in runtime:
         name in constants or fail(f"{name} is not vaadin. plus a flow-server {flow} InitParameters constant")
-    print(f"{', '.join(runtime)} checked against flow-server {flow}'s InitParameters "
-          f"({skipped} {BUILD}* keys skipped)")
+    print(f"{', '.join(runtime)} checked against flow-server {flow}'s InitParameters ({skipped} {BUILD}* keys skipped)")
     return 0
 
 

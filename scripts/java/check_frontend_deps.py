@@ -639,8 +639,14 @@ def read_workspace_overrides(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str,
                 except LineError:
                     raise LineError(OVERRIDE_ENTRY) from None
                 if (
-                    flow or parsed.dashes or not parsed.key or not parsed.value or parsed.block is not None
-                    or parsed.value[0] in "[{" or indent not in (None, parsed.indent) or name == "<<"
+                    flow
+                    or parsed.dashes
+                    or not parsed.key
+                    or not parsed.value
+                    or parsed.block is not None
+                    or parsed.value[0] in "[{"
+                    or indent not in (None, parsed.indent)
+                    or name == "<<"
                     or not name.isascii()  # pnpm trims more than spaces
                 ):
                     raise LineError(OVERRIDE_ENTRY)
@@ -841,9 +847,7 @@ def check_min_pins(
     return errors
 
 
-def check_vaadin_versions(
-    label: str, found: Dict[str, Set[str]], expected: Dict[str, str]
-) -> Tuple[List[str], bool]:
+def check_vaadin_versions(label: str, found: Dict[str, Set[str]], expected: Dict[str, str]) -> Tuple[List[str], bool]:
     """Check that every @vaadin/* version matches Vaadin's manifest; returns (errors, drift).
 
     Drift is a wrong version, which the regeneration remedy helps with; not an alias, a link or a patch.
@@ -929,7 +933,9 @@ def main() -> None:
         files["package.json"] = collect_pkg_json(pkg_json, guarded, {})
         if pnpm:
             fields = {"packageManager": pkg_json, "devEngines.packageManager": pkg_json.get("devEngines")}
-            present = [name for name, holder in fields.items() if isinstance(holder, dict) and "packageManager" in holder]
+            present = [
+                name for name, holder in fields.items() if isinstance(holder, dict) and "packageManager" in holder
+            ]
             if present:
                 raise ValueError(
                     f"{pkg_json_path} sets {' and '.join(present)}, which can make pnpm run another version than the "

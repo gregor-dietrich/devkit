@@ -23,8 +23,13 @@ MIN_JAVA = 24
 # The variables the program's JVM must not read: a class path, an alternate VM, and the five JVM option variables
 # (jvm_option_vars of scripts/lib/forced_args.sh; tests/unused_methods_test.sh derives the list from there).
 DROPPED_ENV = {
-    "CLASSPATH", "JDK_ALTERNATE_VM",
-    "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "OPENJ9_JAVA_OPTIONS", "IBM_JAVA_OPTIONS",
+    "CLASSPATH",
+    "JDK_ALTERNATE_VM",
+    "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "_JAVA_OPTIONS",
+    "OPENJ9_JAVA_OPTIONS",
+    "IBM_JAVA_OPTIONS",
 }
 
 
@@ -67,8 +72,12 @@ def listed_modules() -> list[str]:
     for directory, subdirs, _ in os.walk("."):
         if "target" in subdirs and classpath_file(directory).is_file():
             found.append(os.path.relpath(directory))
-        subdirs[:] = [name for name in subdirs if name not in {"node_modules", ".git", "target"}
-                      and not os.path.lexists(os.path.join(directory, name, ".git"))]
+        subdirs[:] = [
+            name
+            for name in subdirs
+            if name not in {"node_modules", ".git", "target"}
+            and not os.path.lexists(os.path.join(directory, name, ".git"))
+        ]
     return sorted(found)
 
 
@@ -85,7 +94,9 @@ def all_modules(given: list[str]) -> list[str]:
 def has_file(directory: str, suffix: str, not_this: tuple[str, ...]) -> bool:
     """Whether a file with the suffix, other than those named, lies under the directory."""
     return os.path.isdir(directory) and any(
-        name.endswith(suffix) and name not in not_this for _, _, names in os.walk(directory, onerror=unreadable) for name in names
+        name.endswith(suffix) and name not in not_this
+        for _, _, names in os.walk(directory, onerror=unreadable)
+        for name in names
     )
 
 
@@ -97,8 +108,11 @@ def compiled_modules(modules: list[str], what: str, not_this: tuple[str, ...]) -
         if has_file(f"{module}/target/classes", ".class", tuple(f"{stem}.class" for stem in not_this)):
             compiled.append(module)
         elif has_file(f"{module}/src/main/java", ".java", tuple(f"{stem}.java" for stem in not_this)):
-            print(f"Not checked for {what}: module {module} has sources but no compiled class "
-                  "(<skipMain>, or an output directory other than target/classes?).", flush=True)
+            print(
+                f"Not checked for {what}: module {module} has sources but no compiled class "
+                "(<skipMain>, or an output directory other than target/classes?).",
+                flush=True,
+            )
     return compiled
 
 
@@ -117,7 +131,12 @@ def run(java: str, program: str, modules: list[str], name: str) -> list[str]:
     try:
         # cwd is devkit's scripts/java, never the project's: the launcher's default class path is the working directory.
         process = subprocess.Popen(
-            command, cwd=HERE, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            command,
+            cwd=HERE,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             start_new_session=True,
         )
     except OSError as exc:
@@ -131,7 +150,10 @@ def run(java: str, program: str, modules: list[str], name: str) -> list[str]:
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
     if process.returncode != 0:
-        said = "\n    ".join(printable(line) for line in err.decode("utf-8", "replace").expandtabs().strip().split("\n")) or "nothing"
+        said = (
+            "\n    ".join(printable(line) for line in err.decode("utf-8", "replace").expandtabs().strip().split("\n"))
+            or "nothing"
+        )
         raise Failure(f"{name} failed (exit {process.returncode}). It reported:\n    {said}")
     try:
         text = out.decode("utf-8")
@@ -140,8 +162,16 @@ def run(java: str, program: str, modules: list[str], name: str) -> list[str]:
     return text.removesuffix("\n").split("\n") if text else []
 
 
-def run_check(script: str, *, check: str, what: str, not_this: tuple[str, ...],
-              find: Callable[[str, list[str]], list[str]], fix: str, verdict: str) -> None:
+def run_check(
+    script: str,
+    *,
+    check: str,
+    what: str,
+    not_this: tuple[str, ...],
+    find: Callable[[str, list[str]], list[str]],
+    fix: str,
+    verdict: str,
+) -> None:
     """The command line "script [--only] JAVA MODULE..." of a check over the modules' classes: without --only the
     other listed modules are read too. find gives the ERROR lines, which fix follows; what, capitalised, and verdict
     make up the line of a pass; check names the check to the JDK floor, what and not_this are those of
@@ -151,7 +181,7 @@ def run_check(script: str, *, check: str, what: str, not_this: tuple[str, ...],
     if not args[only:][1:]:
         print(f"usage: {script} [--only] JAVA MODULE...", file=sys.stderr)
         sys.exit(2)
-    java, given = args[only], args[only + 1:]
+    java, given = args[only], args[only + 1 :]
     try:
         check_version(check)
         java = java_command(java)
@@ -166,5 +196,8 @@ def run_check(script: str, *, check: str, what: str, not_this: tuple[str, ...],
         print(fix, file=sys.stderr)
         sys.exit(1)
     label = what[0].upper() + what[1:]
-    print(f"{label}: {verdict}. Modules read: {', '.join(compiled)}."
-          if compiled else f"{label}: no module has a compiled class, so nothing was checked.")
+    print(
+        f"{label}: {verdict}. Modules read: {', '.join(compiled)}."
+        if compiled
+        else f"{label}: no module has a compiled class, so nothing was checked."
+    )
