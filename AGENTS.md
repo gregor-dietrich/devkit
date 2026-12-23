@@ -189,16 +189,19 @@ break a gate silently.
   script's own `tests/*_test.sh`. `tests/run.sh shell` runs all of them and
   `tests/run.sh floor` repeats them under two other Pythons: leave both to
   `make gate`, which a push needs anyway.
-- Before a push, also run the java checks the change needs:
-  `tests/run.sh --changed origin/main java`. It compares the working tree,
-  untracked files included, with the merge base, prints what each changed path
-  selects and adds the checks those build on. A path `java_map` in
-  `tests/run.sh` does not name selects the whole part. One that nearly every
-  check runs, such as the parent POM, selects the fixtures' own targets, so a
-  change to it needs a check of its own, or `--only REGEX` for the checks that
-  judge it. The report names the checks that ran and says that CI runs the rest.
-- A java check that reads what an earlier one leaves in `$work` joins that one's
-  `exempt` pattern, and a new file the java part runs gets a row in `java_map`.
+- Before `make gate`, also run the java checks the change needs:
+  `tests/run.sh --changed origin/main java`, which counts uncommitted and
+  untracked files. A path no row of `java_map` in `tests/run.sh` names selects
+  the whole part. One that nearly every check runs, such as the parent POM,
+  selects the fixtures' own targets and few others: give such a change a check
+  of its own, or add `tests/run.sh --only REGEX java` for the checks that judge
+  it (`tests/run.sh --list java` prints the labels `REGEX` is matched against).
+  The report names the checks that ran and says that CI runs the rest.
+- A new or renamed java check has to match the `exempt` pattern of each earlier
+  check whose output it needs, directly or through another check, and the
+  `java_map` row of each file it runs through make or a script: no test reports
+  a miss. A new file gets a row in `java_map`, with `-` where the java part does
+  not use it.
 - After a push, suggest a monitor of the pull request's CI run in the report;
   start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when
