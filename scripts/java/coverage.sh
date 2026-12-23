@@ -25,8 +25,9 @@ maven_status=0
 # Everything this run wrote is newer than the marker; backdated a second because find -newer is
 # strict and mtimes are coarse (python3, as touch -d is not portable).
 marker=$(mktemp)
-trap 'rm -f "$marker" ${found:+"$found"}' EXIT
+trap 'rm -f "$marker" ${found:+"$found"} ${maven_log:+"$maven_log"}' EXIT
 found=$(mktemp)
+maven_log=$(mktemp)
 python3 -I -c 'import os, sys, time; t = time.time() - 1; os.utime(sys.argv[1], (t, t))' "$marker"
 # A run that writes no report leaves none of an earlier run behind.
 rm -f "$REPORT"
@@ -34,9 +35,10 @@ rm -f "$REPORT"
 echo "Running tests (including ITs) with JaCoCo${ONLY:+ for $ONLY}..."
 
 # Run Maven from the root using the reactor; ONLY narrows it with -pl. A failing module stops only its
-# dependents, and failing tests do not stop Maven, so their reports are read below.
+# dependents, and failing tests do not stop Maven, so their reports are read below, and so is a copy of its
+# stdout. A tee that fails fails the run, as Maven would.
 # DEVKIT_FORCED_TEST (scripts/lib/forced_args.sh): no route sets a name it forces.
-"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true "${DEVKIT_FORCED_TEST[@]}" || maven_status=$?
+"${MVN_CMD}" -q verify --fail-at-end ${ONLY:+-pl "$ONLY"} -DskipITs=false -Drevision="${REVISION}" -Dmaven.test.failure.ignore=true "${DEVKIT_FORCED_TEST[@]}" | tee "$maven_log" || maven_status=$?
 
 echo "Generating coverage report..."
 
@@ -53,6 +55,19 @@ echo "Generating coverage report..."
 find_status=0
 find . \( -name node_modules -o -name .git \) -prune -o \( -path '*/target/*-reports/TEST-*.xml' -o -path '*/target/*' -name '.*-run-in-progress' \) -newer "$marker" -print > "$found" || find_status=$?
 failing=$(python3 -I "$DEVKIT/scripts/java/failed_tests.py" < "$found")
+
+# Where the search shows no failure, Maven's output still may: a later execution writes over a report, and find sees a
+# report only in a real target/*-reports. Surefire and failsafe end a line with the first text for every run with failing
+# tests or too many flaky ones ("There are test failures." is missing where tests only threw), and with the second for a
+# killed fork. Only the line's end is matched: the logger may put a time, a thread or colour before it, and older
+# versions word the rest otherwise ("Please refer to", "or other error"). A bump may change the wording: log_only_fails
+# in tests/run.sh then fails. Only grep's status 1 means that no line matched.
+logged=false
+if [ -z "$failing" ]; then
+    grep_status=0
+    LC_ALL=C grep -qE '( for the individual test results\.|There was a timeout( or other error)? in the fork)$' "$maven_log" || grep_status=$?
+    [ "$grep_status" -eq 1 ] || logged=true
+fi
 
 # One JaCoCo CSV per selected module (the project root for a monolith) that this run wrote.
 # A report that exists but cannot be reached or read fails the run (the module is left out), as
@@ -112,11 +127,13 @@ else
 fi
 
 [ -z "$failing" ] || echo "ERROR: failing tests: $failing" >&2
+[ "$logged" = false ] || echo "ERROR: Maven logged failing or too many flaky tests, or a test JVM killed by its timeout; see its output above. No test report shows a failure: .devkit/docs/contract.md, \"Scripts\", has the causes and how to have failing tests named." >&2
 [ "$find_status" -eq 0 ] || echo "ERROR: find could not search the whole project for test reports (status $find_status); see its messages above. Failing tests below a directory it could not read are not reported." >&2
 
 # Maven's status, then an incomplete search, failing tests, an unreadable coverage report, the coverage status.
 [ "$maven_status" -eq 0 ] || exit "$maven_status"
 [ "$find_status" -eq 0 ] || exit 1
 [ -z "$failing" ] || exit 1
+[ "$logged" = false ] || exit 1
 [ "$csv_failed" = false ] || exit 1
 exit "$coverage_status"

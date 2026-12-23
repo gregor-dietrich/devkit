@@ -32,7 +32,7 @@
 # -vx, -B-v, --quiet=-v), and the message names the option and where it was found, never the word
 # or its value. The call's own arguments are not checked for these: the scripts pass -N, -pl and
 # -f themselves. A -D word of MAVEN_ARGS or the config file is checked only for a double quote at
-# an edge, and -f there is not refused (#314).
+# an edge, and -f (#314) and -l (docs/contract.md) there are not refused.
 # The .mvn/jvm.config in raw_base (the lookup result or MAVEN_BASEDIR before falling back to pwd,
 # matching bin/mvn evaluating "$MAVEN_PROJECTBASEDIR/.mvn/jvm.config" directly, so an empty base
 # reads /.mvn/jvm.config) is also screened when a regular file or symlink to one (and an unreadable

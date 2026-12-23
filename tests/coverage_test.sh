@@ -10,9 +10,13 @@
 # failing curl stub first on PATH, as tests/java_clean_test.sh does) that writes
 # the case's reports: a module without a CSV, a test run that did not finish, in
 # this run or an earlier one, a module whose report directory is not searchable,
-# a find that fails on a CSV, an unreadable directory elsewhere in the tree, and
+# a find that fails on a CSV, an unreadable directory elsewhere in the tree,
 # a find that fails on the test reports (the unreadable-directory cases skip as
-# root). No real Maven, no network. Prints PASS/FAIL per case.
+# root), and, in what Maven logged, a failure, an error or a timeout that no
+# report shows, with or without a prefix, as older surefire versions word it or
+# behind a linked target/, one that a report does show, a test's own output with
+# more text after the words, a grep that fails, and Maven's own exit status. No
+# real Maven, no network. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -331,6 +335,81 @@ SETUP
 seam_expect "coverage.sh: a find that fails with no output on the test reports fails the run, not as no failing tests" 1 \
   "ERROR: find could not search the whole project for test reports (status 2); see its messages above. Failing tests below a directory it could not read are not reported." \
   "Coverage report generated at .coverage.md."
+
+# What Maven logged, where no report shows the failure: surefire's and failsafe's lines, as they print them.
+unshown="ERROR: Maven logged failing or too many flaky tests, or a test JVM killed by its timeout;"
+seam logfail a "" : <<'SETUP'
+csvfile a
+printf '[ERROR] There are test failures.\n\nSee /p/target/surefire-reports for the individual test results.\n'
+SETUP
+seam_expect "coverage.sh: a logged test failure that no report shows fails the run" 1 \
+  "[ERROR] There are test failures." "$unshown" "Coverage report generated at .coverage.md."
+seam logtimeout a "" : <<'SETUP'
+csvfile a
+echo '[ERROR] There was a timeout in the fork'
+SETUP
+seam_expect "coverage.sh: a logged fork timeout that no report or marker shows fails the run" 1 "$unshown"
+seam logprefix a "" : <<'SETUP'
+csvfile a
+printf '2026-01-01 [main] [\033[31;1mERROR\033[0m] There was a timeout in the fork\n'
+SETUP
+seam_expect "coverage.sh: a logged fork timeout behind a time, a thread and colour fails the run" 1 "$unshown"
+for old in '[ERROR] There was a timeout or other error in the fork' \
+  'Please refer to /p/target/surefire-reports for the individual test results.'; do
+  seam "logold${#old}" a "" : <<SETUP
+csvfile a
+echo '$old'
+SETUP
+  seam_expect "coverage.sh: a line as older surefire versions word it fails the run: $old" 1 "$unshown"
+done
+seam logerrored a "" : <<'SETUP'
+csvfile a
+printf '[ERROR] \n\nSee /p/target/surefire-reports for the individual test results.\n'
+SETUP
+seam_expect "coverage.sh: tests that only errored, of which surefire logs no more than where to see them, fail the run" 1 "$unshown"
+seam linked "" "" : <<SETUP
+csvfile '$work/elsewhere'
+failreport '$work/elsewhere'
+ln -s '$work/elsewhere/target' target
+echo 'See /p/target/surefire-reports for the individual test results.'
+SETUP
+seam_expect "coverage.sh: a failing report behind a linked target/, which find does not follow, fails the run on Maven's log" 1 \
+  "$unshown" "Coverage report generated at .coverage.md."
+seam logshown a "" : <<'SETUP'
+csvfile a
+failreport a
+echo 'See /p/target/surefire-reports for the individual test results.'
+SETUP
+seam_expect "coverage.sh: a logged failure that a report shows names the class" 1 "ERROR: failing tests: x.Fail"
+if [[ $seam_out != *"$unshown"* ]]; then
+  echo "PASS coverage.sh: a logged failure that a report shows is not also called unshown"
+else
+  echo "FAIL coverage.sh: a logged failure that a report shows is also called unshown:"
+  printf '%s\n' "$seam_out"
+  fails=$((fails + 1))
+fi
+seam logwords a "" : <<'SETUP'
+csvfile a
+echo '[ERROR] There was a timeout in the fork, says the test'
+echo 'See y for the individual test results. Or not.'
+SETUP
+seam_expect "coverage.sh: a test's own output with more text after the words passes" 0 "[ERROR] There was a timeout in the fork, says the test"
+seam mvnstatus a "" : <<'SETUP'
+csvfile a
+echo 'See /p/target/surefire-reports for the individual test results.'
+exit 3
+SETUP
+seam_expect "coverage.sh: Maven's own exit status is still the run's, through the copy of its output" 3 \
+  "WARNING: Maven failed (status 3)" "$unshown"
+# a grep that fails as on a log it cannot read (status 2), only on the search of Maven's log
+mkdir -p "$work/grepstub"
+# shellcheck disable=SC2016 # $1 and $@ are for the stub to expand
+printf '#!/bin/sh\ncase "$1" in -qE) exit 2 ;; esac\nexec %q "$@"\n' "$(command -v grep)" >"$work/grepstub/grep"
+chmod +x "$work/grepstub/grep"
+seam loggrep a grepstub : <<'SETUP'
+csvfile a
+SETUP
+seam_expect "coverage.sh: a search of Maven's log that fails counts as a logged failure" 1 "$unshown"
 
 if [[ $(id -u) != 0 ]]; then
   seam unsearchable "a b" "" : <<'SETUP'

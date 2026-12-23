@@ -561,11 +561,26 @@ include .devkit/make/python-uv.mk
     beside the report directory (`target/.surefire-reports-run-in-progress`,
     `target/.failsafe-reports-run-in-progress`), found by the same search as
     the reports.
-  - Accepted: such a timeout passes where there is no marker. A later execution
-    of either plugin that finishes on the same report directory removes it, so
-    give each execution its own `<reportsDirectory>`, `target/<name>-reports`.
-    None is written for a `<reportsDirectory>` that holds a fork number, and one
-    outside `target/` is not found.
+  - A report or marker can be gone by then, or was never there: a later
+    execution on the same report directory removes the marker and writes over
+    the report of a class it runs again, a `<reportsDirectory>` that holds a
+    fork number has no marker, and a report is found only in a real
+    `target/<name>-reports`, not in a directory elsewhere or behind a `target`
+    that is a symbolic link. So where the search shows no failure, the target
+    reads Maven's output, and fails when surefire or failsafe logged failing
+    tests, as many flaky ones as a module's own `<failOnFlakeCount>` refuses, or
+    a timeout. The message cannot name the tests; Maven's output above it names
+    the ones that failed. Give each execution its own `<reportsDirectory>`, a
+    real `target/<name>-reports`, and the target names its failing tests. A
+    module's own `<testFailureIgnore>` exempts no test from this target.
+  - A test that itself prints a line ending in `for the individual test
+    results.` or `There was a timeout in the fork`, as one that runs a failing
+    Maven build may, fails the target too. Set
+    `<redirectTestOutputToFile>true</redirectTestOutputToFile>` in the module's
+    own configuration of the plugin.
+  - Accepted: a failure no report shows passes when Maven's output does not hold
+    it, as with `--log-file` or a logger setting (its `logFile`, a plugin's
+    level set to `off`).
 - A Maven project's `make audit` checks the dependencies against two sources, as
   each misses advisories the other has: the OSV database, by Maven coordinates,
   and the NVD, by matching names. Both look at the build one set of Maven
@@ -2455,7 +2470,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   cannot read it. The options a target or script passes as its own arguments
   (`-N` in `make check`, `-pl` for `ONLY`) are not refused: a script that calls
   `MVN_CMD` passes such an option that way. `--file` (`-f`) is not refused
-  (#314).
+  (#314), nor is `--log-file` (`-l`), which hides from `make coverage` only what
+  [Scripts](#scripts) accepts.
 
 - `scripts/lib/mvn_checked.sh` screens a committed `.mvn/jvm.config` before
   Maven starts, on every Maven call of the targets, and refuses:
@@ -2688,9 +2704,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     `systemPropertiesFile` only warns, which `-q` hides); surefire and failsafe
     also `forkedProcessTimeoutInSeconds` `0` (user properties
     `surefire.timeout` and `failsafe.timeout`; the unfinished tests of a killed
-    fork have no report, so the failure names none of them, and `make coverage`
-    passes where no marker is left; an empty `-D` fails int parsing, so it is
-    pinned, not forced);
+    fork have no report, so the failure names none of them; an empty `-D` fails
+    int parsing, so it is pinned, not forced);
   - `promoteUserPropertiesToSystemProperties`, which has no user property and
     is `false` there, not its default, so that `-D` user properties in
     `MAVEN_ARGS` or `.mvn/maven.config`, such as JUnit Platform configuration
@@ -2953,9 +2968,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   devkit's fixtures and the Quarkus parent's tests select; a module whose test
   classpath selects the JUnit 4 or TestNG provider is outside the claim (#416).
   Outside the claim are Maven's own options (refused where they weaken a
-  gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above; `--file`
-  is #314), JVM options (the bullets on `.mvn/jvm.config` and the JVM options
-  variables above refuse the ones they list, and that list is a denylist:
+  gate, by the bullet on `MAVEN_ARGS` and `.mvn/maven.config` above, which
+  names `--file` and `--log-file` as exceptions), JVM options (the bullets on
+  `.mvn/jvm.config` and the JVM options variables above refuse the ones they
+  list, and that list is a denylist:
   archive and restore options are unmeasured, #404, and `-XX:OnError` and
   `-XX:OnOutOfMemoryError` are accepted: the JVM runs their command only once it
   has crashed or run out of memory (measured for the second with `-Xmx24m`:

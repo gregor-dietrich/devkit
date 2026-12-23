@@ -702,11 +702,22 @@ bump, `make lint` and `make lint-repo` fail until both steps are done:
   another compose file instead: with `pull_policy: build` the first fetches
   nothing and the second rejects the file.
 
-`make coverage` (Java) now fails when a test JVM hits the timeout a module sets
-in surefire's or failsafe's own `<forkedProcessTimeoutInSeconds>`. It could pass
-although the killed tests left no report. Where it fails, raise the timeout or
-fix the test that hangs. The contract's [Scripts](docs/contract.md#scripts)
-section names the setups where it still passes.
+`make coverage` (Java) now fails in three cases it could pass before. The
+contract's [Scripts](docs/contract.md#scripts) section has the details.
+
+- A test JVM hits the timeout a module sets in surefire's or failsafe's own
+  `<forkedProcessTimeoutInSeconds>`. The killed tests leave no report. Raise the
+  timeout or fix the test that hangs.
+- Tests fail, but no report shows it: a second execution wrote over the report,
+  or it was not written to a real `target/<name>-reports`, as when `target` is a
+  symbolic link. Fix the tests, which Maven's output names. For `make coverage`
+  to name them, give each execution its own `<reportsDirectory>` there. A run
+  with as many flaky tests as a module's own `<failOnFlakeCount>` refuses fails
+  too, as it does under `make test`.
+- A test prints one of surefire's lines itself, as one that runs a failing Maven
+  build may. Set
+  `<redirectTestOutputToFile>true</redirectTestOutputToFile>` in the module's
+  own surefire or failsafe configuration.
 
 A Maven build that passed with a `PMD processing error` or `Failure executing
 PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set

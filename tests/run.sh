@@ -247,6 +247,11 @@
 #          across routes, each passing where the module's own
 #          surefire or failsafe configuration holds the same value, but for the
 #          timeout, which fails make coverage on the run it left unfinished;
+#          a failing integration test whose report a later failsafe execution
+#          writes over, a failing and an errored test below a target/ that is a
+#          symbolic link, and a sleeping test the module's own surefire timeout
+#          kills, its reportsDirectory outside target/ and Maven's log lines
+#          starting with a time, to fail make coverage on what Maven logged;
 #          the JUnit parameters in JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS or
 #          _JAVA_OPTIONS to leave a test and an integration test failing make
 #          test and make coverage, passing where the module's own surefire
@@ -3972,6 +3977,34 @@ class $2 {
 JAVA
 }
 
+# write_split_test DIR CLASS: CLASS in DIR's tests, a failing test tagged fast and a passing one tagged slow.
+write_split_test() {
+  cat >"$1/src/test/java/devkit/fixture/$2.java" <<JAVA
+package devkit.fixture;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+/** Fails in one group, passes in the other. */
+class $2 {
+
+    @Test
+    @Tag("fast")
+    void fails() {
+        assertEquals("Hello, Bob", new Greeter().greet("Ada"));
+    }
+
+    @Test
+    @Tag("slow")
+    void passes() {
+        assertEquals("Hello, Ada", new Greeter().greet("Ada"));
+    }
+}
+JAVA
+}
+
 # write_env_test DIR CLASS: CLASS in DIR's tests, which fails, and is enabled only where PATH is set, which every run
 # has unless the forked JVM's excludedEnvironmentVariables names it.
 write_env_test() {
@@ -4028,6 +4061,12 @@ module_config() {
   fi
 }
 
+# surefire_beside_its DIR XML: XML in a surefire <plugin> of the plugins element opt_into_its wrote in DIR's pom
+# (module_config would add a second <build>).
+surefire_beside_its() {
+  sed_into "$1/pom.xml" "s|<build><plugins>|&<plugin><artifactId>maven-surefire-plugin</artifactId>$2</plugin>|"
+}
+
 # sleep_unit_copy DIR: a monolith copy in DIR with a sleeping failing SleepTest, and the integration tests on, with one
 # covering all of Greeter: failsafe appends to jacoco.exec, so make coverage still meets the coverage minimum once the
 # unit fork is killed.
@@ -4045,16 +4084,44 @@ sleep_unit_fails() {
 
 # own_timeout_fails test|it: the module's own <forkedProcessTimeoutInSeconds> of 1, surefire's (test) or failsafe's (it),
 # kills the sleeping test's fork without a report, which Maven passes; make coverage fails on the run's in-progress marker.
-# surefire's goes into the plugins element opt_into_its wrote (module_config would add a second <build>).
 own_timeout_fails() {
   local dir=$work/negative-own-timeout-$1 plugin=surefire timeout='<forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds>'
   if [[ $1 == it ]]; then
     plugin=failsafe
     test_class_copy "$dir" write_sleep_test SleepIT && module_config "$dir" failsafe "$timeout"
   else
-    sleep_unit_copy "$dir" &&
-      sed_into "$dir/pom.xml" "s|<build><plugins>|&<plugin><artifactId>maven-surefire-plugin</artifactId><configuration>$timeout</configuration></plugin>|"
+    sleep_unit_copy "$dir" && surefire_beside_its "$dir" "<configuration>$timeout</configuration>"
   fi && make_says fail "$dir" coverage "failing tests: target/$plugin-reports (unfinished run"
+}
+
+# log_only_fails split|link|errored|timeout: a monolith copy whose failing test no report or marker below the project
+# shows fails make coverage on what Maven logged: split, a later failsafe execution runs the class's passing test on the
+# same report directory; link and errored, target/ is a symbolic link, the test failing an assertion or throwing;
+# timeout, the module's own timeout kills the sleeping test's fork, its reportsDirectory outside target/ and Maven's log
+# lines starting with a time.
+log_only_fails() {
+  local dir=$work/negative-log-$1 config
+  case $1 in
+    split)
+      config='<executions><execution><id>default</id><configuration><groups>fast</groups></configuration></execution>'
+      config+='<execution><id>second</id><goals><goal>integration-test</goal></goals><configuration><groups>slow</groups></configuration></execution></executions>'
+      setup "$root/tests/fixtures/java-monolith" "$dir" && write_split_test "$dir" SplitIT && opt_into_its "$dir" &&
+        sed_into "$dir/pom.xml" "s|<skipITs>false</skipITs></configuration>|&$config|"
+      ;;
+    link | errored)
+      # Linked after setup's commit: the fixture's target/ in .gitignore does not match a link.
+      red_test_copy "$dir" && mkdir "$dir.target" && ln -s "$dir.target" "$dir/target" &&
+        { [[ $1 == link ]] || sed_into "$dir/src/test/java/devkit/fixture/RedTest.java" \
+          's/assertEquals("Hello, Bob".*;/assertEquals(42, new Greeter().parse("x"));/'; }
+      ;;
+    timeout)
+      # shellcheck disable=SC2016 # ${project.basedir} is for Maven to expand
+      config='<forkedProcessTimeoutInSeconds>1</forkedProcessTimeoutInSeconds><reportsDirectory>${project.basedir}/out-reports</reportsDirectory>'
+      sleep_unit_copy "$dir" && surefire_beside_its "$dir" "<configuration>$config</configuration>" &&
+        local -x MAVEN_ARGS=-Dorg.slf4j.simpleLogger.showDateTime=true
+      ;;
+    *) false ;;
+  esac && make_says fail "$dir" coverage "ERROR: Maven logged failing or too many flaky tests"
 }
 
 # property_fails NAME WRITER CLASS TARGET TEXT FLAG...: a test_class_copy of WRITER's CLASS fails make TARGET saying
@@ -4405,6 +4472,14 @@ surefire_failsafe_checks() {
     sleep_unit_fails
   check "java-monolith: a module's own surefire <forkedProcessTimeoutInSeconds> of 1, which kills the sleeping test's fork without a report, fails make coverage on the unfinished run" \
     own_timeout_fails test
+  check "java-monolith: a failing integration test whose report a later failsafe execution writes over fails make coverage on Maven's log" \
+    log_only_fails split
+  check "java-monolith: a failing test below a linked target/ fails make coverage on Maven's log" \
+    log_only_fails link
+  check "java-monolith: an errored test below a linked target/ fails make coverage on Maven's log" \
+    log_only_fails errored
+  check "java-monolith: a sleeping test killed by the module's own timeout, its reportsDirectory outside target/, fails make coverage on Maven's log, its lines starting with a time" \
+    log_only_fails timeout
   check "java-monolith: surefire's -Dsurefire.excludedEnvironmentVariables=PATH does not switch off a test enabled on PATH, which fails make test on EnvTest.envRed across routes" \
     property_fails env-test write_env_test EnvTest test "EnvTest.envRed" -Dsurefire.excludedEnvironmentVariables=PATH
   check "java-monolith: control: a module's own surefire <excludedEnvironmentVariables> of PATH switches the test enabled on PATH off, make test passing" \
