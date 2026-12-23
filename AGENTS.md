@@ -185,12 +185,20 @@ break a gate silently.
 - `make hooks` once per clone; `make gate` runs `make lint-repo test` and
   records a passing clean HEAD, so `pre-push` skips it. Commit first, then
   run `make gate`, then push.
-- Before pushing a change to what the java part runs (`java/`, `make/`,
-  `scripts/`, `markdown/`, `devkitw`, what the part uses of `tests/`), run the
-  java checks it touches: `tests/run.sh --only REGEX java`, where `REGEX`
-  matches their labels and those of the checks they build on: a check without
-  one of those may fail, or pass on less than its label says. The report names
-  the checks that ran and says that CI runs the rest.
+- While iterating, run `make lint-repo` and, for a change to one script, that
+  script's own `tests/*_test.sh`. `tests/run.sh shell` runs all of them and
+  `tests/run.sh floor` repeats them under two other Pythons: leave both to
+  `make gate`, which a push needs anyway.
+- Before a push, also run the java checks the change needs:
+  `tests/run.sh --changed origin/main java`. It compares the working tree,
+  untracked files included, with the merge base, prints what each changed path
+  selects and adds the checks those build on. A path `java_map` in
+  `tests/run.sh` does not name selects the whole part. One that nearly every
+  check runs, such as the parent POM, selects the fixtures' own targets, so a
+  change to it needs a check of its own, or `--only REGEX` for the checks that
+  judge it. The report names the checks that ran and says that CI runs the rest.
+- A java check that reads what an earlier one leaves in `$work` joins that one's
+  `exempt` pattern, and a new file the java part runs gets a row in `java_map`.
 - After a push, suggest a monitor of the pull request's CI run in the report;
   start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when
