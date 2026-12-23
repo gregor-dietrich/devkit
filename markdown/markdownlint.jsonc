@@ -6,8 +6,12 @@
   "default": true,
 
   // Tables, fenced code and headings cannot be wrapped without breaking them.
+  // Stern: markdownlint's default mode also passes a line that only its last
+  // word takes past the limit. A line that is one long word, or only a link,
+  // still passes.
   "MD013": {
     "line_length": 80,
+    "stern": true,
     "tables": false,
     "code_blocks": false,
     "headings": false

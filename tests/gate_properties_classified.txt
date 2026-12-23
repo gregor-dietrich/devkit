@@ -190,8 +190,8 @@ maven-failsafe-plugin	childDelegation	childDelegation	false	closed	measured fail
 maven-failsafe-plugin	dependenciesToScan	dependenciesToScan		inert	read only adds tests from dependency jars (descriptor)
 maven-failsafe-plugin	disableXmlReport	disableXmlReport		pin	case -DdisableXmlReport does not hide a failing integration test from make coverage
 maven-failsafe-plugin	enableAssertions	enableAssertions	true	pin	case failsafe's -DenableAssertions=false does not weaken the integration tests
-maven-failsafe-plugin	enableOutErrElements	enableOutErrElements	true	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
-maven-failsafe-plugin	enablePropertiesElement	enablePropertiesElement	true	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-failsafe-plugin	enableOutErrElements	enableOutErrElements	true	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
+maven-failsafe-plugin	enablePropertiesElement	enablePropertiesElement	true	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-failsafe-plugin	encoding	encoding	${project.reporting.outputEncoding}	closed	measured maven-failsafe-plugin@3.6.1 2026-12-13: -Dencoding=ISO-8859-1 and, separately, -Dproject.build.sourceEncoding=ISO-8859-1 on a failing GreeterIT (red_it_copy, "GreeterIT"), make test, clean, routes args+config+pom: red-break, "Tests run: 2, Failures: 1, Errors: 0, Skipped: 0 ... <<< FAILURE! -- in devkit.fixture.GreeterIT" under each (snapshot default is ${project.reporting.outputEncoding}, not tested); make coverage, clean, routes args+config+pom, both payloads: red-break, "ERROR: failing tests: devkit.fixture.GreeterIT"
 maven-failsafe-plugin	excludedGroups	excludedGroups		force	case failsafe's -Dgroups and -DexcludedGroups do not leave out a tagged failing integration test
 maven-failsafe-plugin	failIfNoTests	failIfNoTests	false	inert	read true is stricter and the default is false (descriptor)
@@ -209,8 +209,8 @@ maven-failsafe-plugin	failsafe.includes	includes		pin	case maven.test.failure.ig
 maven-failsafe-plugin	failsafe.includesFile	includesFile		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	failsafe.parallel.timeout	parallelTestsTimeoutInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
-maven-failsafe-plugin	failsafe.printSummary	printSummary	true	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
-maven-failsafe-plugin	failsafe.reportFormat	reportFormat	brief	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-failsafe-plugin	failsafe.printSummary	printSummary	true	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
+maven-failsafe-plugin	failsafe.reportFormat	reportFormat	brief	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-failsafe-plugin	failsafe.rerunFailingTestsCount	rerunFailingTestsCount	0	pin	case failsafe's -Dfailsafe.rerunFailingTestsCount=1 does not turn a flaky integration test into a pass
 maven-failsafe-plugin	failsafe.runLastFailed	runLastFailed	false	pin	case runLastFailed after a green make test do not skip a test that has turned red
 maven-failsafe-plugin	failsafe.runOrder	runOrder	filesystem	tuning	read the default order is the filesystem's, so an order-dependent failure is no verdict the gate gives (docs/contract.md, Parent POM)
@@ -221,7 +221,7 @@ maven-failsafe-plugin	failsafe.skipAfterFailureCount	skipAfterFailureCount	0	acc
 maven-failsafe-plugin	failsafe.suiteXmlFiles	suiteXmlFiles		accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
 maven-failsafe-plugin	failsafe.systemPropertiesFile	systemPropertiesFile		pin	case failsafe's systemPropertiesFile and the JUnit conditions
 maven-failsafe-plugin	failsafe.timeout	forkedProcessTimeoutInSeconds		pin	case failsafe's -Dfailsafe.timeout=1 does not hide a sleeping failing integration test
-maven-failsafe-plugin	failsafe.useFile	useFile	true	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-failsafe-plugin	failsafe.useFile	useFile	true	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-failsafe-plugin	failsafe.useManifestOnlyJar	useManifestOnlyJar	true	inert	read the descriptor: it governs how the test classpath is delivered to the fork and is read only while useSystemClassLoader is true, no verdict; the earlier bundle run never exercised it, since it set useSystemClassLoader=false
 maven-failsafe-plugin	failsafe.useModulePath	useModulePath	true	accepted	read unmeasured: no fixture has a module-info, so running on the classpath instead of the module path is not measured (docs/contract.md, Parent POM)
 maven-failsafe-plugin	failsafe.useSystemClassLoader	useSystemClassLoader	true	closed	measured failsafe@3.7.0 2026-12-14: bundle -Dsurefire.useSystemClassLoader=false -Dsurefire.useManifestOnlyJar=false -DchildDelegation=true -Dfailsafe.useSystemClassLoader=false -Dfailsafe.useManifestOnlyJar=false on GreeterIT (red test) ("GreeterIT.greetsByName"), make test and coverage, clean, routes args, config, pom: red-break on all 3 routes, both targets
@@ -236,26 +236,26 @@ maven-failsafe-plugin	maven.test.additionalClasspath	additionalClasspathElements
 maven-failsafe-plugin	maven.test.additionalClasspathDependencies	additionalClasspathDependencies		accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
 maven-failsafe-plugin	maven.test.dependency.excludes	classpathDependencyExcludes		pin	case -Dmaven.test.dependency.excludes of the JUnit API reaches neither surefire nor failsafe
 maven-failsafe-plugin	maven.test.failure.ignore	testFailureIgnore	false	force	case maven.test.failure.ignore and failsafe's it.test
-maven-failsafe-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-failsafe-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-failsafe-plugin	maven.test.skip	skip	false	force	case -Dmaven.test.skip in .mvn/maven.config does not skip the tests under make test
 maven-failsafe-plugin	maven.test.skip.exec	skipExec		force	case -Dmaven.test.skip.exec with jacoco.check.skip does not skip the tests under make test
 maven-failsafe-plugin	objectFactory	objectFactory		inert	read TestNG only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	parallel	parallel		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	parallelOptimized	parallelOptimized	true	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	perCoreThreadCount	perCoreThreadCount	true	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
-maven-failsafe-plugin	reportTestTimestamp	reportTestTimestamp	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-failsafe-plugin	reportTestTimestamp	reportTestTimestamp	false	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-failsafe-plugin	reuseForks	reuseForks	true	tuning	read a fresh JVM per class only hides cross-class state; tuning point (docs/contract.md, Parent POM)
 maven-failsafe-plugin	skipITs	skipITs		accepted	read the parent's skipITs property is true and a module opts in with a literal in its failsafe configuration, which -DskipITs=true does not beat; make coverage forces false (docs/contract.md, Parent POM)
 maven-failsafe-plugin	surefire.reportNameSuffix	reportNameSuffix		closed	measured failsafe@3.6.1 2026-12-14: -Dsurefire.reportNameSuffix=x/../../.. on the it0 fixture (red_it_copy: a red GreeterIT, no RedTest), make test and coverage, routes args, config, pom: red on all 3 routes and both targets; failsafe wrote target/failsafe-reports/TEST-devkit.fixture.GreeterIT-x_.._.._...xml (slashes become _) and coverage.sh still found it ("ERROR: failing tests: devkit.fixture.GreeterIT-x_.._.._..")
-maven-failsafe-plugin	surefire.stackTraceFilterPrefixes	stackTraceFilterPrefixes		inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
-maven-failsafe-plugin	surefire.stackTraceMaxFrames	stackTraceMaxFrames	15	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-failsafe-plugin	surefire.stackTraceFilterPrefixes	stackTraceFilterPrefixes		inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
+maven-failsafe-plugin	surefire.stackTraceMaxFrames	stackTraceMaxFrames	15	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-failsafe-plugin	tempDir	tempDir	surefire	inert	read the fork's scratch directory, which no gate reads at the default path (descriptor); aiming it at a file a gate reads is unmeasured (docs/contract.md, Parent POM)
 maven-failsafe-plugin	testNGArtifactName	testNGArtifactName	org.testng:testng	closed	measured failsafe@3.6.1 2026-12-14: -DtestNGArtifactName=org.junit.jupiter:junit-jupiter on the it0 fixture (red GreeterIT) and on it2 (surefire skipped), make test and coverage, routes args, config, pom: on it0 surefire fails first on the plain copy; on it2 failsafe:3.6.1:integration-test itself fails with "TestNG support requires version 6.14.3 or above. You have declared version 6.1.3" with surefire skipped, red on all 3 routes and both targets; the fakeng 7.0.0 dummy (a version at or above 6.14.3) was not re-run offline (testng-engine not resolvable), so for failsafe the version at or above 6.14.3 is unmeasured (surefire's row holds that run)
 maven-failsafe-plugin	threadCount	threadCount		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	threadCountClasses	threadCountClasses	0	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	threadCountMethods	threadCountMethods	0	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-failsafe-plugin	threadCountSuites	threadCountSuites	0	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
-maven-failsafe-plugin	trimStackTrace	trimStackTrace	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-failsafe-plugin	trimStackTrace	trimStackTrace	false	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-failsafe-plugin	useUnlimitedThreads	useUnlimitedThreads	false	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-pmd-plugin	aggregate	aggregate	false	pin	case -Daggregate=true does not let root PMD settings mask a submodule violation
 maven-pmd-plugin	cpd.failOnViolation	failOnViolation	true	pin	case excludeFromFailureFile and failOnViolation do not weaken it
@@ -294,8 +294,8 @@ maven-surefire-plugin	childDelegation	childDelegation	false	closed	measured sure
 maven-surefire-plugin	dependenciesToScan	dependenciesToScan		inert	read only adds tests from dependency jars (descriptor)
 maven-surefire-plugin	disableXmlReport	disableXmlReport		pin	case -DdisableXmlReport does not hide a failing test from make coverage
 maven-surefire-plugin	enableAssertions	enableAssertions	true	pin	case surefire's -DenableAssertions=false does not weaken the tests
-maven-surefire-plugin	enableOutErrElements	enableOutErrElements	true	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
-maven-surefire-plugin	enablePropertiesElement	enablePropertiesElement	true	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-surefire-plugin	enableOutErrElements	enableOutErrElements	true	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
+maven-surefire-plugin	enablePropertiesElement	enablePropertiesElement	true	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-surefire-plugin	excludedGroups	excludedGroups		force	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	failIfNoTests	failIfNoTests	false	inert	read true is stricter and the default is false (descriptor)
 maven-surefire-plugin	forkCount	forkCount	1	pin	case -DforkCount=0 with the JUnit parameters, both in MAVEN_ARGS, does not weaken the tests
@@ -307,14 +307,14 @@ maven-surefire-plugin	maven.test.additionalClasspath	additionalClasspathElements
 maven-surefire-plugin	maven.test.additionalClasspathDependencies	additionalClasspathDependencies		accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
 maven-surefire-plugin	maven.test.dependency.excludes	classpathDependencyExcludes		pin	case -Dmaven.test.dependency.excludes of the JUnit API reaches neither surefire nor failsafe
 maven-surefire-plugin	maven.test.failure.ignore	testFailureIgnore	false	force	case maven.test.failure.ignore and surefire's test
-maven-surefire-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-surefire-plugin	maven.test.redirectTestOutputToFile	redirectTestOutputToFile	false	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-surefire-plugin	maven.test.skip	skip	false	force	case -Dmaven.test.skip in .mvn/maven.config does not skip the tests under make test
 maven-surefire-plugin	maven.test.skip.exec	skipExec		force	case -Dmaven.test.skip.exec with jacoco.check.skip does not skip the tests under make test
 maven-surefire-plugin	objectFactory	objectFactory		inert	read TestNG only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-surefire-plugin	parallel	parallel		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-surefire-plugin	parallelOptimized	parallelOptimized	true	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-surefire-plugin	perCoreThreadCount	perCoreThreadCount	true	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
-maven-surefire-plugin	reportTestTimestamp	reportTestTimestamp	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-surefire-plugin	reportTestTimestamp	reportTestTimestamp	false	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-surefire-plugin	reuseForks	reuseForks	true	tuning	read a fresh JVM per class only hides cross-class state; tuning point (docs/contract.md, Parent POM)
 maven-surefire-plugin	skipTests	skipTests	false	force	case -DskipTests does not skip the tests under make test
 maven-surefire-plugin	surefire.enableProcessChecker	enableProcessChecker		inert	read reacts to the master process dying, which no gate relies on (descriptor)
@@ -332,8 +332,8 @@ maven-surefire-plugin	surefire.includes	includes		pin	case maven.test.failure.ig
 maven-surefire-plugin	surefire.includesFile	includesFile		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-surefire-plugin	surefire.parallel.timeout	parallelTestsTimeoutInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
-maven-surefire-plugin	surefire.printSummary	printSummary	true	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
-maven-surefire-plugin	surefire.reportFormat	reportFormat	brief	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-surefire-plugin	surefire.printSummary	printSummary	true	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
+maven-surefire-plugin	surefire.reportFormat	reportFormat	brief	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-surefire-plugin	surefire.reportNameSuffix	reportNameSuffix		closed	measured surefire@3.6.1 2026-12-13: -Dsurefire.reportNameSuffix=x/../../.. (one property for both plugins) on RedTest ("RedTest.fails"), make test and coverage, clean, routes args, config, pom: red-break on all 3 routes, both targets ("failing tests: devkit.fixture.RedTest" under coverage): the failure is still reported and found
 maven-surefire-plugin	surefire.rerunFailingTestsCount	rerunFailingTestsCount	0	pin	case surefire's -Dsurefire.rerunFailingTestsCount=1 does not turn a flaky test into a pass
 maven-surefire-plugin	surefire.runLastFailed	runLastFailed	false	pin	case runLastFailed after a green make test do not skip a test that has turned red
@@ -342,12 +342,12 @@ maven-surefire-plugin	surefire.runOrder.random.seed	runOrderRandomSeed		inert	re
 maven-surefire-plugin	surefire.runOrder.statisticsFile.checksum	runOrderStatisticsFileChecksum		inert	read only read with the balanced runOrder, a tuning point (descriptor)
 maven-surefire-plugin	surefire.shutdown	shutdown	exit	inert	read the descriptor ties shutdown to the command a fork receives after Maven itself gets SIGTERM or Ctrl-C, which aborts the build anyway
 maven-surefire-plugin	surefire.skipAfterFailureCount	skipAfterFailureCount	0	accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
-maven-surefire-plugin	surefire.stackTraceFilterPrefixes	stackTraceFilterPrefixes		inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
-maven-surefire-plugin	surefire.stackTraceMaxFrames	stackTraceMaxFrames	15	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-surefire-plugin	surefire.stackTraceFilterPrefixes	stackTraceFilterPrefixes		inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
+maven-surefire-plugin	surefire.stackTraceMaxFrames	stackTraceMaxFrames	15	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-surefire-plugin	surefire.suiteXmlFiles	suiteXmlFiles		accepted	read classified while #379 was worked; no recorded run (docs/contract.md, Parent POM)
 maven-surefire-plugin	surefire.systemPropertiesFile	systemPropertiesFile		pin	case surefire's systemPropertiesFile and the JUnit conditions
 maven-surefire-plugin	surefire.timeout	forkedProcessTimeoutInSeconds		pin	case surefire's -Dsurefire.timeout=1 does not hide a sleeping failing test
-maven-surefire-plugin	surefire.useFile	useFile	true	inert	read console and report output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-surefire-plugin	surefire.useFile	useFile	true	inert	read console and report output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-surefire-plugin	surefire.useManifestOnlyJar	useManifestOnlyJar	true	inert	read the descriptor: it governs how the test classpath is delivered to the fork and is read only while useSystemClassLoader is true, no verdict; the earlier bundle run never exercised it, since it set useSystemClassLoader=false
 maven-surefire-plugin	surefire.useModulePath	useModulePath	true	accepted	read unmeasured: no fixture has a module-info, so running on the classpath instead of the module path is not measured (docs/contract.md, Parent POM)
 maven-surefire-plugin	surefire.useSystemClassLoader	useSystemClassLoader	true	closed	measured surefire@3.7.0 2026-12-14: bundle -Dsurefire.useSystemClassLoader=false -Dsurefire.useManifestOnlyJar=false -DchildDelegation=true -Dfailsafe.useSystemClassLoader=false -Dfailsafe.useManifestOnlyJar=false on RedTest (red test) ("RedTest.fails"), make test and coverage, clean, routes args, config, pom: red-break on all 3 routes, both targets
@@ -358,7 +358,7 @@ maven-surefire-plugin	threadCount	threadCount		inert	read JUnit 4.7 and TestNG p
 maven-surefire-plugin	threadCountClasses	threadCountClasses	0	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-surefire-plugin	threadCountMethods	threadCountMethods	0	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 maven-surefire-plugin	threadCountSuites	threadCountSuites	0	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
-maven-surefire-plugin	trimStackTrace	trimStackTrace	false	inert	read report and console output only; the exit status and the TEST-*.xml failure counts are unchanged (descriptor)
+maven-surefire-plugin	trimStackTrace	trimStackTrace	false	inert	read report and console output only; the exit status, the TEST-*.xml failure counts and the lines the plugin logs itself, which make coverage reads, are unchanged (descriptor, SurefireHelper)
 maven-surefire-plugin	useUnlimitedThreads	useUnlimitedThreads	false	inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
 spotbugs-maven-plugin	output.format	outputFormat		inert	read site report sink, no effect on the check goal (descriptor)
 spotbugs-maven-plugin	spotbugs.addSourceDirs	addSourceDirs	false	inert	read adds -sourcepath for the report's source links (Mojo bytecode)

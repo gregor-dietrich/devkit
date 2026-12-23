@@ -1,3 +1,3 @@
 # Markdown gate control
 
-This paragraph line is deliberately longer than eighty columns so that the default profile reports it.
+Only its last word takes this line past the limit, the default exemption notwithstanding.

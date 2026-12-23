@@ -3,8 +3,8 @@
 # and the markdownlint closure in the user's cache (installed on first use, which
 # needs the npm registry). A rc file, a .markdownlint.json or a markdownlint_*
 # variable must not reach the configuration, a profile reads its own file and its
-# extends chain, and lint.mjs prints what markdownlint-cli prints. Prints
-# PASS/FAIL per case.
+# extends chain, the default profile runs MD013 in stern mode, and lint.mjs prints
+# what markdownlint-cli prints. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -87,6 +87,19 @@ project README.md bad.md
 echo "# Title" >"$proj/README.md"
 echo "bad.md" >"$proj/.markdownlintignore"
 expect ".markdownlintignore excludes a file" 0 -- "lint-md: 2 Markdown files checked."
+
+# devkit's default profile runs MD013 in stern mode.
+word=$(printf 'x%.0s' {1..90}) short=$(printf 'x%.0s' {1..70})
+project README.md
+printf '# Title\n\n%s\n' "$short overflowing-the-limit" >"$proj/README.md"
+expect "a line that only its last word takes past column 80 fails" 1 -- "README.md:3:81 error MD013" "$failed"
+printf '# Title\n\n%s\n\n> %s\n\n- text\n  %s\n\n- <https://example.org/%s>\n' "$word" "$word" "$word" "$word" >"$proj/README.md"
+expect "a line that is one long word, quoted or in a list item too, or only a link passes" 0 -- "lint-md: 1 Markdown files checked."
+printf '# Title\n\n%s\n' "- $word" >"$proj/README.md"
+expect "a long word beside its list marker fails" 1 -- "README.md:3:81 error MD013" "$failed"
+echo '{"extends": "'"$root"'/markdown/markdownlint.jsonc", "MD013": {"line_length": 80}}' >"$proj/.markdownlint.jsonc"
+printf '# Title\n\n%s\n' "$short overflowing-the-limit" >"$proj/README.md"
+expect "a project's own MD013 replaces the default profile's, stern mode included" 0 -- "lint-md: 1 Markdown files checked."
 
 project README.md
 expect "format-md rewrites #Title" 0 --fix -- "format-md: 1 Markdown files checked."

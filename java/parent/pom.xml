@@ -526,10 +526,9 @@
                  A module that wants reruns sets it in its own <configuration>. -->
             <rerunFailingTestsCount>0</rerunFailingTestsCount>
             <!-- No timeout, the plugin's own behaviour: -Dsurefire.timeout kills a slow test
-                 fork, whose unfinished tests then have no report: the failure names none of them,
-                 and make coverage passes where no in-progress marker is left. An empty -D fails
-                 int parsing, so this is a literal, not a force. A module that wants a timeout
-                 sets it in its own <configuration>. -->
+                 fork, whose unfinished tests then have no report: the failure names none of them.
+                 An empty -D fails int parsing, so this is a literal, not a force. A module that
+                 wants a timeout sets it in its own <configuration>. -->
             <forkedProcessTimeoutInSeconds>0</forkedProcessTimeoutInSeconds>
             <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
             <!-- runLastFailed runs only the tests that failed in the reports target/ holds, and none
@@ -602,9 +601,8 @@
             <rerunFailingTestsCount>0</rerunFailingTestsCount>
             <!-- No timeout, the plugin's own behaviour: -Dfailsafe.timeout kills a slow
                  integration-test fork, whose unfinished tests then have no report: the failure
-                 names none of them, and make coverage passes where no in-progress marker is
-                 left. An empty -D fails int parsing, so this is a literal, not a force. A module
-                 that wants a timeout sets it in its own <configuration>. -->
+                 names none of them. An empty -D fails int parsing, so this is a literal, not a
+                 force. A module that wants a timeout sets it in its own <configuration>. -->
             <forkedProcessTimeoutInSeconds>0</forkedProcessTimeoutInSeconds>
             <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
             <runLastFailed>false</runLastFailed>
