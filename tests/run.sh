@@ -680,12 +680,12 @@
 #          caches and .venv may change (uv.lock included). Then break copies
 #          and expect lint (format, an unused import, an unused function, a
 #          duplicated test module, an unparseable file only the anchored-match
-#          gate reads, which it must report with .venv's Python, and, as make
-#          check's file count, under each of another repository's GIT_DIR,
-#          GIT_WORK_TREE and GIT_INDEX_FILE, anchored matches in a tracked but
-#          ignored module and in an untracked one), run no .pth file of .venv's
-#          site-packages in that gate (with -S dropped, in a scratch copy of
-#          lint.sh, it must), test
+#          gate reads, which it must report with .venv's Python, and, under
+#          each of another repository's GIT_DIR, GIT_WORK_TREE and
+#          GIT_INDEX_FILE, anchored matches in a tracked but ignored module and
+#          in an untracked one, which make check must count), run no .pth file
+#          of .venv's site-packages in that gate (with -S dropped, in a scratch
+#          copy of lint.sh, it must), test
 #          (an unused function, after the tests pass; coverage, coverage not
 #          activated, a package installed behind uv's back or a uv.lock changed
 #          without make install, the pinned uv copy missing, a workspace

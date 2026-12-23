@@ -737,12 +737,15 @@ a file has an unresolved conflict: a secret typed into the resolution went
 unseen. A `git commit -a` that concludes the conflict is refused too: `git add`
 the files first.
 
-`make hooks`, `lint-pins`, `lint-md`, `format-md`, `lint-decisions`, the hook
-status in `make check`, and a uv project's `make check`, `make lint` and the
-lint checks in its `make test` now ignore an inherited `GIT_DIR`,
-`GIT_WORK_TREE` and `GIT_INDEX_FILE`, which in a git hook of another repository
-could lead them there. A checkout git finds only through these variables no
-longer counts as one.
+Every target that asks git about the project, except those the
+[contract](docs/contract.md#repository-gates) names, now ignores an inherited
+`GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, which in a git hook of another
+repository could lead it there. A checkout git finds only through these
+variables no longer counts as one. Give it a `.git` file that holds
+`gitdir: <path of its git directory>`, and set `core.bare` to `false` there if
+that directory is a bare repository. Without the file these targets fail, or,
+below a repository that ignores the checkout, `lint-pins` and `lint-md` pass
+without reading a file.
 
 A Maven project's `make audit` ignores an inherited `GIT_INDEX_FILE`, and no
 longer reads `.env.build` where git finds a repository but says the project is

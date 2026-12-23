@@ -692,8 +692,9 @@ include .devkit/make/python-uv.mk
     repository it reads the file unchecked. Where git cannot answer (it
     refuses the repository for its ownership, or is not installed, in a
     directory that is no checkout too), or finds a repository but says the
-    directory is in no work tree (`GIT_DIR`, `GIT_WORK_TREE`, `core.worktree`
-    or `core.bare` leads it elsewhere), it fails without reading the file.
+    directory is in no work tree (as when `GIT_DIR`, `GIT_WORK_TREE`,
+    `core.worktree` or `core.bare` leads it elsewhere), it fails without
+    reading the file.
     An accepted limit: under an inherited `GIT_DIR` or `GIT_WORK_TREE` git
     answers for what the variable names, not for the directory. A `GIT_DIR`
     naming a missing path reads as no repository, so the file is read
@@ -701,7 +702,8 @@ include .devkit/make/python-uv.mk
     excludes decide, and under a `GIT_WORK_TREE` naming a directory above the
     project git looks for the file by another path, so a file git tracks here
     can be read. The check leaves both variables alone, because a checkout
-    found only through them would otherwise read as no repository.
+    found only through `GIT_DIR`, with or without `GIT_WORK_TREE`, would
+    otherwise read as no repository.
   - It drops every CR from the file and runs the rest as shell code, so
     `export`, quotes and comments behave as in a shell script. Where a script
     under `set -euo pipefail` would end, or the file itself exits, the target
