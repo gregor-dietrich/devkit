@@ -267,12 +267,12 @@
 #          tests passing, a module's own nested surefire or failsafe excludes
 #          of a red test, surefire additionalClasspathElements, surefire
 #          excludes in the execution default-test and SpotBugs
-#          excludeFilterFiles to apply, a red test that the second of two
-#          executions split by group or by JUnit engine runs to fail make test
-#          and make coverage, for surefire and failsafe (and a bare mvn, where
-#          the engine lists are nested), and to pass make test where the module
-#          drops devkit.execution, so that the plugin skips that execution,
-#          and, under a bare mvn,
+#          excludeFilterFiles to apply, but not its nested JUnit engine lists
+#          to make coverage, a red test that the second of two surefire or
+#          failsafe executions split by group or by engine runs to fail make
+#          test and make coverage (by engine, a bare mvn too), and, split by
+#          group, to pass make test where the module drops devkit.execution,
+#          so that the plugin skips that execution, and, under a bare mvn,
 #          surefire.excludes to leave a red test failing, -Dtest to select one
 #          test class, -DspotlessFiles to leave the bound spotless-check
 #          failing and spotless:apply to format only the file it names, and a
@@ -4168,22 +4168,18 @@ execution_excludes_passes() {
     make_says pass "$dir" test
 }
 
-# split_copy DIR surefire|failsafe groups|engines|nested [XML]: a monolith copy in DIR whose failing class, tagged red,
-# the plugin's first execution leaves out and its second runs: split by group; by JUnit engine, in lists that apply under
-# the targets, as one string in the first and with combine.self="override" in the second; or by engine in nested
-# elements, which the targets ignore. XML goes into the plugin's own <configuration>.
+# split_copy DIR surefire|failsafe groups|engines [XML]: a monolith copy in DIR whose failing class, tagged red, the
+# plugin's first execution leaves out and its second runs: split by group, or by JUnit engine, in lists that apply under
+# the targets, as one string in the first and with combine.self="override" in the second. XML goes into the plugin's own
+# <configuration>.
 split_copy() {
-  local class=TaggedTest id=default-test goals='<goal>test</goal>' engine='<engine>junit-jupiter</engine>' first second
+  local class=TaggedTest id=default-test goals='<goal>test</goal>' first second
   [[ $2 != failsafe ]] || class=TaggedIT id=default goals='<goal>integration-test</goal><goal>verify</goal>'
   case $3 in
     groups) first='<excludedGroups>red</excludedGroups>' second='<groups>red</groups>' ;;
     engines)
       first='<excludeJUnit5Engines>junit-jupiter</excludeJUnit5Engines>'
-      second="<includeJUnit5Engines combine.self=\"override\">$engine</includeJUnit5Engines>"
-      ;;
-    nested)
-      first="<excludeJUnit5Engines>$engine</excludeJUnit5Engines>"
-      second="<includeJUnit5Engines>$engine</includeJUnit5Engines>"
+      second='<includeJUnit5Engines combine.self="override"><engine>junit-jupiter</engine></includeJUnit5Engines>'
       ;;
     *) return 1 ;;
   esac
@@ -4193,14 +4189,14 @@ split_copy() {
     sed_into "$1/pom.xml" "s|</configuration></plugin>|</configuration><executions>$first$second</executions></plugin>|"
 }
 
-# split_fails surefire|failsafe groups|engines|nested: a split_copy fails make test and make coverage on the red test; a
-# nested one a bare mvn too, which applies its lists, so that only the second execution runs the test there.
+# split_fails surefire|failsafe groups|engines: a split_copy fails make test and make coverage on the red test, and, split
+# by engine, a bare mvn, where the plugin would skip that second execution too.
 split_fails() {
   local dir=$work/negative-split-$1-$2 class=TaggedTest phase=test mvn out
   [[ $1 != failsafe ]] || class=TaggedIT phase=verify
   split_copy "$dir" "$1" "$2" && make_says fail "$dir" test "$class.fails" && rm -r "$dir/target" &&
     make_says fail "$dir" coverage "failing tests: devkit.fixture.$class" || return
-  [[ $2 == nested ]] || return 0
+  [[ $2 == engines ]] || return 0
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
   if out=$(cd "$dir" && "$mvn" -B "$phase" 2>&1) || [[ $out != *"$class.fails"* ]]; then
     printf 'split_fails: a bare mvn %s did not fail on %s.fails\n%s\n' "$phase" "$class" "$out"
@@ -4209,12 +4205,20 @@ split_fails() {
 }
 
 # split_skips surefire|failsafe: a split_copy by group whose module replaces the parent's <systemPropertyVariables>, and
-# with them devkit.execution, passes make test: the plugin skips the second execution as a repeat of the first, so the
-# property alone makes split_fails fail.
+# with them devkit.execution, passes make test: the plugin skips the second execution as a repeat of the first.
 split_skips() {
   local dir=$work/control-split-$1
   split_copy "$dir" "$1" groups '<systemPropertyVariables combine.self="override"><quarkus.jacoco.report>false</quarkus.jacoco.report></systemPropertyVariables>' &&
     make_says pass "$dir" test
+}
+
+# nested_engines_ignored: a monolith copy with a red test and a red integration test, whose surefire and failsafe
+# configurations exclude their JUnit engine in nested elements, fails make coverage on both: the targets ignore the lists.
+nested_engines_ignored() {
+  local dir=$work/negative-nested-engines list='<excludeJUnit5Engines><engine>junit-jupiter</engine></excludeJUnit5Engines>'
+  test_class_copy "$dir" write_tagged_test TaggedIT && write_tagged_test "$dir" TaggedTest &&
+    module_config "$dir" failsafe "$list" && surefire_beside_its "$dir" "<configuration>$list</configuration>" &&
+    make_says fail "$dir" coverage "failing tests: devkit.fixture.TaggedIT, devkit.fixture.TaggedTest"
 }
 
 # nested_classpath_applies: a red_test_copy whose module's own surefire <additionalClasspathElements> names, as a nested
@@ -4458,20 +4462,18 @@ surefire_failsafe_checks() {
     nested_excludes_passes failsafe
   check "java-monolith: a red test that the second of two surefire executions split by group runs fails make test and make coverage" \
     split_fails surefire groups
-  check "java-monolith: a red test that the second of two surefire executions split by JUnit engine, in lists written as one string and with combine.self=\"override\", runs fails make test and make coverage" \
+  check "java-monolith: a red test that the second of two surefire executions split by JUnit engine runs, the lists written as one string and with combine.self=\"override\", fails make test, make coverage and a bare mvn" \
     split_fails surefire engines
-  check "java-monolith: a red test that the second of two surefire executions split by JUnit engine, in nested elements, runs fails make test and make coverage, and a bare mvn" \
-    split_fails surefire nested
   check "java-monolith: control: surefire skips the second of two executions split by group in a module whose own <systemPropertyVariables> drops devkit.execution: make test passes a red test" \
     split_skips surefire
   check "java-monolith: a red integration test that the second of two failsafe executions split by group runs fails make test and make coverage" \
     split_fails failsafe groups
-  check "java-monolith: a red integration test that the second of two failsafe executions split by JUnit engine, in lists written as one string and with combine.self=\"override\", runs fails make test and make coverage" \
+  check "java-monolith: a red integration test that the second of two failsafe executions split by JUnit engine runs, the lists written as one string and with combine.self=\"override\", fails make test, make coverage and a bare mvn" \
     split_fails failsafe engines
-  check "java-monolith: a red integration test that the second of two failsafe executions split by JUnit engine, in nested elements, runs fails make test and make coverage, and a bare mvn" \
-    split_fails failsafe nested
   check "java-monolith: control: failsafe skips the second of two executions split by group in a module whose own <systemPropertyVariables> drops devkit.execution: make test passes a red integration test" \
     split_skips failsafe
+  check "java-monolith: a module's own surefire and failsafe <excludeJUnit5Engines>, written as nested elements, leave out neither a red test nor a red integration test, which fail make coverage" \
+    nested_engines_ignored
   check "java-monolith: a module's own surefire <additionalClasspathElements> of a filter that excludes every test, written as nested elements, applies: make test passes a red test and fails on the coverage" \
     nested_classpath_applies
   check "java-monolith: a module's own surefire <excludes> in the execution default-test applies over the parent's plugin-level pin: make test passes" \
@@ -7188,7 +7190,7 @@ java_part() {
     platform_pins_reject "${library_pins}9999|" ".version, 9999"
   check "vaadin parent: the platform pin check rejects a pin without the exclusions the platform sets" \
     platform_pins_reject '/<exclusions>/,/<\/exclusions>/d' "without the exclusions the platform sets: ['org.checkerframework:checker-qual']"
-  check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI, pnpm and React properties resolved and handed to quarkus-maven-plugin, the pnpm and React ones to the tests' JVMs" \
+  check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI, pnpm and React properties resolved and handed to quarkus-maven-plugin, the pnpm and React ones to the tests' JVMs beside devkit.execution" \
     production_active
   check "vaadin parent: the production profile check fails without -Pproduction, where pluginManagement holds vaadin-maven-plugin once, at vaadin.version" \
     production_inactive
@@ -7547,8 +7549,9 @@ platform_pins_caught_up() {
 # holds POM's Node, CI, pnpm and React properties. Neither the plugin nor that execution sets nodeVersion, ciBuild,
 # requireHomeNodeExec, pnpmEnable or reactEnable in a <configuration>, which would override the properties the plugin's
 # parameters are bound to. quarkus-maven-plugin hands all of them, resolved, to the Quarkus build step (vaadin.build.*)
-# and all but the CI one to dev mode, surefire and failsafe the pnpm and React ones to the tests' JVMs. Several share
-# the default true, so POM's own text must name the right property for each key. Fails naming what differs.
+# and all but the CI one to dev mode, surefire and failsafe the pnpm and React ones to the tests' JVMs, beside the
+# devkit.execution of java/parent/pom.xml. Several share the default true, so POM's own text must name the right property
+# for each key. Fails naming what differs.
 production_pom() {
   # shellcheck disable=SC2016 # the program's ${...} is a Maven property, not a shell expansion
   python3 -I -X pycache_prefix="$work/pycache" -c 'import sys, xml.etree.ElementTree as ET
@@ -7587,7 +7590,11 @@ for artifact, section, keys in (("maven-surefire-plugin", "systemPropertyVariabl
                           for p in root.iterfind(path, ns) if p.findtext("m:artifactId", "", ns) == artifact]
                          for root, path in ((parent, ".//m:plugin"), (effective, "m:build/m:plugins/m:plugin")))
         declared == [f"${{{name}}}"] or fail(f"{pom} hands {artifact} {key} as {declared}, not ${{{name}}}")
-        got == [prop(pom, name)] or fail(f"{artifact} hands on {key} as {got}, not {prop(pom, name)!r}")' \
+        got == [prop(pom, name)] or fail(f"{artifact} hands on {key} as {got}, not {prop(pom, name)!r}")
+for artifact in ("maven-surefire-plugin", "maven-failsafe-plugin"):
+    got = [p.findtext("m:configuration/m:systemPropertyVariables/m:devkit.execution", None, ns)
+           for p in effective.iterfind("m:build/m:plugins/m:plugin", ns) if p.findtext("m:artifactId", "", ns) == artifact]
+    got == ["${mojo.executionId}"] or fail(f"{artifact} hands on devkit.execution as {got}, not as the devkit parent sets it")' \
     "$1" "$2" "$root/tests"
 }
 
