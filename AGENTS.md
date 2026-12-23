@@ -158,9 +158,9 @@ break a gate silently.
 - `make lint-repo` runs devkit's repository gates over its own tree: pins,
   decisions, gitleaks and markdownlint. `GATES=tree` (the default) runs the
   working tree's scripts, `GATES=release` those of the release
-  `devkit.toml` pins; CI runs both (README, "Gating devkit itself"). It also
-  runs `make lint-python`, ruff over devkit's own Python (`ruff.toml`), with
-  the working tree's script either way.
+  `devkit.toml` pins; CI runs both (README, "Gating devkit itself").
+  `make lint-repo` also runs `make lint-python`, ruff over devkit's own Python
+  (`ruff.toml`), with the working tree's script either way.
 - `make test` runs the shell, python and floor parts of `tests/run.sh`, and
   `make test-all` the java part too. The java part is left to CI, whose
   checks `main` requires, except on a release's tree, where `make test` adds

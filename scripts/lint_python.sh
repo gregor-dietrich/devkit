@@ -1,8 +1,9 @@
 #!/bin/bash
 
 # devkit's own `make lint-python`, part of its `make lint-repo`: `ruff check` and
-# `ruff format --check` on the tree this script is in, with its ruff.toml. Both always run; the
-# exit status is 1 if either failed, or if ruff would check no Python file, which ruff passes.
+# `ruff format --check` on the tree this script is in, with its ruff.toml. The second runs after a
+# failed first too; the exit status is 1 if either failed, or if ruff would check no Python file,
+# which ruff passes.
 #
 # ruff is downloaded once per platform into the tools cache, and its release tarball is checked
 # against the sha256 pinned below before anything unpacks it (scripts/lib/fetch.sh). The Linux

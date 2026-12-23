@@ -134,8 +134,8 @@
 #          bump without make maven-checksums fails here), and that
 #          MVN_LAUNCHER and pinned_maven.sh are used only where they may be,
 #          and that tests/gate_properties_classified.txt classifies every row
-#          of tests/gate_properties.txt (tests/gate_properties_classified.py);
-#          make lint-repo, not this, gates devkit's own tree. Needs git
+#          of tests/gate_properties.txt (tests/gate_properties_classified.py).
+#          Needs git
 #          >= 2.36 (make tag refuses an older git, so tests/tag_test.sh fails
 #          there; 2.34.1's %(contents:subject) keeps the signature block, so
 #          tests/release_snippet_test.sh fails there too), make, shellcheck,
@@ -156,8 +156,8 @@
 #          newest stable, for the anchored-match gate that runs on the
 #          project's Python; a check run under the 3.11 venv fails when the
 #          pinned uv lists a newer stable minor), check each version, compile
-#          every scripts/**/*.py and tests/*.py under each, and run every
-#          shell-part test (the shell_tests files) and the shell part's
+#          every scripts/**/*.py and tests/*.py under each, and run the
+#          shell_tests files and the shell part's
 #          checks after shell_tests (config_checks, which hold its inline
 #          Python programs) under each; the java part's inline programs run
 #          under the python3 on PATH only (#354). uv uses an installed
@@ -948,8 +948,8 @@ shellcheck_all() {
   (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh scripts/lib/git_status/git tests/*.sh)
 }
 
-# shell_tests: every test file of the shell part, run again by the floor part, but lint_python_test.sh, which tests no
-# Python helper.
+# shell_tests: every test file of the shell part, run again by the floor part; but not lint_python_test.sh, whose ruff
+# the floor part's fresh cache would download each time.
 shell_tests() {
   check "devkitw tests" "$root/tests/devkitw_test.sh"
   check "select_modules tests" "$root/tests/select_modules_test.sh"
@@ -1183,7 +1183,6 @@ shell_part() {
   check "run.sh: make runs only in make_out and logged, where a timed-out check's output is kept or already printed" make_direct "$root/tests/run.sh"
   check "run.sh: the make_out check rejects a make run elsewhere, naming its function" make_direct_rejects
   check "shellcheck" shellcheck_all
-  check "lint_python tests" "$root/tests/lint_python_test.sh"
   check "tests: every test that sets GIT_CONFIG_GLOBAL points it at its own \$work/gitconfig and keeps the caller's git template, XDG git files and system attributes out and git's automatic gc and maintenance off" git_isolated
   check "tests: the git isolation check rejects a test that keeps GIT_TEMPLATE_DIR" \
     git_isolated_rejects 's/ GIT_TEMPLATE_DIR / /' "unset GIT_TEMPLATE_DIR"
@@ -1201,6 +1200,7 @@ shell_part() {
   # shellcheck disable=SC2016 # literal $work and $HOME in the test file
   check "tests: the git isolation check rejects a test whose GIT_CONFIG_GLOBAL is not its own \$work/gitconfig" \
     git_isolated_rejects 's|GIT_CONFIG_GLOBAL=\$work/gitconfig|GIT_CONFIG_GLOBAL=$HOME/.gitconfig|' "export GIT_CONFIG_GLOBAL=\$work/gitconfig"
+  check "lint_python tests" "$root/tests/lint_python_test.sh"
   shell_tests
   config_checks
 }
