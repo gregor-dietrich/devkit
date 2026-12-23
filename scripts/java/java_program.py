@@ -124,9 +124,9 @@ def java_command(java: str) -> str:
     return os.path.abspath(found)
 
 
-def run(java: str, program: str, modules: list[str], name: str) -> list[str]:
+def run(java: str, program: str, modules: list[str], name: str, stdin: str | None = None) -> list[str]:
     """The lines the program of this directory prints for the modules, run in a process group of its own that a
-    timeout kills whole; name is the program as the messages call it."""
+    timeout kills whole; name is the program as the messages call it, stdin what it reads, as UTF-8."""
     command = [java, str(HERE / program), *(os.path.abspath(module) for module in modules)]
     env = {key: value for key, value in os.environ.items() if key not in DROPPED_ENV}
     try:
@@ -135,7 +135,7 @@ def run(java: str, program: str, modules: list[str], name: str) -> list[str]:
             command,
             cwd=HERE,
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
@@ -143,7 +143,7 @@ def run(java: str, program: str, modules: list[str], name: str) -> list[str]:
     except OSError as exc:
         raise Failure(f"cannot run {java}: {exc}") from exc
     try:
-        out, err = process.communicate(timeout=TIMEOUT)
+        out, err = process.communicate(None if stdin is None else stdin.encode("utf-8"), timeout=TIMEOUT)
     except subprocess.TimeoutExpired as exc:
         raise Failure(f"{name} did not finish within {TIMEOUT} seconds; it was killed.") from exc
     finally:

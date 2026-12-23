@@ -619,7 +619,9 @@
 #          Without Maven, every Java program of scripts/java must pass
 #          javac --release 24 -Xlint:all -Werror, and UnusedMethods.java print
 #          exactly expected.txt on the two modules and the stub jar of
-#          tests/fixtures/unused-methods, fail, naming the culprit, on each
+#          tests/fixtures/unused-methods, leave out what the accepted methods on
+#          its stdin reach and name the stale and unneeded ones among them,
+#          fail, naming the culprit, on each
 #          input it rejects (among them a class under META-INF/versions, three
 #          broken class files and a NUL in the classpath file), and succeed
 #          on an empty classpath file and a .pom entry, on a module without
@@ -2470,9 +2472,7 @@ JAVA
     printf '.*\n' >"$1.options" &&
     pom_props "$1" nullaway.annotated.packages=devkit.fixture,javax.servlet.jsp,org.apache.jasper.runtime \
       'error-prone.extra.args=-XepOpt:NullAway:UnannotatedSubPackages=javax.servlet.jsp,org.apache.jasper.runtime' &&
-    unused_accepted "$1" 'devkit.fixture.Page#service(javax.servlet.jsp.JspWriter)' &&
-    unused_accepted "$1" 'javax.servlet.jsp.JspWriter#print(java.lang.Object)' &&
-    unused_accepted "$1" 'org.apache.jasper.runtime.PageContextImpl#proprietaryEvaluate(java.lang.String,java.lang.Class,javax.servlet.jsp.PageContext,org.apache.jasper.runtime.ProtectedFunctionMapper)'
+    unused_accepted "$1" 'devkit.fixture.Page#service(javax.servlet.jsp.JspWriter)'
 }
 
 # findsecbugs_env NAME OPTION VALUE FINDING: a monolith copy with the sources findsecbugs_NAME_sources writes fails
@@ -6347,9 +6347,10 @@ launcher_java() {
   echo "${javac%javac}java"
 }
 
-# unused_methods_run MODULE...: scripts/java/UnusedMethods.java from source, under a C locale (its output is UTF-8 whatever the locale)
+# unused_methods_run MODULE...: scripts/java/UnusedMethods.java from source, under a C locale (its output is UTF-8 whatever
+# the locale), its accepted methods on stdin those of $unused_methods_accepted, one per line, none when it is unset
 unused_methods_run() {
-  LC_ALL=C "$(launcher_java)" "$root/scripts/java/UnusedMethods.java" "$@"
+  LC_ALL=C "$(launcher_java)" "$root/scripts/java/UnusedMethods.java" "$@" <<<"${unused_methods_accepted-}"
 }
 
 # unused_methods_classpaths DIR: the classpath files of DIR's modules: core sees the stub jar, app core's classes and the stub jar
@@ -6399,6 +6400,27 @@ from unused_methods import METHOD
 with open(sys.argv[2], encoding="utf-8") as f:
     bad = [line for line in f.read().splitlines() if not METHOD.fullmatch(line)]
 sys.exit(f"unused_methods.py rejects: {bad}" if bad else 0)' "$root/scripts/java" "$fixture/expected.txt"
+}
+
+# unused_methods_accepting: on the corpus, the accepted methods and what only they reach (the chain below chainHead) leave
+# expected.txt's list, one of a non-ASCII name under a C locale too; a method production code reaches (fromStaticInit)
+# and one that does not exist are stale; chainMiddle, which the accepted chainHead calls, is unneeded, one of ping and
+# pong, which call each other, is, and recursive, which only calls itself, is not
+unused_methods_accepting() {
+  local base=$work/unused-methods/base fixture=$root/tests/fixtures/unused-methods unused_methods_accepted
+  unused_methods_base || return
+  unused_methods_accepted=$(printf 'core.%s\n' 'Service#chainHead()' 'Service#chainMiddle()' 'Uncalled#pong()' 'Uncalled#ping()' \
+    'Service#recursive()' 'Service#grüße()' 'Service#gone()' 'Dispatch#fromStaticInit()')
+  {
+    grep -vxF "$(printf 'core.%s\n' 'Service#chainHead()' 'Service#chainMiddle()' 'Service#chainEnd()' 'Uncalled#ping()' \
+      'Uncalled#pong()' 'Service#recursive()' 'Service#grüße()')" "$fixture/expected.txt" &&
+      printf 'stale core.%s\n' 'Dispatch#fromStaticInit()' 'Service#gone()' &&
+      printf 'unneeded core.%s\n' 'Service#chainMiddle()' 'Uncalled#ping()'
+  } >"$base/accepting.expected" || return
+  unused_methods_run "$base/core" "$base/app" >"$base/accepting.actual" 2>"$base/accepting.stderr" ||
+    { cat "$base/accepting.stderr"; return 1; }
+  [[ ! -s $base/accepting.stderr ]] || { cat "$base/accepting.stderr"; return 1; }
+  diff -u "$base/accepting.expected" "$base/accepting.actual"
 }
 
 # unused_methods_append_classpath FILE ENTRY: ENTRY after the entries of the one-line classpath FILE
@@ -6466,9 +6488,9 @@ unused_methods_lint() {
   setup "$root/tests/fixtures/java-monolith" "$dir" && cp "$toml" "$toml.orig" &&
     sed_into "$toml" '/^\[\[java.unused-methods.accepted\]\]$/{N;N;/#parse(/d}' &&
     unused_accepted "$dir" 'devkit.fixture.Greeter#gone()' &&
-    make_says fail "$dir" lint "ERROR: no production code calls devkit.fixture.Greeter#parse(java.lang.String)" \
+    make_says fail "$dir" lint "ERROR: no production code reaches devkit.fixture.Greeter#parse(java.lang.String)" \
       "ERROR: stale [[java.unused-methods.accepted]] entry, not an unused method: devkit.fixture.Greeter#gone()" &&
-    make_says fail "$dir" test "ERROR: no production code calls devkit.fixture.Greeter#parse(java.lang.String)" &&
+    make_says fail "$dir" test "ERROR: no production code reaches devkit.fixture.Greeter#parse(java.lang.String)" &&
     cp "$toml.orig" "$toml" &&
     dependency_plugin_pom "$dir" '<executions><execution><id>unused-methods</id><configuration><skip>true</skip></configuration></execution></executions>' &&
     make_says fail "$dir" lint "module . has no target/devkit/classpath"
@@ -6518,7 +6540,7 @@ unused_methods_modules() {
         make_says pass "$dir" lint "Lint checks completed." "accepted in devkit.toml. Modules read: core, app." \
           "Tool-named annotations: none. Modules read: core, app." &&
         sed_into "$dir/app/src/main/java/devkit/fixture/app/Parity.java" '$s|^}$|\n    /** Returns twice {@code number}. */\n    public int twice(final int number) {\n        return number * 2;\n    }\n}|' &&
-        make_says fail "$dir" lint "ERROR: no production code calls devkit.fixture.app.Parity#twice(int)" ;;
+        make_says fail "$dir" lint "ERROR: no production code reaches devkit.fixture.app.Parity#twice(int)" ;;
     skipmain)
       sed_into "$dir/app/pom.xml" 's|</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><skipMain>true</skipMain></configuration></plugin></plugins></build>\n&|' &&
         rm "$dir/app/src/test/java/devkit/fixture/app/ParityTest.java" &&
@@ -6860,9 +6882,7 @@ nullaway_packages_lint() {
     nullaway_label "$dir" u && sed_into "$src/u/Label.java" 's/ = "label";/;/' &&
     mkdir -p "$src/org/apache/commons/lang3" "$extra" &&
     unused_accepted "$dir" 'devkit.fixture.Caller#echoed(java.lang.String)' &&
-    unused_accepted "$dir" 'devkit.fixture.Caller#validated(java.util.Map)' &&
-    unused_accepted "$dir" 'u.Echo#same(java.lang.String)' &&
-    unused_accepted "$dir" 'org.apache.commons.lang3.Validate#notNull(java.lang.Object)' || return
+    unused_accepted "$dir" 'devkit.fixture.Caller#validated(java.util.Map)' || return
   # NullAway would report "returning @Nullable expression from method with @NonNull return type" in same.
   cat >"$src/u/Echo.java" <<'JAVA' || return
 package u;
@@ -7073,6 +7093,8 @@ java_part() {
     unused_methods_compiles
   check "unused methods: on a corpus of two modules and a stub jar, the program lists exactly the unused methods of expected.txt, in UTF-8 under a C locale, with a project class winning over a jar's, and unused_methods.py accepts every line" \
     unused_methods_corpus
+  check "unused methods: accepted methods on stdin, under a C locale, take themselves and what only they reach off the corpus' list, and the program names a stale one and an unneeded one, one of two that call each other and not one that only calls itself" \
+    unused_methods_accepting
   check "unused methods: a class under target/classes/META-INF/versions fails, naming its file and the multi-release module" \
     unused_methods_reject multi-release "META-INF/versions/9/app/Main.class" "multi-release"
   check "unused methods: a directory named like a class file fails, naming it" \

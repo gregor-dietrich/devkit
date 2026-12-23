@@ -686,6 +686,13 @@ before. With the bump:
   lint-repo test`. With a Vaadin frontend it also runs `make install`, whose pin
   check reads the files before a test can rewrite them.
 
+In a Maven project, a method that a `[[java.unused-methods.accepted]]` entry
+accepts now counts as called, so what only it calls needs no entry of its own,
+and `make lint` and `make test` fail on an entry whose method another accepted
+method reaches, until it is removed. With the bump, run `make lint` and remove
+the entries it names as unneeded, all at once. The message for an unused method
+now reads `no production code reaches`, for whoever matches on it.
+
 In a Maven project, `make clean` now removes `logs`, `node_modules` and
 `src/main/frontend/generated` only when git ignores the directory, not just the
 files in it, and tracks nothing in it. It names each one it leaves. Add those

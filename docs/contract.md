@@ -1552,14 +1552,14 @@ when the file is missing.
 ### Unused methods
 
 `make lint` and `make test`, after its tests, fail on every non-private method
-of the production classes that no production code calls. A call from a test does
-not count, and a method that only unused methods call is listed with them. The
-check reads the compiled classes of every module Maven builds below the project
-root together, whether or not `MODULES` lists it, and names the modules it read
-when it passes; a module in a Git checkout of its own, such as a submodule, is
-read only when `MODULES` lists it. `ONLY` skips the check, saying so. It needs a
-`JAVA_VERSION` of 24 or later; that and the entries below are checked before
-Maven starts.
+of the production classes that no production code reaches. A call from a test
+does not count, and a method that only unused methods call is listed with them.
+The check reads the compiled classes of every module Maven builds below the
+project root together, whether or not `MODULES` lists it, and names the modules
+it read when it passes; a module in a Git checkout of its own, such as a
+submodule, is read only when `MODULES` lists it. `ONLY` skips the check, saying
+so. It needs a `JAVA_VERSION` of 24 or later; that and the entries below are
+checked before Maven starts.
 
 Not reported:
 
@@ -1579,10 +1579,12 @@ Not reported:
 
 A method kept on purpose gets a `[[java.unused-methods.accepted]]` entry in
 `devkit.toml` with `method`, as the error prints it, and a non-blank `reason`.
-An entry that names no unused method fails, and so does another key, a repeated
-method or one not in the printed form. A method only reached by reflection, a
-template or a serializer needs an entry too, and so does one that only an
-accepted method calls.
+An accepted method counts as called, so what only it calls, directly or further
+down, needs no entry. An entry that names no unused method fails, and so does
+one whose method another accepted method already reaches, another key, a
+repeated method or one not in the printed form. Once that accepted caller goes,
+such a method is reported again and gets its entry back then. A method only
+reached by reflection, a template or a serializer needs an entry too.
 
 The check also fails on these, none of which an entry accepts:
 
