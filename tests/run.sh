@@ -315,7 +315,10 @@
 #          same switches not to silence the devkit.pmd.ruleset and
 #          devkit.spotbugs.filters hooks; a module that redeclares
 #          maven-checkstyle-plugin with its own excludes to pass lint on a
-#          Checkstyle break; and
+#          Checkstyle break; a break of a shared and of a project checkstyle
+#          rule that a module's own suppressionsLocation hid from make test to
+#          fail lint, test and coverage on the same target/ once that is gone;
+#          and
 #          devkit.spotbugs.filters and devkit.pmd.ruleset set from the
 #          command line to fail make lint at validate, naming them,
 #          an image digest, Markdown, a secret
@@ -3412,6 +3415,25 @@ checkstyle_resources() {
       -Dcheckstyle.resourceIncludes=nonexistent '-Dcheckstyle.resourceExcludes=**/*'
 }
 
+# checkstyle_stale: a break of a shared rule and one of the project's, both hidden from a passing make test by the
+# module's own <suppressionsLocation>, fail on the same target/ once that is removed: the shared one make lint, make test
+# and make coverage, and, with it undone, the project's make lint. No run leaves a Checkstyle cache in target/.
+checkstyle_stale() {
+  local dir=$work/cs-stale main=src/main/java/devkit/fixture/Greeter.java target
+  edited "$dir" "$main" 's/^package .*/&\n\nimport java.util.Objects;/; s/return name\./return Objects.requireNonNull(name)./; s/parseInt(text)/parseInt(java.util.List.of(text).getFirst())/' &&
+    cp "$dir/pom.xml" "$dir.pom" &&
+    sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-checkstyle-plugin</artifactId><configuration><suppressionsLocation>$work/weaken/suppress-all.xml</suppressionsLocation></configuration></plugin></plugins></build>\n&|" &&
+    make_says pass "$dir" test && cp "$dir.pom" "$dir/pom.xml" || return
+  for target in lint test coverage; do
+    make_says fail "$dir" "$target" "fully qualified class names (FQCN)" || return
+  done
+  sed_into "$dir/$main" 's/java\.util\.List\.of(text)\.getFirst()/text/' && make_says fail "$dir" lint "Fixture project rule" || return
+  [[ -z $(find "$dir/target" -name '*cachefile*') ]] || {
+    echo "checkstyle_stale: Checkstyle left a cache in target/" >&2
+    return 1
+  }
+}
+
 # checkstyle_generated_checks: an annotation processor generating a Checkstyle break under
 # target/generated-sources/annotations fails make lint across routes when checkstyle.excludeGeneratedSources=true
 # is set, while an explicit POM <configuration> passes.
@@ -4620,6 +4642,8 @@ negatives() {
     checkstyle_output_format fqcn prebuilt
   check "java-monolith: Checkstyle's output.format= does not weaken the project's rule, which fails make lint on a pre-built copy across routes" \
     checkstyle_output_format project prebuilt
+  check "java-monolith: a break of a shared and of a project Checkstyle rule that the module's own <suppressionsLocation> hid from make test fails make lint, make test and make coverage on the same target/ once that is removed" \
+    checkstyle_stale
   check "java-monolith: Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources, which fails make lint across routes" \
     checkstyle_resources main
   check "java-monolith: Checkstyle's includeTestResources, resourceIncludes and resourceExcludes do not weaken it on test resources, which fails make lint across routes" \

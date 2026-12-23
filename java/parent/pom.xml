@@ -1155,7 +1155,6 @@
               </goals>
               <configuration>
                 <configLocation>${maven.multiModuleProjectDirectory}/checkstyle-project.xml</configLocation>
-                <cacheFile>${project.build.directory}/checkstyle-project-cachefile</cacheFile>
                 <outputFile>${project.build.directory}/checkstyle-project-result.xml</outputFile>
               </configuration>
             </execution>
@@ -1170,6 +1169,11 @@
             <propertyExpansion>
               org.checkstyle.google.suppressionfilter.config=${project.basedir}/checkstyle-suppressions.xml
               org.checkstyle.google.suppressionxpathfilter.config=${project.basedir}/checkstyle-xpath-suppressions.xml</propertyExpansion>
+            <!-- No cache, in both executions: Checkstyle records each file that passed and skips it
+                 until the file or the rules change, and a suppressionsLocation is not among what it
+                 compares, so a file passed under one since removed would pass on. The plugin has no
+                 switch for it, and an empty element brings back its default, a file in target/. -->
+            <cacheFile>/dev/null</cacheFile>
             <consoleOutput>true</consoleOutput>
             <!-- No failsOnError: it stops Checkstyle before the plugin logs the violation, so
                  under make lint's -q only "There is 1 error reported" would show. failOnViolation

@@ -1517,8 +1517,12 @@ in full (`Final` alone also matches `NoFinalizer`):
 A project's own Checkstyle rules live in `checkstyle-project.xml` at the
 project root, a complete Checkstyle configuration (a `Checker` root). The parent
 runs it as the checkstyle plugin's execution `project`, with its own
-`configLocation`, `cacheFile` and `outputFile`, and the shared config at plugin
-level.
+`configLocation` and `outputFile`, and the shared config at plugin level.
+
+Checkstyle reads every file on each run, in both executions: the parent sets
+the plugin's `cacheFile` to `/dev/null`. A cache would skip a file that passed
+under a `suppressionsLocation` even after that is removed. A module that sets
+its own `<cacheFile>` has that gap until its `target/` is removed.
 
 `make lint` runs `checkstyle:check` and `checkstyle:check@project`. The
 execution's `check` goal binds to `verify` by default, so `make test`,
