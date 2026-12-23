@@ -719,6 +719,19 @@ contract's [Scripts](docs/contract.md#scripts) section has the details.
   `<redirectTestOutputToFile>true</redirectTestOutputToFile>` in the module's
   own surefire or failsafe configuration.
 
+`make lint-md` now also fails on a line that only its last word takes past
+column 80, which devkit's default profile let through: MD013 runs in
+markdownlint's stern mode. With the bump:
+
+- Run `make lint-md` and wrap the lines it lists; `make format-md` cannot. Put a
+  word too long for any line, such as a path in backticks, on a line of its own,
+  where it passes; in a list item, below the marker's line. Break a link with a
+  long address inside its text.
+- A project with its own `.markdownlint.jsonc` or a `[markdown.profiles]`
+  profile is affected where that file extends devkit's and does not set `MD013`
+  itself: an `MD013` entry of its own replaces devkit's whole entry, so it keeps
+  working as written.
+
 A Maven build that passed with a `PMD processing error` or `Failure executing
 PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set
 `<skipPmdError>true</skipPmdError>` in that module's own maven-pmd-plugin
@@ -2281,8 +2294,8 @@ pattern now also catches the alias, wrapped arrays, a qualified name and an `@`
 followed by a space).
 
 In a uv project, devkit now requires uv 0.13.6 or later, which includes the
-security floor for the eMudhra emSign CA incident
-([PSF advisory](https://discuss.python.org/t/information-for-python-users-regarding-emudhra-emsign-ca-certificate-security-incident/109576)):
+security floor for the eMudhra emSign CA incident ([PSF
+advisory](https://discuss.python.org/t/information-for-python-users-regarding-emudhra-emsign-ca-certificate-security-incident/109576)):
 uv embeds its own CA bundle, which certifi does not reach; 0.13.4 drops the
 affected root, emSign ECC Root CA - G3, from it (GHSA-hq85-5cpj-mr62), and
 0.13.5 also rejects a chain through the compromised intermediate keys. `make

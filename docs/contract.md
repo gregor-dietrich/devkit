@@ -1033,10 +1033,12 @@ changes instead.
   configuration is per file: its subtree's profile from
   `[markdown.profiles]` in `devkit.toml` (the longest subtree that holds the
   file wins), else the project's `.markdownlint.jsonc`, else
-  `markdown/markdownlint.jsonc`. Each is JSONC, and its `extends` chain is
-  followed, each path relative to the file that names it: the project's
-  file may start with `"extends": ".devkit/markdown/markdownlint.jsonc"`, a
-  profile at `.claude/.markdownlint.jsonc` with
+  `markdown/markdownlint.jsonc`, devkit's default profile, whose MD013 runs in
+  markdownlint's stern mode at 80 columns, with tables, code blocks and headings
+  exempt. Each file is JSONC, and its `extends` chain is followed, each path
+  relative to the file that names it: the project's file may start with
+  `"extends": ".devkit/markdown/markdownlint.jsonc"`, a profile at
+  `.claude/.markdownlint.jsonc` with
   `"extends": "../.devkit/markdown/markdownlint.jsonc"`. A subtree and a
   profile are relative, normalized paths without `..`, a profile an existing
   `.jsonc` file; `lint-md` stops with one `ERROR` line when `devkit.toml` is
