@@ -273,9 +273,9 @@
 #          that split to pass, as the plugin skips the second,
 #          surefire.excludes to leave a red test failing, -Dtest to select one
 #          test class, -DspotlessFiles to leave the bound spotless-check
-#          failing and spotless:apply to format only the file it names,
-#          another eclipse-formatter.xml to fail make lint on the target/ of a
-#          passing one, and make format to reformat the sources, and a
+#          failing and spotless:apply to format only the file it names; on the
+#          target/ a passing make lint left, another eclipse-formatter.xml to
+#          fail make lint on Greeter.java, and make format to reformat it; a
 #          test and an integration test that need JAVA_TOOL_OPTIONS,
 #          JDK_JAVA_OPTIONS, _JAVA_OPTIONS, OPENJ9_JAVA_OPTIONS and
 #          IBM_JAVA_OPTIONS unset to pass with all five set; make test
@@ -4299,19 +4299,24 @@ spotless_files_bare() {
     cmp "$dir/$main" "$root/tests/fixtures/java-monolith/$main" && cmp "$dir/$test" "$dir.GreeterTest.java"
 }
 
-# spotless_stale: a copy that passed make lint fails it on the same target/ once .devkit brings another
-# eclipse-formatter.xml, and make format then reformats its sources. The second tree stands in for a bump: a cache of
-# its own, which .devkit is linked into, holding the pinned commit with an indentation of 2.
+# spotless_stale: once a bump brings another eclipse-formatter.xml, make lint fails on Greeter.java and make format
+# reformats it, each on the target/ a passing make lint left, Spotless' index included. The devkit bumped is a copy of the
+# pinned tree in a cache of its own: first with the parent's upToDateChecking on, as one that keeps an index, then as
+# pinned, with an indentation of 2.
 spotless_stale() {
-  local dir=$work/spotless-stale main=src/main/java/devkit/fixture/Greeter.java
-  local cache=$work/spotless-stale-cache/devkit
-  setup "$root/tests/fixtures/java-monolith" "$dir" && make_says pass "$dir" lint &&
-    mkdir -p "$cache" && ln -s "$XDG_CACHE_HOME/devkit/tools" "$cache/tools" &&
-    cp -r "$XDG_CACHE_HOME/devkit/$commit" "$cache/" && chmod -R u+w "$cache/$commit" &&
-    sed_into "$cache/$commit/java/config/eclipse-formatter.xml" '/formatter\.\(tabulation\|indentation\)\.size"/s/value="4"/value="2"/' || return
+  local dir=$work/spotless-stale main=src/main/java/devkit/fixture/Greeter.java snapshot=$check_dir/target.snapshot
+  local shared=$XDG_CACHE_HOME/devkit cache=$work/spotless-stale-cache/devkit
+  local pom=$cache/$commit/java/parent/pom.xml
+  setup "$root/tests/fixtures/java-monolith" "$dir" && make_says pass "$dir" help && # fetches the pinned tree
+    mkdir -p "$cache" "$shared/tools" && ln -s "$shared/tools" "$cache/tools" &&
+    cp -r "$shared/$commit" "$cache/" && chmod -R u+w "$cache/$commit" &&
+    sed_into "$pom" '/<upToDateChecking>/,/<\/upToDateChecking>/s/false/true/' || return
   local -x XDG_CACHE_HOME=${cache%/*}
-  make_says fail "$dir" lint "format violations" "$main" && make_says pass "$dir" format &&
-    grep -q '^  public' "$dir/$main"
+  make_says pass "$dir" lint && [[ -f $dir/target/spotless-index ]] && cp -a "$dir/target" "$snapshot" &&
+    cp "$shared/$commit/java/parent/pom.xml" "$pom" &&
+    sed_into "$cache/$commit/java/config/eclipse-formatter.xml" '/formatter\.[a-z]*\.size"/s/"4"/"2"/' &&
+    make_says fail "$dir" lint "format violations" "$main" && restore_target "$dir" "$snapshot" &&
+    make_says pass "$dir" format && grep -q '^  public' "$dir/$main"
 }
 
 # jvm_vars: the variables the JVM reads options from, which the forked test JVM would inherit (forced_args.sh and the parent drop them).
@@ -4775,7 +4780,7 @@ negatives() {
     make_says fail "$work/negative-fmt-import" lint "format violations"
   check "java-monolith: under a bare mvn, the bound spotless-check ignores -DspotlessFiles, and spotless:apply formats only the file it names" \
     spotless_files_bare
-  check "java-monolith: Spotless reads files that passed under an earlier eclipse-formatter.xml again on the same target/: make lint fails on them, and make format reformats them" \
+  check "java-monolith: once eclipse-formatter.xml changes, make lint fails on Greeter.java, and make format reformats it, each on the target/ a passing make lint left" \
     spotless_stale
   # javac prints localized messages: -Werror and the file name are what the output holds in any locale.
   negative rawtypes lint "-Werror" "$main" \
