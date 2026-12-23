@@ -8,27 +8,27 @@ cd "$PROJECT_ROOT"
 # the app container). The file holds the key and one `git add -A` would commit it, so where git
 # answers for this directory the file is read only when git ignores it, and a tracked file never is;
 # where git reports no repository it is read unchecked; where git cannot answer (dubious ownership,
-# no git) it is not read. Every CR goes first (a CRLF file's blank line would run a carriage return
-# as a command); the rest runs as shell code, so `export`, quotes and comments behave as in any
-# shell file.
+# no git) or says the directory is in no work tree it is not read. Every CR goes first (a CRLF
+# file's blank line would run a carriage return as a command); the rest runs as shell code, so
+# `export`, quotes and comments behave as in any shell file.
 # check_env_build: exit 1, saying why, unless .env.build may be read. git's answer is its stdout
 # alone (GIT_TRACE writes to stderr on success too); its message is asked for only once it failed,
 # in English, as the text is matched, and its first line names the reason.
 check_env_build() {
     local inside why
+    # A git commit -a hands its hook an index; under another repository's, a file tracked here reads as untracked.
+    unset GIT_INDEX_FILE
     inside=$(git rev-parse --is-inside-work-tree 2>/dev/null) || {
         why=$(LC_ALL=C git rev-parse --is-inside-work-tree 2>&1 >/dev/null) || :
         [[ $why == *"not a git repository"* ]] && return 0
         echo "ERROR: git cannot say whether it ignores .env.build, which holds the NVD API key (${why%%$'\n'*}); set NVD_API_KEY in the environment instead." >&2
         exit 1
     }
-    # false: inside a .git directory or a bare repository, with no work tree to commit the file from; or GIT_WORK_TREE
-    # leads git to another work tree, which says nothing about this one.
-    if [[ $inside == false ]]; then
-        [[ -n ${GIT_WORK_TREE+set} ]] || return 0
-        echo "ERROR: GIT_WORK_TREE is set and names a work tree that does not hold this directory, so git cannot say whether it ignores .env.build, which holds the NVD API key; unset it, or set NVD_API_KEY in the environment instead." >&2
+    # GIT_DIR, GIT_WORK_TREE or the repository's core.worktree or core.bare can lead git away from this directory's work tree.
+    [[ $inside == true ]] || {
+        echo "ERROR: git says this directory is in no work tree, so it cannot say whether it ignores .env.build, which holds the NVD API key; unset GIT_DIR and GIT_WORK_TREE if they name another repository, or set NVD_API_KEY in the environment instead." >&2
         exit 1
-    fi
+    }
     if git ls-files --error-unmatch -- .env.build >/dev/null 2>&1; then
         echo "ERROR: git tracks .env.build, which holds the NVD API key; run git rm --cached .env.build, add .env.build to .gitignore, and treat the key as exposed: request a new one." >&2
         exit 1

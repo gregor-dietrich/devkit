@@ -162,9 +162,6 @@ EOF
 expect "an active cascade whose tag exists fails as spent" 1 "$at:6: ADR-1 is spent: its trigger 'tag:9.9.9' exists"
 # The same repo, run as from a hook of another one, which has no such tag.
 git init -q -b main "$work/other"
-: >"$work/other/other.txt"
-git -C "$work/other" add -A
-git -C "$work/other" commit -q -m other
 GIT_DIR=$work/other/.git expect "a foreign GIT_DIR does not hide the project's tag" 1 \
   "$at:6: ADR-1 is spent: its trigger 'tag:9.9.9' exists"
 decisions 9.9.9 <<'EOF'

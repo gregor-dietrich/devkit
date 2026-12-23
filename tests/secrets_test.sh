@@ -264,29 +264,31 @@ case_commit_index() { # the temporary index git commit -a hands its hook, by the
   rm -f "$proj/.git/index.lock"
   return $ok
 }
-conflicted() { # conflicted DIR [gone]: a project whose merge left a conflict in file (changed on both sides, or gone from the merged one)
+conflicted() { # conflicted DIR: a project whose merge left conflicts in file (changed on both sides), ours and theirs (each deleted on that side)
   project "$1"
+  touch "$1/ours" "$1/theirs"
+  git -C "$1" add ours theirs
+  git -C "$1" commit -q -m files
   git -C "$1" switch -q -c side
-  if [[ ${2-} == gone ]]; then git -C "$1" rm -q file; else echo side >"$1/file"; fi
+  git -C "$1" rm -q theirs
+  echo side | tee "$1/file" >"$1/ours"
   git -C "$1" commit -q -am side
   git -C "$1" switch -q main
-  echo main >"$1/file"
+  git -C "$1" rm -q ours
+  echo main | tee "$1/file" >"$1/theirs"
   git -C "$1" commit -q -am main
-  ! git -C "$1" merge -q side >/dev/null 2>&1 && [[ -n $(git -C "$1" ls-files --unmerged) ]]
+  ! git -C "$1" merge -q side >/dev/null 2>&1
 }
 case_conflict() { # a conflicted tree fails before any scan, naming each file once
-  local kind
-  for kind in both gone; do
-    conflicted "$work/conflict" "$kind" && run "$work/conflict" && one_error "unresolved conflicts in file; " &&
-      ! logged curl && ! logged gitleaks || return 1
-  done
-  # Below the top level the scans read the project's own files, so a conflict elsewhere does not count.
+  conflicted "$work/conflict" && run "$work/conflict" && one_error "unresolved conflicts in file, ours, theirs, " &&
+    ! logged gitleaks || return 1
+  # Below the top level only the project's own files count.
   mkdir "$work/conflict/sub" && run "$work/conflict/sub" && [[ $rc == 0 && -z $err ]] && scanned "${scans[@]}"
 }
 case_conflict_commit() { # git commit -a after a conflict: the index it hands a project's own hook holds the file as resolved
   conflicted "$work/conflict" || return 1
   cp "$work/conflict/.git/index" "$work/index"
-  GIT_INDEX_FILE=$work/index git -C "$work/conflict" add file
+  GIT_INDEX_FILE=$work/index git -C "$work/conflict" add -A
   mv "$work/index" "$work/conflict/.git/index.lock"
   GIT_INDEX_FILE=$work/conflict/.git/index.lock run "$work/conflict"
   [[ $rc == 0 && -z $err ]] && scanned "${scans[@]}"

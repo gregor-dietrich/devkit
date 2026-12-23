@@ -8,9 +8,9 @@
 # core.excludesFile, tracked, or not in the index. Checks where the key comes
 # from, that an unignored .env.build in a work tree is refused, and a tracked one
 # refused with its own message, both before Maven runs, that a git which cannot
-# answer (dubious ownership, no git) refuses the file while its trace output on
-# stderr changes nothing, that CRLF files, failing commands and an exit in the
-# file are handled, that a malformed line leaves the key in no output, and the
+# answer (dubious ownership, no git) or says the project is in no work tree refuses
+# the file while its trace output on stderr changes nothing, that CRLF files, failing
+# commands and an exit in the file are handled, that a malformed line leaves the key in no output, and the
 # goal, the -DfailBuildOnCVSS=0 fallback and the suppression file argument, and that a
 # -DsuppressionFile in MAVEN_ARGS or .mvn/maven.config is refused before Maven runs. The
 # fake Maven is called twice, with the same arguments after the goals and the same environment: first for
@@ -296,15 +296,24 @@ run_audit plain
 check "no git work tree: exits 0" exited 0
 check "no git work tree: Maven sees the key from the file" log_has key=from-file
 
-# 6b: git's variables lead to another repository, whose work tree does not hold the project (git answers that this is no
-# work tree), so nothing says whether the project tracks the file
+# 6b: git is led away from the project's work tree, by the variables or its own configuration, and answers that this is
+# none, so nothing says whether the project tracks the file
+no_work_tree="ERROR: git says this directory is in no work tree, so it cannot say whether it ignores .env.build, which holds the NVD API key; unset GIT_DIR and GIT_WORK_TREE if they name another repository, or set NVD_API_KEY in the environment instead."
 new_project elsewhere git
 echo 'NVD_API_KEY=from-file' >"$work/elsewhere/.env.build"
-git -C "$work/elsewhere" add .env.build
+echo .env.build >"$work/elsewhere/.gitignore"
+git -C "$work/elsewhere" add -f .env.build
 git init -q "$work/other"
 run_audit elsewhere GIT_DIR="$work/other/.git" GIT_WORK_TREE="$work/other"
-check "GIT_WORK_TREE names another work tree: refused, Maven not run" refused_saying \
-  "ERROR: GIT_WORK_TREE is set and names a work tree that does not hold this directory, so git cannot say whether it ignores .env.build, which holds the NVD API key; unset it, or set NVD_API_KEY in the environment instead."
+check "GIT_WORK_TREE names another work tree: refused, Maven not run" refused_saying "$no_work_tree"
+git -C "$work/other" config core.worktree "$work/other"
+run_audit elsewhere GIT_DIR="$work/other/.git"
+check "GIT_DIR alone names a repository with a work tree of its own, as a submodule's hook does: refused, Maven not run" refused_saying "$no_work_tree"
+run_audit elsewhere GIT_INDEX_FILE="$work/other/.git/index"
+check "GIT_INDEX_FILE names another repository's index: the tracked file is refused, Maven not run" refused_tracked
+git -C "$work/elsewhere" config core.bare true
+run_audit elsewhere
+check "the project's own core.bare is true: refused, Maven not run" refused_saying "$no_work_tree"
 
 # 7: CRLF file with a blank line, a comment and export
 new_project crlf git

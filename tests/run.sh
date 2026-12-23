@@ -680,10 +680,12 @@
 #          caches and .venv may change (uv.lock included). Then break copies
 #          and expect lint (format, an unused import, an unused function, a
 #          duplicated test module, an unparseable file only the anchored-match
-#          gate reads, which it must report with .venv's Python, an anchored
-#          match in a tracked but ignored module under a GIT_DIR naming another
-#          repository), run no .pth file of .venv's site-packages in that gate
-#          (with -S dropped, in a scratch copy of lint.sh, it must), test
+#          gate reads, which it must report with .venv's Python, and, as make
+#          check's file count, under each of another repository's GIT_DIR,
+#          GIT_WORK_TREE and GIT_INDEX_FILE, anchored matches in a tracked but
+#          ignored module and in an untracked one), run no .pth file of .venv's
+#          site-packages in that gate (with -S dropped, in a scratch copy of
+#          lint.sh, it must), test
 #          (an unused function, after the tests pass; coverage, coverage not
 #          activated, a package installed behind uv's back or a uv.lock changed
 #          without make install, the pinned uv copy missing, a workspace
@@ -8194,14 +8196,21 @@ py_duplicated() { # a test module, one test longer, copied whole: a clone over 5
     make_says fail "$dir" lint "duplicated code not accepted in devkit.toml: tests/test_greeter.py  ~  tests/test_greeter_copy.py"
 }
 
-py_git_dir() { # make lint under a foreign GIT_DIR still reads a tracked module that .gitignore names
-  local dir=$work/py-git-dir other=$work/py-git-dir-other file=src/devkit_fixture/local.py
+# Under each of a foreign repository's variables, make check counts and make lint reads the project's files: a tracked
+# module that .gitignore names, which GIT_DIR and GIT_INDEX_FILE would hide, and an untracked one, which GIT_WORK_TREE would.
+py_git_dir() {
+  local dir=$work/py-git-dir other=$work/py-git-dir-other src=src/devkit_fixture var
   py_copy single git-dir installed &&
-    printf 'import re\n\nre.match(r"^a$", "a")\n' >"$dir/$file" &&
-    echo "/$file" >>"$dir/.gitignore" && git -C "$dir" add -f "$file" &&
-    git init -q -b main "$other" && : >"$other/other.txt" &&
-    git -C "$other" add -A && git -C "$other" commit -q -m other &&
-    GIT_DIR=$other/.git make_says fail "$dir" lint "anchored .match() not accepted in devkit.toml: $file:"
+    printf 'import re\n\nre.match(r"^a$", "a")\n' | tee "$dir/$src/ignored.py" >"$dir/$src/untracked.py" &&
+    echo "/$src/ignored.py" >>"$dir/.gitignore" && git -C "$dir" add -f "$src/ignored.py" &&
+    git init -q -b main "$other" || return
+  for var in GIT_DIR="$other/.git" GIT_WORK_TREE="$other" GIT_INDEX_FILE="$other/.git/index"; do
+    (
+      export "${var?}"
+      make_says pass "$dir" check "jscpd scans the 5 Python file(s)" &&
+        make_says fail "$dir" lint "anchored .match() not accepted in devkit.toml: $src/ignored.py:" "$src/untracked.py:"
+    ) || { echo "under $var"; return 1; }
+  done
 }
 
 py_venv_parses() { # make lint's anchored-match gate reports a file only .venv's Python reads, by that Python
@@ -8261,7 +8270,7 @@ python_negatives() {
   py_negative python-floor-3-9 check ".python-version pins 3.9, but devkit needs CPython 3.11 or later" single "" .python-version 's/.*/3.9/'
   # At the floor: past the version check, the next one (no .venv in an uninstalled copy) fails.
   py_negative python-floor-3-11 check "no .venv; run make install" single "" .python-version 's/.*/3.11/'
-  check "python-uv-single: make lint under a foreign GIT_DIR fails on a tracked, ignored module" py_git_dir
+  check "python-uv-single: make check and make lint read the project under another repository's git variables" py_git_dir
   check "python-uv-single: make lint's anchored-match gate parses with .venv's Python" py_venv_parses
   check "python-uv-single: make lint's anchored-match gate runs no .pth file of .venv's site-packages" py_pth_isolated
   check "python-uv-single: without -S in lint.sh (a scratch copy) the anchored-match gate runs the planted .pth file" py_pth_needs_s
