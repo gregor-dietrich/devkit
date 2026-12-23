@@ -96,14 +96,14 @@ def check_inputs(java: str, modules: list[str]) -> str:
 
 
 def find_unused(java: str, modules: list[str], accepted: set[str]) -> tuple[list[str], list[str], list[str]]:
-    """The unused methods, the stale entries and the unneeded ones the finder lists for the modules, each sorted."""
+    """The unused methods, the stale entries and the unneeded ones the finder lists for the modules, in its order."""
     stdin = "".join(f"{method}\n" for method in sorted(accepted))
     found: dict[str, list[str]] = {"": [], "stale": [], "unneeded": []}
     for line in java_program.run(java, FINDER, modules, FINDER_NAME, stdin):
         if not (match := LINE.fullmatch(line)):  # a blank line is one
             raise Failure(f"{FINDER_NAME} printed a line that is not a method: {line!r}")
         found[match[1] or ""].append(match[2])
-    return sorted(found[""]), sorted(found["stale"]), sorted(found["unneeded"])
+    return found[""], found["stale"], found["unneeded"]
 
 
 def main() -> None:
@@ -135,18 +135,13 @@ def main() -> None:
             else []
         )
         remedies += ["remove the stale and unneeded entries from devkit.toml"] if stale or unneeded else []
-        print(
-            "\n".join(
-                [f"ERROR: no production code reaches {java_program.printable(method)}" for method in new]
-                + [f"ERROR: stale {ENTRY} entry, not an unused method: {method}" for method in stale]
-                + [
-                    f"ERROR: unneeded {ENTRY} entry, another accepted method reaches it: "
-                    f"{java_program.printable(method)}"
-                    for method in unneeded
-                ]
-            ),
-            file=sys.stderr,
-        )
+        for what, methods in (
+            ("no production code reaches", new),
+            (f"stale {ENTRY} entry, not an unused method:", stale),
+            (f"unneeded {ENTRY} entry, another accepted method reaches it:", unneeded),
+        ):
+            for method in methods:
+                print(f"ERROR: {what} {java_program.printable(method)}", file=sys.stderr)
         print(f"To fix: {'; '.join(remedies)}.", file=sys.stderr)
         sys.exit(1)
     print(

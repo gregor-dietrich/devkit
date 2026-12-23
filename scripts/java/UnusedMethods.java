@@ -1,6 +1,6 @@
 // Lists the non-private methods of a Maven project's production classes that no production code reaches.
 //
-// Usage: java UnusedMethods.java MODULE_DIR...   (absolute module directories; JDK 24 or later)
+// Usage: java UnusedMethods.java MODULE_DIR... <ACCEPTED   (absolute module directories; JDK 24 or later)
 //
 // stdin, UTF-8, holds the accepted methods, one per line in the form printed below; blank lines are ignored, and
 // an empty stdin means none. Not arguments: the JVM decodes those in the locale's charset, which garbles a name
@@ -14,11 +14,11 @@
 // method that is not unused when none is accepted, sorted; then "unneeded METHOD" for accepted methods that the
 // other accepted ones reach, sorted, all removable at once. Unneeded ones are named because an entry for a method
 // that an accepted one calls would keep hiding it after that call is gone. Exit 0 with or without findings; a
-// module without classes contributes nothing, and no class at all prints nothing. A problem (a missing or unusable
-// classpath file or entry, a class file that cannot be read, a symbolic link to a directory at target/classes or
-// below it, a class (not only module-info) under target/classes/META-INF/versions, an unresolvable supertype, a
-// class in two modules) prints "ERROR: ..." on stderr, nothing on stdout, and exits 1. A classpath entry that does
-// not exist is accepted when it is a listed module's target/classes.
+// module without classes contributes nothing. A problem (a missing or unusable classpath file or entry, a class file
+// that cannot be read, a symbolic link to a directory at target/classes or below it, a class (not only module-info)
+// under target/classes/META-INF/versions, an unresolvable supertype, a class in two modules) prints "ERROR: ..." on
+// stderr, nothing on stdout, and exits 1. A classpath entry that does not exist is accepted when it is a listed
+// module's target/classes.
 //
 // A method is unused when it is no entry point and no reachable method calls it; the accepted methods start the
 // reachability too. Never reported: private, synthetic and bridge methods, constructors, static initialisers,
@@ -123,11 +123,10 @@ public final class UnusedMethods implements AutoCloseable {
   private final Map<Ref, Set<Ref>> calls = new HashMap<>();
 
   public static void main(final String[] args) throws IOException {
-    final var accepted = new String(System.in.readAllBytes(), StandardCharsets.UTF_8).lines()
-        .filter(line -> !line.isBlank()).collect(Collectors.toSet());
     ClassFiles.print(() -> {
       try (var program = new UnusedMethods(Stream.of(args).map(Path::of).toList())) {
-        return program.run(accepted);
+        return program.run(new String(System.in.readAllBytes(), StandardCharsets.UTF_8).lines()
+            .filter(line -> !line.isBlank()).collect(Collectors.toSet()));
       } catch (final IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -429,7 +428,6 @@ public final class UnusedMethods implements AutoCloseable {
 
   // ---- classification
 
-  /** The lines to print for the accepted methods; see the header. */
   private List<String> unused(final Set<String> accepted) {
     final var inherited = inheritedImplementations();
     final var candidates = new ArrayList<Ref>();
@@ -453,11 +451,12 @@ public final class UnusedMethods implements AutoCloseable {
     // by printed name: two methods that differ in the return type only share one
     final var unreached = candidates.stream().filter(r -> !reached.contains(r)).collect(Collectors.groupingBy(
         r -> ClassFiles.format(r.owner(), r.name(), r.desc()), TreeMap::new, Collectors.toList()));
+    // A reached method calls no unreached one, so the searches from the accepted methods can leave them out.
+    edges.keySet().removeAll(reached);
     final var kept = new TreeMap<>(unreached);
     kept.keySet().retainAll(accepted);
     final var unneeded = new ArrayList<String>();
-    // One at a time, so that of two that reach each other one stays. The rest alone are enough as starts: what
-    // starts reaches leads to no unreached method.
+    // One at a time, so that of two that reach each other one stays.
     for (final var name : List.copyOf(kept.keySet())) {
       final var refs = kept.remove(name);
       if (reach(edges, flatten(kept)).containsAll(refs)) {
@@ -468,8 +467,7 @@ public final class UnusedMethods implements AutoCloseable {
     }
     final var covered = reach(edges, flatten(kept));
     return Stream.of(
-        unreached.entrySet().stream().filter(e -> !accepted.contains(e.getKey()) && !covered.containsAll(e.getValue()))
-            .map(Map.Entry::getKey),
+        unreached.entrySet().stream().filter(e -> !covered.containsAll(e.getValue())).map(Map.Entry::getKey),
         accepted.stream().filter(name -> !unreached.containsKey(name)).sorted().map("stale "::concat),
         unneeded.stream().map("unneeded "::concat)).flatMap(lines -> lines).toList();
   }

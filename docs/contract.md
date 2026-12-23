@@ -42,7 +42,7 @@ commit = "<40-hex commit the tag resolves to>"
 "some-package" = "1.2.3"
 # quote names containing @, / or .: "@scope/name" = "1.2.3"
 
-# Optional, one per unused method a Maven project keeps (Unused methods).
+# Optional, one per unused method a Maven project accepts (Unused methods).
 [[java.unused-methods.accepted]]
 method = "com.example.Clock#fixedForTests(java.time.Instant)"   # as the error line prints it
 reason = "tests set the clock through it"
@@ -1579,12 +1579,13 @@ Not reported:
 
 A method kept on purpose gets a `[[java.unused-methods.accepted]]` entry in
 `devkit.toml` with `method`, as the error prints it, and a non-blank `reason`.
-An accepted method counts as called, so what only it calls, directly or further
-down, needs no entry. An entry that names no unused method fails, and so does
-one whose method another accepted method already reaches, another key, a
-repeated method or one not in the printed form. Once that accepted caller goes,
-such a method is reported again and gets its entry back then. A method only
-reached by reflection, a template or a serializer needs an entry too.
+An accepted method counts as called: what it calls, directly or further down,
+needs no entry, and an entry for such a method fails as unneeded, since it would
+go on hiding the method once no accepted one calls it. All entries named
+unneeded can go at once; of two accepted methods that call each other, one keeps
+its entry. An entry that names no unused method fails too, and so does another
+key, a repeated method or one not in the printed form. A method only reached by
+reflection, a template or a serializer needs an entry as well.
 
 The check also fails on these, none of which an entry accepts:
 

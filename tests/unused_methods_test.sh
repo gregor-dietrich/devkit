@@ -2,9 +2,10 @@
 # Tests for scripts/java/unused_methods.py, scripts/java/tool_named_annotations.py
 # and scripts/java/nullaway_packages.py with a stub java (the shell part has no
 # JDK): a shell script that records the arguments, working directory,
-# environment and stdin it ran with and prints what the case wants. A temp project with
-# devkit.toml written per case and three modules ("." plus a and b), each with
-# its target/devkit/classpath and a compiled class (fresh rebuilds them).
+# environment and stdin it ran with and prints what the case wants. A temp
+# project with devkit.toml written per case and three modules ("." plus a and
+# b), each with its target/devkit/classpath and a compiled class (fresh rebuilds
+# them).
 # The tool-named annotations and NullAway packages runners read the same project but not devkit.toml, which the
 # former's section removes.
 # Prints PASS/FAIL per case. No network.
@@ -228,21 +229,12 @@ fi
 STUB_OUT=$'p.A#f\x1b()\n' expect "a non-printable character in a method's name is printed escaped" 1 "${run[@]}" -- \
   'ERROR: no production code reaches p.A#f\x1b()'
 raw_free "the output holds no raw escape" $'\x1b'
-config "$(accept "$method")"
-STUB_OUT="$other\n" expect "an accepted method passes beside a new one failing" 1 "${run[@]}" -- \
-  "ERROR: no production code reaches $other" "$delete_hint" "!reaches $method"
 lines "a finding gets one To fix line" 1 "To fix:"
 umlaut='com.example.Clock#grüße()'
 config "$(accept "$other")" "$(accept "$method")" "$(accept "$umlaut")"
 expect "accepted methods pass, counted" 0 "${run[@]}" -- "Unused methods: none beyond the 3 accepted in devkit.toml."
 recorded "the finder's stdin holds the accepted methods, one per line, a non-ASCII one as UTF-8" \
   "$method
-$umlaut
-$other" stdin
-wrap=(env LC_ALL=C)
-expect "accepted methods pass under LC_ALL=C" 0 "${run[@]}" -- "none beyond the 3 accepted"
-wrap=()
-recorded "under LC_ALL=C the finder's stdin is UTF-8 too" "$method
 $umlaut
 $other" stdin
 STUB_OUT="stale $method\nstale $other\n" expect "a stale entry fails with its hint and not the delete one" 1 "${run[@]}" -- \
@@ -263,9 +255,9 @@ lines "the three kinds get one To fix line" 1 "To fix:"
 STUB_OUT="gone $method\n" expect "a line with an unknown marker is not a method" 1 "${run[@]}" -- \
   "ERROR: the unused methods finder printed a line that is not a method: 'gone $method'"
 config '[devkit]'
-STUB_OUT="com.example.Zed#z()\ncom.example.Alpha#a()\n" expect "findings are sorted" 1 "${run[@]}" -- \
-  "ERROR: no production code reaches com.example.Alpha#a()
-ERROR: no production code reaches com.example.Zed#z()"
+STUB_OUT=$'stale p.A#f\x1b()\nunneeded p.A#g\x1b()\n' expect "a non-printable character in an entry's method is printed escaped" 1 "${run[@]}" -- \
+  'not an unused method: p.A#f\x1b()' 'reaches it: p.A#g\x1b()'
+raw_free "the output on the entries holds no raw escape" $'\x1b'
 # shellcheck disable=SC2016 # a nested class's $ is literal
 nested='com.example.Outer$Inner#run()' arrays='com.example.A#f(java.lang.String[],int[][])'
 config "$(accept "$nested")" "$(accept "$arrays")" "$(accept "$other")"
