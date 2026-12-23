@@ -193,15 +193,16 @@ break a gate silently.
   `tests/run.sh --changed origin/main java`, which counts uncommitted and
   untracked files. A path no row of `java_map` in `tests/run.sh` names selects
   the whole part. One that nearly every check runs, such as the parent POM,
-  selects the fixtures' own targets and few others: give such a change a check
-  of its own, or add `tests/run.sh --only REGEX java` for the checks that judge
-  it (`tests/run.sh --list java` prints the labels `REGEX` is matched against).
-  The report names the checks that ran and says that CI runs the rest.
+  selects the fixtures' own targets and the checks its row names: where these do
+  not judge the change, give it a check of its own, or add
+  `tests/run.sh --only REGEX java` (`tests/run.sh --list java` prints the labels
+  `REGEX` is matched against). The report names the checks that ran and says
+  that CI runs the rest.
 - A new or renamed java check has to match the `exempt` pattern of each earlier
-  check whose output it needs, directly or through another check, and the
-  `java_map` row of each file it runs through make or a script: no test reports
-  a miss. A new file gets a row in `java_map`, with `-` where the java part does
-  not use it.
+  check whose output it needs, directly or through another check, and that of
+  each `java_map` row whose files it is to judge without naming them: no test
+  reports a miss. A new file gets a row in `java_map`, with `-` where the java
+  part does not use it.
 - After a push, suggest a monitor of the pull request's CI run in the report;
   start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when

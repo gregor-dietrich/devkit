@@ -727,7 +727,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 fails=0
 # Reset, so none comes from the caller's environment (prepare and publish skip what is set).
 work='' label_prefix='' tag='' bare='' commit='' check_dir='' only='' exempt='' whole=''
-ran=0 # the selected checks that ran
+ran=0 # the checks that ran, with a selection the selected ones alone
 declare -A selected=() # by label: with only set (to the option that selected them), check runs these
 # Functions nearly every java check reaches: java_list leaves them out of each check's KEY and gives them, with what
 # they call, a line of their own.
@@ -1296,7 +1296,8 @@ changed_selects() {
 }
 
 # changed_runs: the end of this file, on a tree of its own whose copy of run.sh redefines java_part: --changed says
-# that nothing changed and makes no list (this java_part's would fail), and else runs what it selects.
+# that nothing changed and makes no list (this java_part's would fail), and else runs what it selects, and a java part
+# without a selection fails where it runs a check that its list lacks.
 changed_runs() {
   local dir=$check_dir/tree out
   local -a changed=("$BASH" "$dir/tests/run.sh" --changed HEAD java)
@@ -1311,6 +1312,10 @@ changed_runs() {
   { out=$("${changed[@]}" 2>&1) &&
     [[ $out == *$'\nPASS a: two ('*$'\n--changed HEAD: 1 selected check(s) ran, '* && $out != *'PASS a: one'* ]]; } ||
     { printf 'with one check changed:\n%s\n' "$out"; return 1; }
+  # shellcheck disable=SC2016 # java_part's own $work, which java_list sets below /dev/null
+  with_java_part 'check "a: one" true; [[ $work == /dev/null/* ]] || check "a: two" true' >"$dir/tests/run.sh" || return
+  { ! out=$("$BASH" "$dir/tests/run.sh" java 2>&1) && [[ $out == *'ERROR: the java part ran 2 check(s), not '* ]]; } ||
+    { printf 'with a list that lacks a check:\n%s\n' "$out"; return 1; }
 }
 
 # with_java_part BODY: this file with java_part redefined to BODY, ahead of the code that runs the parts.
@@ -1319,8 +1324,8 @@ with_java_part() {
     sed -n '/^usage() {$/,$p' "$root/tests/run.sh"
 }
 
-# edited_tree NAME SED: a copy of the tree below $check_dir/NAME, its tests/run.sh run through SED, which must change
-# it.
+# edited_tree NAME SED: a copy of the tree in $check_dir/work/NAME, its tests/run.sh run through SED, which must
+# change it.
 edited_tree() {
   { mkdir -p "$check_dir/work" && listed "$root" "$check_dir/work/$1" &&
     sed "$2" "$root/tests/run.sh" >"$check_dir/work/$1/tests/run.sh" &&
@@ -1491,12 +1496,12 @@ shell_part() {
   check "run.sh: --only runs the matching checks and those they build on alone, and counts the matching ones" only_selects
   check "run.sh: --only with a REGEX that matches no label fails before a check runs" only_unmatched
   check "run.sh: --list java names each check once, every exempt pattern matching one, and leaves no file behind" java_listed
-  check "run.sh: --list java fails where java_part does not finish" java_list_unfinished
+  check "run.sh: --list java fails where java_part does not finish, calls a missing command or defines a function" java_list_unfinished
   check "run.sh: the harness --list java leaves out of the checks' keys names only functions" harness_defined
   check "run.sh: --list is refused with a part other than java" only_refused --list shell
   check "run.sh: every function it defines, the parts aside, is named by other code of it" functions_named "$root/tests/run.sh"
   check "run.sh: --changed takes each changed path to the checks java_map and the lists name, or to the whole part, and fails where git or this tree's list does" changed_selects
-  check "run.sh: --changed says where nothing changed, and else runs the checks it selects" changed_runs
+  check "run.sh: --changed says where nothing changed and else runs the checks it selects, and a whole java part fails where its list lacks a check it ran" changed_runs
   check "run.sh: --changed finds the checks an edit of run.sh reaches, and java_map names only tracked files and listed checks" changed_lists
   check "run.sh: --changed with a base that names no commit is refused before a check runs" only_refused --changed no-such-ref java
   check "run.sh: --changed is refused with a part other than java" only_refused --changed HEAD shell
@@ -5972,8 +5977,6 @@ audit_descriptor() {
   python3 -I -X pycache_prefix="$work/pycache" "$root/tests/gate_properties_current.py" --audit "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository"
 }
 
-# audit_checks: the audit judge over the real effective POMs of java-multimodule copies, whose pluginManagement,
-# profiles and inheritance the poms' text would not show
 audit_copy() { # audit_copy NAME FILE SED: a copy of java-multimodule in $work/audit-NAME, FILE run through SED
   setup "$root/tests/fixtures/java-multimodule" "$work/audit-$1" && sed_into "$work/audit-$1/$2" "$3"
 }
@@ -5982,6 +5985,8 @@ audit_copy() { # audit_copy NAME FILE SED: a copy of java-multimodule in $work/a
 # coordinates audit_checks sets) with the configuration CONFIG.
 managed_config() { printf '/<pluginManagement>/{n;s|<plugins>|&<plugin>%s<configuration>%s</configuration></plugin>|}' "$dc" "$1"; }
 
+# audit_checks: the audit judge over the real effective POMs of java-multimodule copies, whose pluginManagement,
+# profiles and inheritance the poms' text would not show
 audit_checks() {
   local module=devkit.fixture:core dc='<groupId>org.owasp</groupId><artifactId>dependency-check-maven</artifactId>'
   local skip='<dependency-check.skip>true</dependency-check.skip>'
@@ -8718,13 +8723,14 @@ work_names() {
 # harness functions, those they call and the check's limits. A check's KEY is a checksum of:
 #  - the plain code run since the check before it, its expanded arguments and MAVEN_ARGS, which a list of checks may
 #    export for all of its own;
-#  - the plain code before earlier checks that named the same $work/NAME, or that stood before a check that did;
+#  - the plain code before each earlier check that names a $work/NAME which this one names too;
 #  - the bodies of the functions all that reaches;
 #  - the KEY of each earlier check it builds on: one whose EXEMPT matches its label and, where EXEMPT is ".", one that
 #    names a $work/NAME which it names too, functions included;
 #  - what set the variables all that names, at the top level or in the plain code.
-# No KEY covers `set` and `shopt` lines, the code at the end of the file that parses the options, or a top-level
-# variable that is not first on its line.
+# No KEY covers `set` and `shopt` lines, the code at the end of the file that parses the options, or, the limits aside,
+# a top-level variable that is not first on its line. A $work/NAME that a check gets through a variable alone links it
+# to no check whose EXEMPT is ".".
 # PATHS are the files and directories of the repository that a check's text names through $root. java_list gets all
 # this from java_part itself, with check replaced, what would use the network or a repository stubbed and $work below
 # /dev/null, where the plain code between the checks can write nothing; it runs in a directory below $checks, where a
@@ -8857,9 +8863,9 @@ basic_run='^java-[a-z]+: make (check|lint|test|coverage|format)$'
 # cover use the code does not name: through make, a script or an import. One row per line, ERE<TAB>GLOB..., the first
 # that matches a path winning; a glob is matched as in [[ $path == $glob ]], where * crosses /. ERE selects the checks
 # whose label it matches and '-' none; '+ERE' selects the fixtures' own targets (basic_run) and ERE's checks, '+' those
-# targets alone. A '+' row leaves out the checks whose code names the path because a widely used file is to select
-# little, not because these would be nearly all. A path no row matches selects the whole part. No test reports a new
-# check that a row misses. A test splits each ERE at every |, so none holds a group.
+# targets alone. A '+' row leaves out the checks whose code names the path, as a widely used file is to select little.
+# A path no row matches selects the whole part. No test reports a new check that a row misses. A test splits each ERE
+# at every |, so none holds a group.
 java_map() {
   cat <<'EOF'
 -	README.md AGENTS.md CLAUDE.md GEMINI.md LICENSE Makefile devkit.toml renovate.json ruff.toml pyrightconfig.json .gitea/* .markdownlintignore .git-blame-ignore-revs
@@ -8869,8 +8875,9 @@ java_map() {
 ^scripts: the pinned Maven launcher reads	scripts/gate.sh tests/hooks_test.sh
 -	tests/*_test.sh tests/check_pins_corpus.py tests/pnpm_readers.py tests/pnpm_readers_truth.js tests/gate_properties_classified.*
 each Checkstyle case	docs/contract.md tests/fixtures/checkstyle-cases/*
-unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar	scripts/java/ClassFiles.java scripts/java/UnusedMethods.java scripts/java/unused_methods.py scripts/java/ToolNamedAnnotations.java scripts/java/tool_named_annotations.py scripts/java/UnmarkedClasses.java scripts/java/nullaway_packages.py scripts/lib/class_checks.sh java/config/nullaway-packages.txt tests/fixtures/unused-methods/* tests/fixtures/tool-named-annotations/* tests/fixtures/unmarked-classes/*
-unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar|audit|OSV|judge|effective-pom	scripts/java/java_config.py scripts/java/java_program.py
++unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar	scripts/java/ClassFiles.java scripts/java/UnusedMethods.java scripts/java/unused_methods.py scripts/java/ToolNamedAnnotations.java scripts/java/tool_named_annotations.py scripts/java/UnmarkedClasses.java scripts/java/nullaway_packages.py scripts/lib/class_checks.sh java/config/nullaway-packages.txt
+unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar	tests/fixtures/unused-methods/* tests/fixtures/tool-named-annotations/* tests/fixtures/unmarked-classes/*
++unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar|audit|OSV|judge|effective-pom	scripts/java/java_config.py scripts/java/java_program.py
 audit|OSV|judge|effective-pom|gate properties|gate_properties	scripts/java/audit.sh scripts/java/audit.py scripts/java/osv.sh
 make coverage|coverage report	scripts/java/coverage.sh scripts/java/coverage.py scripts/java/failed_tests.py
 make check|^scripts: the pinned Maven launcher reads	scripts/java/check.sh scripts/java/version_check.py scripts/hooks.sh scripts/hooks/*
@@ -8901,7 +8908,7 @@ java-multimodule|^java audit:	tests/fixtures/java-multimodule/*
 +a digest break	scripts/pins.sh scripts/check_pins.py
 +ONLY=	scripts/lib/select_modules.sh
 +^scripts: the pinned Maven launcher reads	scripts/lib/tree.sh
-+do not weaken|does not weaken|does not hide|not skip|not switch off|not leave out|does not drop PMD|JUnit engine|license selector	scripts/lib/forced_args.sh
++do not weaken|does not weaken|does not hide|not skip|not switch off|not leave out|does not drop PMD|JUnit engine|license selector|does not supply|does not exempt|the forced -D|with all five set	scripts/lib/forced_args.sh
 +	java/parent/pom.xml java/config/empty-list.txt make/common.mk make/java-maven.mk .gitignore scripts/decisions.sh scripts/check_decisions.py
 +	scripts/java/lint.sh scripts/java/test.sh scripts/lib/fetch.sh scripts/lib/python.sh scripts/lib/sealed_dir.sh scripts/lib/sha256.sh
 +	tests/fixtures/java-monolith/* tests/swap_signers.sh
@@ -9010,7 +9017,8 @@ changed_java() {
         rest=${ere#+}
         if [[ -n $rest && $rest != - ]]; then
           for j in "${!labels[@]}"; do
-            ! matches "${labels[j]}" "$rest" || hit[$j]=1
+            # a '+' row's count leaves out the fixtures' own targets, which it selects anyway
+            ! matches "${labels[j]}" "$rest" || [[ $ere == +* && ${labels[j]} =~ $basic_run ]] || hit[$j]=1
           done
         fi
         if [[ $ere != +* ]]; then
@@ -9032,7 +9040,7 @@ changed_java() {
     fi
     printf '  %q: %s\n' "$path" "$what"
   done
-  [[ -n ${seen[tests/run.sh]-} || $own == '0 new or changed check(s)' ]] ||
+  [[ -n ${seen[tests/run.sh]-} || $own == 'the whole java part' || $own == '0 new or changed check(s)' ]] ||
     echo "The lists of checks differ from the merge base's, which selects $own."
 
   if [[ -n $whole ]]; then
