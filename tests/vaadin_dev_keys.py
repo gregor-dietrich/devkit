@@ -62,9 +62,9 @@ def main(argv: list[str]) -> int:
     jars = sorted(path for path in paths if JAR.fullmatch(path))
     if len(jars) != 1:
         fail(f"{checksums} must list exactly one flow-server jar, found: {', '.join(jars) or 'none'}")
-    flow = JAR.fullmatch(jars[0])[1]
-    data = verified(paths, jars[0], repo, checksums)
     jar = repo / jars[0]
+    flow = jar.parent.name
+    data = verified(paths, jars[0], repo, checksums)
     listing = javap_constants(data, jar.name, CLASS, str(jar))
     constants = {"vaadin." + value for value in STRING.findall(listing)}
     constants or fail(f"javap found no String constant in {CLASS} of {jar}")

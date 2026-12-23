@@ -47,7 +47,7 @@ def jar(paths: dict[str, str], checksums: Path, artifact: str) -> tuple[str, str
             "mean two of the closures it records resolve different versions, so the check cannot tell which "
             "one Quarkus logs through"
         )
-    return JARS[artifact].fullmatch(found[0])[1], found[0]
+    return Path(found[0]).parent.name, found[0]
 
 
 def main(argv: list[str]) -> int:

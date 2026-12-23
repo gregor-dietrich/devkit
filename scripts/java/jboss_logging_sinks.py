@@ -86,7 +86,7 @@ def check(path: str) -> list[str]:
     with open(path, encoding="utf-8") as handle:
         for number, line in enumerate(handle.read().splitlines(), 1):
             match = LINE.fullmatch(line)
-            owner, name, params = (match[1], match[2], re.findall(PARAM, match[3])) if match else (None,) * 3
+            owner, name, params = (match[1], match[2], re.findall(PARAM, match[3])) if match else ("", "", [])
             if not match or owner not in OWNERS or name not in NAMES:
                 problem = "not owner.method(descriptor)V:indices of a known owner and log method"
             elif match[4] != ",".join(map(str, sink_slots(name, params))):

@@ -64,7 +64,7 @@ def references(ruleset: Path) -> list[tuple[str, str | None, list[str]]]:
     return found
 
 
-def live(data: bytes, category: str, label: str) -> set[str]:
+def live(data: bytes, category: str, label: str) -> set[str | None]:
     """The rules CATEGORY holds and does not deprecate in the pmd-java jar bytes DATA, which LABEL names."""
     entry = f"category/java/{category}.xml"
     try:

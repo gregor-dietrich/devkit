@@ -67,15 +67,15 @@ def packages(lock: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def below_floor(version: str, match: re.Match[str], floor: tuple[int, ...]) -> bool:
-    """Whether a VERSION, matched, is older than FLOOR: a pre-release of the floor is, a post-release or local one is
+def below_floor(match: re.Match[str], floor: tuple[int, ...]) -> bool:
+    """Whether a matched VERSION is older than FLOOR: a pre-release of the floor is, a post-release or local one is
     not."""
     if int(match[1] or 0) > 0:  # any epoch outranks the floor's (PEP 440)
         return False
     numbers = tuple(int(number) for number in match[2].split("."))
     width = max(len(numbers), len(floor))
     padded, minimum = (n + (0,) * (width - len(n)) for n in (numbers, floor))
-    return padded < minimum or (padded == minimum and PRERELEASE.match(version, match.end(2)) is not None)
+    return padded < minimum or (padded == minimum and PRERELEASE.match(match.string, match.end(2)) is not None)
 
 
 def uv_package(lock: dict[str, Any]) -> dict[str, Any]:
@@ -91,7 +91,7 @@ def uv_package(lock: dict[str, Any]) -> dict[str, Any]:
     match = VERSION.fullmatch(version) if isinstance(version, str) else None
     if not match:
         raise Failure(f"uv.lock's uv package has no usable version ({version!r}); {RELOCK}.")
-    if below_floor(version, match, UV_FLOOR):
+    if below_floor(match, UV_FLOOR):
         floor = ".".join(map(str, UV_FLOOR))
         raise Failure(
             f"uv.lock pins uv {version}, below devkit's minimum {floor}; require uv>={floor} in the dev group, "
@@ -116,7 +116,7 @@ def certifi_versions() -> list[str]:
                 " relock it with uv lock --upgrade-package certifi."
             )
         versions.append(version)
-        if below_floor(version, match, CERTIFI_FLOOR):
+        if below_floor(match, CERTIFI_FLOOR):
             below.append(version)
     if below:
         floor = ".".join(map(str, CERTIFI_FLOOR))

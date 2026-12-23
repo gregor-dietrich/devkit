@@ -36,11 +36,11 @@ check-versions: ## report newer releases of the version pins of every parent POM
 
 # The working tree's closures, whichever GATES: their lockfiles are this change's.
 audit: ## audit the Node closures devkit pins with npm audit (needs the network)
-	@scripts/closure_audit.sh markdown jscpd tests/pnpm-yaml
+	@scripts/closure_audit.sh markdown jscpd tests/pnpm-yaml tests/pyright
 
 # The working tree's script over the working tree, whichever GATES: the Python is this change's.
 lint-repo: lint-python
-lint-python: ## lint and format-check devkit's own Python with a pinned ruff (needs the network once)
+lint-python: ## check devkit's own Python with a pinned ruff and pyright (needs node and npm; the network once)
 	@scripts/lint_python.sh
 
 maven-checksums: ## regenerate java/checksums/checksums.sha256 from a fresh build of the java fixtures (needs the network)

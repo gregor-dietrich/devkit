@@ -37,7 +37,7 @@ import re
 import sys
 import warnings
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -98,7 +98,7 @@ class Collector(ast.NodeVisitor):
     def bind(self, name: str, binding: Binding = ("other", None)) -> None:
         self.scope.bindings[name].append(binding)
 
-    def inside(self, kind: str, name: str, args: ast.arguments | None, body: list[ast.AST]) -> None:
+    def inside(self, kind: str, name: str, args: ast.arguments | None, body: Sequence[ast.AST]) -> None:
         outer = self.scope
         self.scope, self.names = Scope(kind, outer), [*self.names, name]
         for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg) if args else ():
@@ -277,7 +277,7 @@ def literal(node: ast.expr | None, scope: Scope) -> tuple[str, str] | None:
         case ast.Constant(value=bytes() as raw):
             return raw.decode("latin-1"), ascii(raw)
         case ast.JoinedStr(values=parts):
-            text = "".join(part.value if isinstance(part, ast.Constant) else HOLE for part in parts)
+            text = "".join(str(part.value) if isinstance(part, ast.Constant) else HOLE for part in parts)
             return text, ascii(text.replace(HOLE, "{}"))
     return None
 
@@ -303,7 +303,7 @@ def has_dollar(pattern: str) -> bool:
 
 
 def anchored(pattern: str, method: str) -> bool:
-    rest = pattern[LEADING.match(pattern).end() :]
+    rest = LEADING.sub("", pattern, count=1)
     return has_dollar(pattern) and (method == "match" or rest.startswith(("^", "\\A")))
 
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Tests for scripts/lint_python.sh with the real ruff, from the tools cache (downloaded from
-# github.com where it is missing): each case runs the script of a scratch copy of the tree's
-# git-listed files, untracked ones that are not ignored included. But for the clean tree's, a
-# copy's only Python is one clean file beside what the case plants, so no verdict depends on the
-# tree's own. The download case is offline: a stub curl serves bytes whose hash is wrong into a
-# cache of its own. Prints PASS/FAIL per case.
+# Tests for scripts/lint_python.sh with the real ruff and pyright, from the tools cache (downloaded
+# from github.com and the npm registry where missing): each case runs the script of a scratch copy
+# of the tree's git-listed files, untracked ones that are not ignored included. But for the clean
+# tree's, a copy's only Python is one clean file beside what the case plants, so no verdict depends
+# on the tree's own. The download case is offline: a stub curl serves bytes whose hash is wrong into
+# a cache of its own. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -55,9 +55,9 @@ refused() {
   for text; do [[ $out == *"$text"* ]] || return 1; done
 }
 
-# passed N: the run passed on N files, saying so last
+# passed N: the run passed on N files, saying only that
 passed() {
-  ((rc == 0)) && [[ ${out##*$'\n'} == "lint-python: ruff "*" passed on $1 Python files" ]]
+  ((rc == 0)) && [[ $out =~ ^"lint-python: ruff "[^\ ]+" passed on $1 Python files, pyright "[^\ ]+" on $1"$ ]]
 }
 
 copy unused
@@ -79,8 +79,40 @@ printf 'import os\n' >"$copy/scripts/unused.py"
 lint
 verdict "ruff format runs although ruff check failed" refused unused-import scripts/unused.py:1 scripts/unformatted.py:1
 
+copy mistyped
+printf 'x: int = "a"  # type: ignore\n' >"$copy/scripts/mistyped.py"
+lint
+verdict "a type error fails, naming the file, whatever a type: ignore says" \
+  refused reportAssignmentType scripts/mistyped.py:1
+printf 'import os\n' >"$copy/scripts/unused.py"
+lint
+verdict "ruff failing does not keep pyright from running" \
+  refused unused-import scripts/unused.py:1 reportAssignmentType "ruff and pyright failed"
+
+copy unread
+printf 'x = 1\n' >"$copy/.gitea/unread.py"
+lint
+verdict "a Python file that ruff checks and pyright leaves out fails" \
+  refused "Found 1 source file" "checked fewer files than ruff's 2"
+
+copy unknown
+sed -i.orig 's/"reportUnusedExpression"/"reportUnusedExpresion"/' "$copy/pyrightconfig.json"
+lint
+verdict "a setting pyright does not know fails" refused 'unrecognized setting "reportUnusedExpresion"'
+
+mkdir "$work/site"
+touch "$work/site/planted_elsewhere.py"
+copy elsewhere
+printf 'import planted_elsewhere\n\nprint(planted_elsewhere)\n' >"$copy/scripts/imports.py"
+lint PYTHONPATH="$work/site"
+verdict "PYTHONPATH does not resolve an import for pyright" refused reportMissingImports scripts/imports.py:1
+printf 'import yaml\n\nprint(yaml)\n' >"$copy/scripts/imports.py"
+lint
+verdict "a pyright warning, such as an import of a package it only has stubs for, fails" \
+  refused "warning: " reportMissingModuleSource scripts/imports.py:1
+
 copy fixtures
-printf 'import os\nx  =  1\n' >"$copy/tests/fixtures/planted.py"
+printf 'import os\nx  =  1\ny: int = "a"\n' >"$copy/tests/fixtures/planted.py"
 lint
 verdict "a finding under tests/fixtures passes" passed 1
 
@@ -101,7 +133,7 @@ lint PATH="$work/bin:$PATH" XDG_CACHE_HOME="$work/cache"
 verdict "a download with a wrong hash is refused" refused "sha256 mismatch"
 verdict "nothing of it is placed" test -z "$(ls -A "$work/cache/devkit/tools")"
 
-# Counted without ruff.toml, so that an exclusion grown too wide fails.
+# Counted without either tool's configuration, so that an exclusion grown too wide fails.
 copy clean tree
 n=$(find "$copy" -name '*.py' -not -path "$copy/tests/fixtures/*" -not -path "$copy/jscpd/controls/*" | grep -c .)
 lint

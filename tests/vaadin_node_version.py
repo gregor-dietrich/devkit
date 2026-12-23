@@ -124,7 +124,7 @@ def frontend_tools(vaadin: str, checksums: Path, repo: Path) -> tuple[str, Path,
         )
     jar = repo / jars[0]
     data = verified(paths, jars[0], repo, checksums)
-    return JAR.fullmatch(jars[0])[1], jar, javap_constants(data, jar.name, CLASS, str(jar))
+    return jar.parent.name, jar, javap_constants(data, jar.name, CLASS, str(jar))
 
 
 def constant(listing: str, name: str, jar: Path) -> str:

@@ -380,10 +380,10 @@ def parse_line(line: str) -> YamlLine:
         end = quoted_end(rest)
     elif rest[0] in "[{":
         end = flow_end(rest)
-    elif rest[0] in "|>":
+    elif header := BLOCK_HEADER.match(rest):
         if key is None and not dashes:
             raise LineError("expected a block scalar below a key or a list item")
-        end, block = BLOCK_HEADER.match(rest).end(), column if key is not None else dash  # type: ignore[union-attr]
+        end, block = header.end(), column if key is not None else dash
     else:
         text = rest.partition(" #")[0].rstrip(" ")
         check_plain(text)

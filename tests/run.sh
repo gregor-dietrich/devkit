@@ -143,11 +143,12 @@
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
 #          (pgrep, pkill, ps), curl, tar, sha256sum or shasum,
 #          python3 >= 3.11, and node (at or above engines.node in
-#          markdown/package.json, jscpd/package.json and
-#          tests/pnpm-yaml/package.json) with npm, which installs
-#          markdownlint-cli, jscpd and @zkochan/js-yaml from the npm
-#          registry on first use; tests/lint_python_test.sh downloads ruff
-#          from github.com into the tools cache where it is missing. zsh is
+#          markdown/package.json, jscpd/package.json,
+#          tests/pnpm-yaml/package.json and tests/pyright/package.json)
+#          with npm, which installs markdownlint-cli, jscpd,
+#          @zkochan/js-yaml and pyright from the npm registry on first use;
+#          tests/lint_python_test.sh downloads ruff from github.com into the
+#          tools cache where it is missing. zsh is
 #          optional: with it, tests/release_snippet_test.sh runs its cases under
 #          zsh as well.
 #   floor  install the uv the python-uv-single fixture's uv.lock pins (the
@@ -948,7 +949,7 @@ shellcheck_all() {
   (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh scripts/lib/git_status/git tests/*.sh)
 }
 
-# shell_tests: every test file of the shell part, run again by the floor part; but not lint_python_test.sh, whose ruff
+# shell_tests: every test file of the shell part, run again by the floor part; but not lint_python_test.sh, whose tools
 # the floor part's fresh cache would download each time.
 shell_tests() {
   check "devkitw tests" "$root/tests/devkitw_test.sh"

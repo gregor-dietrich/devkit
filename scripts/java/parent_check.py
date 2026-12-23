@@ -356,8 +356,8 @@ def in_range(spec: str, version: str) -> bool | None:
         return None
     if not comma:
         return None if opening + closing != "[]" or lower is None else lower == wanted
-    return (not low or wanted > lower or (opening == "[" and wanted == lower)) and (
-        not high or wanted < upper or (closing == "]" and wanted == upper)
+    return (lower is None or wanted > lower or (opening == "[" and wanted == lower)) and (
+        upper is None or wanted < upper or (closing == "]" and wanted == upper)
     )
 
 
@@ -711,7 +711,7 @@ def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -
         candidate, holder = next(((p, e) for p, e in holders if holds(e, *asked[:2])), (None, None))
         if candidate is None or holder is None:
             continue
-        if candidate == file:  # the pom the <relativePath> reaches, in the project, holds the coordinates
+        if candidate == file and skipped is not None:  # the pom the <relativePath> reaches holds the coordinates
             reason = skipped.reason
         elif target is not None:
             reason = (
@@ -722,7 +722,7 @@ def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -
         else:
             where = f"'{relative}' reaches no pom" if relative else "is empty"
             reason = f"Maven does not read it there (its <relativePath> {where})"
-        if candidate != file:
+        if candidate != file or skipped is None or reached is None:  # the last two only narrow the types
             point = f"point the <relativePath> at {shown(candidate)}"
             if own_names(holder) != asked[:2]:  # Maven skips that pom too, whatever version it is asked for
                 way_out = f"{point} and write its groupId and artifactId literally."
@@ -812,7 +812,7 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, keys: list[str], advice
 
     for plugin in pom.iterfind(".//plugin"):
         artifact = text(plugin, "artifactId")
-        names, dropped = APPEND_LISTS.get(artifact, ((), ""))
+        names, dropped = APPEND_LISTS.get(artifact or "", ((), ""))
         for name in names:
             for element in plugin.iterfind(f".//{name}"):
                 if element.get("combine.self") == "override":

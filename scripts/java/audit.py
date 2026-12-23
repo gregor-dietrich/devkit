@@ -49,7 +49,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from urllib.parse import unquote
 from xml.parsers import expat
 from xml.sax.saxutils import escape
@@ -662,7 +662,7 @@ def walk(items: object) -> list[Component]:
     found: list[Component] = []
     for item in items:
         found.append(component_of(item))
-        found += walk(item.get("components", []))  # type: ignore[union-attr]  # component_of checked item
+        found += walk(item.get("components", []))  # component_of checked item
     return found
 
 
@@ -771,7 +771,7 @@ def locate(data: bytes) -> tuple[str, str | None, int, int, int]:
         raise Unjudged(
             "the project's suppression file is not in an ASCII-compatible encoding, which devkit cannot add rules to."
         )
-    seen: dict[str, object] = {}
+    seen: dict[str, Any] = {}
     depth = 0
 
     def start(name: str, attrs: dict[str, str]) -> None:
@@ -795,16 +795,16 @@ def locate(data: bytes) -> tuple[str, str | None, int, int, int]:
         parser.Parse(data, True)
     except (expat.ExpatError, LookupError, ValueError) as exc:  # the last two: an encoding expat cannot decode
         raise Unjudged(f"the project's suppression file is no XML ({printable(str(exc))}).") from exc
-    name: str = seen["name"]  # type: ignore[assignment]
+    name: str = seen["name"]
     prefix, _, local = name.rpartition(":")
-    attrs: dict[str, str] = seen["attrs"]  # type: ignore[assignment]
+    attrs: dict[str, str] = seen["attrs"]
     if local != "suppressions":
         raise Unjudged(f"the project's suppression file has the root element {printable(name)}, not suppressions.")
-    begin: int = seen["start"]  # type: ignore[assignment]
+    begin: int = seen["start"]
     tag = TAG_RE.match(data, begin)
     if tag is None:
         raise Unjudged("the project's suppression file's root element cannot be read.")
-    return name, attrs.get(f"xmlns:{prefix}" if prefix else "xmlns"), begin, tag.end(), seen["end"]  # type: ignore[return-value]
+    return name, attrs.get(f"xmlns:{prefix}" if prefix else "xmlns"), begin, tag.end(), seen["end"]
 
 
 def rule(mark: str, purl: str, element: str, value: str) -> str:
