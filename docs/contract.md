@@ -1533,7 +1533,7 @@ when the file is missing.
 
 Neither execution keeps a cache: the parent sets the plugin's `cacheFile` to
 `/dev/null`, since a file that passed under a `suppressionsLocation` could keep
-passing after its removal. A module's own `<cacheFile>`, or a `cacheFile`
+passing after that is removed. A module's own `<cacheFile>`, or a `cacheFile`
 property in `checkstyle-project.xml`, can bring that back.
 
 ### Unused methods

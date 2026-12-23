@@ -317,8 +317,9 @@
 #          maven-checkstyle-plugin with its own excludes to pass lint on a
 #          Checkstyle break; checkstyle breaks that a module's own
 #          suppressionsLocation hid from make test to fail on the same target/
-#          once that is gone, a shared rule's lint and test, a project rule's
-#          lint; and devkit.spotbugs.filters and devkit.pmd.ruleset set from the
+#          once that is gone, a shared rule's under lint and test, a project
+#          rule's under lint; and
+#          devkit.spotbugs.filters and devkit.pmd.ruleset set from the
 #          command line to fail make lint at validate, naming them,
 #          an image digest, Markdown, a secret
 #          committed, staged or unstaged, behind a -diff attribute, in a
@@ -3419,9 +3420,9 @@ checkstyle_resources() {
 
 # checkstyle_stale: a shared rule's break in GreeterIT and a project rule's in Greeter, which the module's own
 # <suppressionsLocation> hides from a passing make test, fail on the same target/ once that is removed: the shared rule's
-# make lint and make test, then, with GreeterIT restored, the project rule's make lint. The breaks sit in two files, as
-# Checkstyle reads an edited one again whatever its cache holds. The find catches a dropped pin: both executions then
-# share one cache and reset it for each other, so that no step here passes stale.
+# under make lint and make test, then, with GreeterIT restored, the project rule's under make lint. The breaks sit in two
+# files, as Checkstyle reads an edited one again whatever its cache holds. The find catches a dropped pin: both executions
+# then share one cache and reset it for each other, so that no step here passes stale.
 checkstyle_stale() {
   local dir=$work/cs-stale it=src/test/java/devkit/fixture/GreeterIT.java target
   edited "$dir" src/main/java/devkit/fixture/Greeter.java "$checkstyle_project_break_sed" &&
@@ -4646,7 +4647,7 @@ negatives() {
     checkstyle_output_format fqcn prebuilt
   check "java-monolith: Checkstyle's output.format= does not weaken the project's rule, which fails make lint on a pre-built copy across routes" \
     checkstyle_output_format project prebuilt
-  check "java-monolith: Checkstyle breaks that the module's own <suppressionsLocation> hid from make test fail on the same target/ once that is removed: a shared rule's make lint and make test, a project rule's make lint" \
+  check "java-monolith: Checkstyle breaks that the module's own <suppressionsLocation> hid from make test fail on the same target/ once that is removed: a shared rule's under make lint and make test, a project rule's under make lint" \
     checkstyle_stale
   check "java-monolith: Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources, which fails make lint across routes" \
     checkstyle_resources main
