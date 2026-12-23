@@ -141,7 +141,7 @@
 #          tests/release_snippet_test.sh fails there too), make, shellcheck,
 #          ssh-keygen (OpenSSH 8.1
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
-#          (pgrep, pkill, ps), tar, sha256sum or shasum,
+#          (pgrep, pkill, ps), curl, tar, sha256sum or shasum,
 #          python3 >= 3.11, and node (at or above engines.node in
 #          markdown/package.json, jscpd/package.json and
 #          tests/pnpm-yaml/package.json) with npm, which installs
@@ -948,7 +948,9 @@ shellcheck_all() {
   (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh scripts/lib/git_status/git tests/*.sh)
 }
 
-shell_tests() { # every test file of the shell part, run again by the floor part
+# shell_tests: every test file of the shell part, run again by the floor part, but lint_python_test.sh, which tests no
+# Python helper.
+shell_tests() {
   check "devkitw tests" "$root/tests/devkitw_test.sh"
   check "select_modules tests" "$root/tests/select_modules_test.sh"
   check "make tests" "$root/tests/make_test.sh"
@@ -987,7 +989,6 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "coverage tests" "$root/tests/coverage_test.sh"
   check "version_check tests" "$root/tests/version_check_test.sh"
   check "python invocations tests" "$root/tests/python_invocations_test.sh"
-  check "lint_python tests" "$root/tests/lint_python_test.sh"
   check "python clean tests" "$root/tests/python_clean_test.sh"
   check "python audit tests" "$root/tests/python_audit_test.sh"
   check "python audit judge tests" "$root/tests/python_audit_judge_test.sh"
@@ -1182,6 +1183,7 @@ shell_part() {
   check "run.sh: make runs only in make_out and logged, where a timed-out check's output is kept or already printed" make_direct "$root/tests/run.sh"
   check "run.sh: the make_out check rejects a make run elsewhere, naming its function" make_direct_rejects
   check "shellcheck" shellcheck_all
+  check "lint_python tests" "$root/tests/lint_python_test.sh"
   check "tests: every test that sets GIT_CONFIG_GLOBAL points it at its own \$work/gitconfig and keeps the caller's git template, XDG git files and system attributes out and git's automatic gc and maintenance off" git_isolated
   check "tests: the git isolation check rejects a test that keeps GIT_TEMPLATE_DIR" \
     git_isolated_rejects 's/ GIT_TEMPLATE_DIR / /' "unset GIT_TEMPLATE_DIR"

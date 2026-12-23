@@ -48,10 +48,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))  # -I drops the script's directory
-sys.path.insert(0, str(HERE.parent / "scripts" / "java"))
-from vaadin_node_version import fail, lines, listed, verified  # noqa: E402 (needs the sys.path lines above)
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script's directory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "java"))
+from vaadin_node_version import fail, lines, listed, verified
 
 # artifactId -> (group path in the repository, goals whose properties the gates read)
 PLUGINS = {
@@ -236,9 +235,8 @@ def audit_main(checksums: Path, repo: Path) -> int:
             )
         )
     print(
-        f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal binds the settings make audit forces and judges "
-        "as audit.py expects, "
-        f"and {AUDIT_CORE[1]} holds the values of its internal keys"
+        f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal binds the settings make audit forces and judges as audit.py "
+        f"expects, and {AUDIT_CORE[1]} holds the values of its internal keys"
     )
     return 0
 

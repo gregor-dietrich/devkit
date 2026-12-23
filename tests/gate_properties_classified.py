@@ -36,9 +36,8 @@ import re
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))  # -I drops the script's directory
-from vaadin_node_version import fail, lines  # noqa: E402 (needs the sys.path line above)
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script's directory
+from vaadin_node_version import fail, lines
 
 CLASSES = {"pin", "force", "tuning", "accepted", "closed", "inert"}
 BASES = {"case", "measured", "read", "while"}

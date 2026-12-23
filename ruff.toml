@@ -16,13 +16,13 @@ explicit-preview-rules = true
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "S", "PLW1514", "G", "LOG", "TID252"]
 ignore = [
   # XML from the network is refused with a DOCTYPE (version_check.py), so it can
-  # declare no entity; the rest is the project's own poms and reports, and jars
-  # whose hash was checked.
+  # declare no entity; the rest is the project's own files, and jars whose hash
+  # was checked.
   "S314",
-  # Flags every subprocess call that takes a variable. Each one passes a list; S602
-  # and S604 to S606, which find a shell, stay on.
+  # Flags every subprocess call that takes a variable. Each one passes a list; S602,
+  # S604 and S605, which find a shell, stay on.
   "S603",
-  # git, java, node and javap are meant to come from PATH.
+  # git, node and javap are meant to come from PATH.
   "S607",
 ]
 

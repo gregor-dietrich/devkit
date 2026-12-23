@@ -25,11 +25,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))  # -I drops the script's directory
-sys.path.insert(0, str(HERE.parent / "scripts" / "java"))
-from jboss_logging_sinks import generate  # noqa: E402 (needs the sys.path lines above)
-from vaadin_node_version import fail, lines, listed, verified  # noqa: E402 (needs the sys.path lines above)
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script's directory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "java"))
+from jboss_logging_sinks import generate
+from vaadin_node_version import fail, lines, listed, verified
 
 # OWNERS in the generator is a set; this list keeps the order of the command java/parent/pom.xml documents.
 CLASSES = ["org.jboss.logging.Logger", "org.jboss.logging.BasicLogger", "io.quarkus.logging.Log"]

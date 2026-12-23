@@ -1,10 +1,8 @@
 #!/bin/bash
 
-# devkit's own gate over its own Python, which no consumer target runs (a consumer's ruff is its
-# own dependency, scripts/python/lint.sh): `ruff check` and `ruff format --check` on the tree this
-# script is in, configured by that tree's ruff.toml. `make lint-python`, part of `make lint-repo`.
-# Both run; the exit status is 1 if either failed, or if ruff would check no Python file, which it
-# passes by itself.
+# devkit's own `make lint-python`, part of its `make lint-repo`: `ruff check` and
+# `ruff format --check` on the tree this script is in, with its ruff.toml. Both always run; the
+# exit status is 1 if either failed, or if ruff would check no Python file, which ruff passes.
 #
 # ruff is downloaded once per platform into the tools cache, and its release tarball is checked
 # against the sha256 pinned below before anything unpacks it (scripts/lib/fetch.sh). The Linux
@@ -54,12 +52,12 @@ flags=(--no-cache --config "$root/ruff.toml")
 
 files=$("$ruff" check "${flags[@]}" --show-files) || die "ruff cannot list the files to check; fix what it says above"
 # ruff.toml is listed too.
-n=$(grep -cE '\.(py|pyi|ipynb)$' <<<"$files") || :
+n=$(grep -c '\.py$' <<<"$files") || :
 ((n)) || die "ruff would check no Python file under $root; see why with: cd '$root' && '$ruff' check --show-files"
 
 failed=0
 "$ruff" check "${flags[@]}" --quiet || failed=1
 "$ruff" format "${flags[@]}" --check --quiet || failed=1
-((failed == 0)) || die "ruff failed (above). In '$root', '$ruff' format reformats and" \
-  "'$ruff' check --fix applies the safe fixes; fix the rest by hand, then run make lint-python"
+((failed == 0)) || die "ruff failed (above). Fix by hand what this leaves:" \
+  "cd '$root' && '$ruff' check --fix --exit-zero && '$ruff' format"
 echo "lint-python: ruff $version passed on $n Python files"

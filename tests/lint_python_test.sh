@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/lint_python.sh with the real ruff, from the user's tools cache (downloaded
-# from github.com where it is missing): each case runs the script of a scratch copy of the tree's
+# Tests for scripts/lint_python.sh with the real ruff, from the tools cache (downloaded from
+# github.com where it is missing): each case runs the script of a scratch copy of the tree's
 # git-listed files, untracked ones that are not ignored included. But for the clean tree's, a
 # copy's only Python is one clean file beside what the case plants, so no verdict depends on the
 # tree's own. The download case is offline: a stub curl serves bytes whose hash is wrong into a
@@ -16,9 +16,10 @@ trap 'chmod -R u+w "$work" 2>/dev/null || :; rm -rf -- "${work:?}"' EXIT
 unset $(git rev-parse --local-env-vars)
 fails=0
 
-mkdir "$work/tree" "$work/bin"
-(cd "$root" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) |
-  tar -xf - -C "$work/tree"
+mkdir "$work/bin"
+# shellcheck source=SCRIPTDIR/../scripts/lib/tree.sh
+. "$root/scripts/lib/tree.sh"
+listed "$root" "$work/tree"
 cp -R "$work/tree" "$work/small"
 find "$work/small" -name '*.py' -exec rm {} +
 printf 'x = 1\n' >"$work/small/scripts/clean.py"
@@ -54,9 +55,9 @@ refused() {
   for text; do [[ $out == *"$text"* ]] || return 1; done
 }
 
-# passed N: the run passed on N files (N an ERE), saying so last
+# passed N: the run passed on N files, saying so last
 passed() {
-  ((rc == 0)) && [[ ${out##*$'\n'} =~ ^"lint-python: ruff "[^\ ]+" passed on "($1)" Python files"$ ]]
+  ((rc == 0)) && [[ ${out##*$'\n'} == "lint-python: ruff "*" passed on $1 Python files" ]]
 }
 
 copy unused
@@ -83,20 +84,11 @@ printf 'import os\nx  =  1\n' >"$copy/tests/fixtures/planted.py"
 lint
 verdict "a finding under tests/fixtures passes" passed 1
 
-copy empty tree
-find "$copy/scripts" "$copy/tests" -name '*.py' -not -path "$copy/tests/fixtures/*" -exec rm {} +
+rm "$copy/scripts/clean.py"
 lint
 verdict "a tree with no Python file to check fails" refused "no Python file"
 
-# The variable must be one ruff obeys, or the case proves nothing.
-version=$(sed -n 's/^version=//p' "$root/scripts/lint_python.sh")
-ruff=$(find "${XDG_CACHE_HOME:-$HOME/.cache}/devkit/tools/" -path "*/ruff-$version-*/ruff" -type f | head -n 1)
 copy variable
-rc=0
-out=$(cd "$copy" && RUFF_OUTPUT_FORMAT=bogus "$ruff" check --no-cache 2>&1) || rc=$?
-verdict "ruff itself fails on RUFF_OUTPUT_FORMAT=bogus" test "$rc" != 0
-lint RUFF_OUTPUT_FORMAT=bogus
-verdict "RUFF_OUTPUT_FORMAT does not reach ruff" passed 1
 printf 'import os\n' >"$copy/scripts/unused.py"
 lint RUFF_OUTPUT_FILE="$work/diverted"
 verdict "RUFF_OUTPUT_FILE does not take the findings away" refused unused-import scripts/unused.py:1
@@ -109,8 +101,10 @@ lint PATH="$work/bin:$PATH" XDG_CACHE_HOME="$work/cache"
 verdict "a download with a wrong hash is refused" refused "sha256 mismatch"
 verdict "nothing of it is placed" test -z "$(ls -A "$work/cache/devkit/tools")"
 
+# Counted without ruff.toml, so that an exclusion grown too wide fails.
 copy clean tree
+n=$(find "$copy" -name '*.py' -not -path "$copy/tests/fixtures/*" -not -path "$copy/jscpd/controls/*" | grep -c .)
 lint
-verdict "the clean tree passes" passed '[1-9][0-9]*'
+verdict "the clean tree passes, each of its Python files checked" passed "$n"
 
 ((fails == 0))

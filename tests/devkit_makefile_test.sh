@@ -94,6 +94,9 @@ ok_mode() { # ok_mode DESCRIPTION EXPECTED_MODE: rc 0 and that mode
 fails_with() { # fails_with DESCRIPTION MESSAGE: rc != 0, message, stub unused
   verdict "$1" "$( ((rc != 0)) && [[ $out == *"$2"* ]] && [[ $(mode) == tree ]] && echo ok || echo no)"
 }
+runs_lint_python() { # runs_lint_python DESCRIPTION: rc 0 and the tree's own script run, by its relative path
+  verdict "$1" "$( ((rc == 0)) && [[ $'\n'$out$'\n' == *$'\n'scripts/lint_python.sh$'\n'* ]] && echo ok || echo no)"
+}
 msg='make check applies to GATES=release only'
 
 run -- check
@@ -102,9 +105,6 @@ run -- check-devkit
 ok_mode "make check-devkit selects release" release
 run -- check check-devkit
 ok_mode "make check check-devkit selects release" release
-runs_lint_python() { # the tree's own script, by its relative path
-  verdict "$1" "$( ((rc == 0)) && [[ $'\n'$out$'\n' == *$'\n'scripts/lint_python.sh$'\n'* ]] && echo ok || echo no)"
-}
 run -- lint-repo
 ok_mode "make lint-repo selects tree" tree
 runs_lint_python "make lint-repo runs lint-python"

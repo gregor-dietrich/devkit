@@ -392,8 +392,7 @@ def place(projects: list[Module]) -> tuple[Module, list[Module]]:
         ) from exc
     fix = (
         "write the groupId and artifactId literally in each pom itself, give the poms different ones, and reach a pom "
-        "by one path only "
-        "(the poms of profiles that are not active count too)"
+        "by one path only (the poms of profiles that are not active count too)"
     )
     placed: list[Module] = []
     owner: dict[Path, str] = {}
@@ -467,9 +466,9 @@ def collected(root: Module, projects: list[Module]) -> set[str]:
     """The modules AggregateMojo.getDescendants collects, mirrored: the modules that do not skip and the root lists by
     directory; then passes in the order of the effective POM, which is the reactor's, each adding a module that does not
     skip when its parent is the root or collected (its version counts: a repository can hold another one), or a
-    collected module lists it, as the pass goes along; another pass only while the
-    previous one added something to a set that was not empty when it began. (The plugin also matches a module's <name>
-    against an entry of <modules>: left out, as it can only add modules, so refusing more.)"""
+    collected module lists it, as the pass goes along; another pass only while the previous one added something to a set
+    that was not empty when it began. (The plugin also matches a module's <name> against an entry of <modules>: left
+    out, as it can only add modules, so refusing more.)"""
     found = {p.identity for p in projects if p.name != root.name and not p.skips and lists(root, p)}
     while True:
         size = len(found)
@@ -606,9 +605,8 @@ def threshold(root: Module) -> float:
     values = {element_text(element) for element in elements}
     if len(values) > 1 or any(len(element) or element.attrib for element in elements):
         raise Unjudged(
-            "the effective POM of the root sets failBuildOnCVSS in more than one way (several values,"
-            " an attribute or a child element), "
-            "so devkit cannot tell which one dependency-check applies."
+            "the effective POM of the root sets failBuildOnCVSS in more than one way (several values, an attribute or "
+            "a child element), so devkit cannot tell which one dependency-check applies."
         )
     value = next(iter(values), "")
     if not value:
@@ -895,8 +893,8 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
         m.name for m in projects if m.name not in skipped and m.name not in shared and unresolved(m, graph)
     ):
         raise Unjudged(
-            f"the SBOM holds fewer dependencies than {', '.join(map(printable, lost_deps))}"
-            f" declare{'s' if len(lost_deps) == 1 else ''}, "
+            f"the SBOM holds fewer dependencies than {', '.join(map(printable, lost_deps))} "
+            f"declare{'s' if len(lost_deps) == 1 else ''}, "
             "and either Maven could not resolve some, most likely because a repository was out of reach, "
             "so OSV would not check them all: rerun make audit; or two declared dependencies resolve to one artifact, "
             "as a relocated one beside its new coordinates does: remove the redundant declaration."
@@ -976,9 +974,8 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
         for e in stale
     ]
     lines += [
-        f"ERROR: module {printable(name)} shares its artifactId with a module {ENTRY} accepts,"
-        " and the plugin that writes the SBOM leaves out every "
-        "module of that artifactId, so its dependencies go unchecked"
+        f"ERROR: module {printable(name)} shares its artifactId with a module {ENTRY} accepts, and the plugin that "
+        "writes the SBOM leaves out every module of that artifactId, so its dependencies go unchecked"
         for name in shared
     ]
     if lines:
@@ -1003,8 +1000,7 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
     below = sum(1 for f, accepters in rows if not accepters) - len(unaccepted)
     print(
         f"OSV: {len(third_party)} package{'' if len(third_party) == 1 else 's'} matched, no finding at or above "
-        f"failBuildOnCVSS {limit:g} beyond the "
-        f"{len(accepted)} accepted ({below} below it)."
+        f"failBuildOnCVSS {limit:g} beyond the {len(accepted)} accepted ({below} below it)."
     )
 
 

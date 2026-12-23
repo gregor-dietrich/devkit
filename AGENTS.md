@@ -43,11 +43,11 @@ break a gate silently.
 - A dependency pin bump takes only a release published at least 24 hours
   before the bump's commit (README, "Gating devkit itself", lists the pins
   it covers). `devkit.toml`'s pin of devkit's own release is not one.
-- Shell scripts pass shellcheck; Python helpers run on python3 3.11 or
-  later (`scripts/lib/python.sh` checks the floor before any helper, and
-  `tests/run.sh floor` runs the shell part's tests and its inline Python
-  checks under 3.11). The Java programs in `scripts/java/` compile without
-  warnings for JDK 24.
+- Shell scripts pass shellcheck; Python helpers pass ruff (`make lint-python`)
+  and run on python3 3.11 or later (`scripts/lib/python.sh` checks the floor
+  before any helper, and `tests/run.sh floor` runs the shell part's tests and
+  its inline Python checks under 3.11). The Java programs in `scripts/java/`
+  compile without warnings for JDK 24.
 - Markdown is hard-wrapped at 80 columns (`markdown/markdownlint.jsonc`).
 - Security-relevant paths, which take a full `/agent-kit:ai-review`
   rather than one reviewer: `devkitw` and the gate that delivers it
@@ -156,10 +156,11 @@ break a gate silently.
 ## Gates
 
 - `make lint-repo` runs devkit's repository gates over its own tree: pins,
-  decisions, gitleaks and markdownlint, and `make lint-python`, ruff over
-  devkit's own Python (`ruff.toml`). `GATES=tree` (the default) runs the
+  decisions, gitleaks and markdownlint. `GATES=tree` (the default) runs the
   working tree's scripts, `GATES=release` those of the release
-  `devkit.toml` pins; CI runs both (README, "Gating devkit itself").
+  `devkit.toml` pins; CI runs both (README, "Gating devkit itself"). It also
+  runs `make lint-python`, ruff over devkit's own Python (`ruff.toml`), with
+  the working tree's script either way.
 - `make test` runs the shell, python and floor parts of `tests/run.sh`, and
   `make test-all` the java part too. The java part is left to CI, whose
   checks `main` requires, except on a release's tree, where `make test` adds

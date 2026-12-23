@@ -184,12 +184,11 @@ runs `make lint-repo` both ways. `make gate` records HEAD whichever way it
 ran, and `pre-push` then skips either.
 
 Here `make lint-repo` also runs `make lint-python`, which no consumer has:
-ruff's checks and its formatter over devkit's own Python, with the settings in
-`ruff.toml`. It runs the working tree's script whichever `GATES` is set, and
-downloads the pinned ruff on first use. The Python embedded in shell scripts is
-not covered, nor are the fixtures, which are consumer projects with a style of
-their own. `.git-blame-ignore-revs` lists the commit that first formatted the
-tree; `make hooks` has `git blame` skip it.
+ruff's checks and its format check over devkit's own Python, with the settings
+in `ruff.toml`. The pinned ruff comes from GitHub on first use. The Python
+embedded in shell scripts is not covered, nor are the fixtures, which are
+consumer projects with a style of their own. `.git-blame-ignore-revs` lists the
+commit that first formatted the tree; `make hooks` has `git blame` skip it.
 
 `make check` applies to `GATES=release` only, since it requires `.devkit`
 to resolve to the pin, so run on its own (or with `check-devkit`) it
@@ -380,8 +379,9 @@ key, whose allowed-signers line `devkitw` carries. `devkitw` refuses a tag
 that key did not sign, one named other than the pinned version, and one whose
 commit is not on `main`. The last check relies on every commit on `main` having
 been reviewed, on devkit's remote and on the mirror a consumer may pin: `main`
-protected, and pull requests squash-merged, but for a [patch release from an
-older tag](#a-patch-release-from-an-older-tag). The release commit sets the
+protected, and pull requests squash-merged, but for one that carries a commit
+`.git-blame-ignore-revs` lists and a [patch release from an older
+tag](#a-patch-release-from-an-older-tag). The release commit sets the
 version in `java/parent/pom.xml`, the `<parent><version>` of
 `java/quarkus/pom.xml` and of `java/vaadin/pom.xml`, the `<parent>` versions of
 the fixtures in `tests/fixtures/` (the `ui` module of `java-quarkus` included),
