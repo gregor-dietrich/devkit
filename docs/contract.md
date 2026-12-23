@@ -2758,12 +2758,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   - surefire and failsafe: `jvm`, `maven.test.additionalClasspath`
     (`additionalClasspathElements`), `maven.test.dependency.excludes`
     (`classpathDependencyExcludes`), and, under `surefire.` and `failsafe.`,
-    `excludes`, `includes`, `excludeJUnit5Engines` and `includeJUnit5Engines`.
-    Of two executions alike but that one includes an engine and the other
-    excludes it, the plugin skips the second as a repeat of the first, without a
-    message under the targets, unless it has a `<reportsDirectory>` of its own:
-    `target/<name>-reports`, since `make coverage` reads no other
-    ([Scripts](#scripts));
+    `excludes` and `includes`;
   - Spotless: `spotlessFiles` (`filePatterns`), in the execution
     `spotless-check` only, so `mvn spotless:apply -DspotlessFiles=…` still
     formats the files it names. A module's own value replaces the pin only in
@@ -2806,7 +2801,18 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     `excludedGroups`, `maven.surefire.debug` and `maven.failsafe.debug`
     (surefire and failsafe append any value but `true` to the forked test JVM's
     command line, so a `-D` there would reach JUnit Platform). These are not
-    pinned: a developer passes them to a bare `mvn` on purpose.
+    pinned: a developer passes them to a bare `mvn` on purpose;
+  - `make test` and `make coverage`: under `surefire.` and `failsafe.`,
+    `excludeJUnit5Engines` and `includeJUnit5Engines`. These are not pinned
+    either, so a module's own lists written as nested elements are ignored
+    there, and no engine's tests are left out. Lists written as one string, or
+    with `combine.self="override"`, apply there; under a bare `mvn` every form
+    does. Where they apply, the plugin skips the second of two executions alike
+    but that one includes an engine and the other excludes it, as a repeat of
+    the first, and the targets do not show it. To split the tests by engine,
+    write the lists as one string and give the second execution a
+    `<reportsDirectory>` of its own: `target/<name>-reports`, since
+    `make coverage` reads no other ([Scripts](#scripts)).
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it finds

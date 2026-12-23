@@ -196,7 +196,7 @@ maven-failsafe-plugin	encoding	encoding	${project.reporting.outputEncoding}	clos
 maven-failsafe-plugin	excludedGroups	excludedGroups		force	case failsafe's -Dgroups and -DexcludedGroups do not leave out a tagged failing integration test
 maven-failsafe-plugin	failIfNoTests	failIfNoTests	false	inert	read true is stricter and the default is false (descriptor)
 maven-failsafe-plugin	failsafe.enableProcessChecker	enableProcessChecker		inert	read reacts to the master process dying, which no gate relies on (descriptor)
-maven-failsafe-plugin	failsafe.excludeJUnit5Engines	excludeJUnit5Engines		pin	case maven.test.failure.ignore and failsafe's it.test
+maven-failsafe-plugin	failsafe.excludeJUnit5Engines	excludeJUnit5Engines		force	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.excludedEnvironmentVariables	excludedEnvironmentVariables		pin	case failsafe's -Dfailsafe.excludedEnvironmentVariables=PATH does not switch off an integration test
 maven-failsafe-plugin	failsafe.excludes	excludes		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.excludesFile	excludesFile		pin	case maven.test.failure.ignore and failsafe's it.test
@@ -204,7 +204,7 @@ maven-failsafe-plugin	failsafe.exitTimeout	forkedProcessExitTimeoutInSeconds	30	
 maven-failsafe-plugin	failsafe.failIfNoSpecifiedTests	failIfNoSpecifiedTests	true	inert	while it.test
 maven-failsafe-plugin	failsafe.failOnFlakeCount	failOnFlakeCount	0	inert	while failsafe.rerunFailingTestsCount
 maven-failsafe-plugin	failsafe.forkNode	forkNode		inert	read how the fork talks to Maven; both built-in factories only change the channel to the fork, and a foreign factory class fails the build (descriptor)
-maven-failsafe-plugin	failsafe.includeJUnit5Engines	includeJUnit5Engines		pin	case maven.test.failure.ignore and failsafe's it.test
+maven-failsafe-plugin	failsafe.includeJUnit5Engines	includeJUnit5Engines		force	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.includes	includes		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.includesFile	includesFile		pin	case maven.test.failure.ignore and failsafe's it.test
 maven-failsafe-plugin	failsafe.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)
@@ -319,7 +319,7 @@ maven-surefire-plugin	reuseForks	reuseForks	true	tuning	read a fresh JVM per cla
 maven-surefire-plugin	skipTests	skipTests	false	force	case -DskipTests does not skip the tests under make test
 maven-surefire-plugin	surefire.enableProcessChecker	enableProcessChecker		inert	read reacts to the master process dying, which no gate relies on (descriptor)
 maven-surefire-plugin	surefire.encoding	encoding	${project.reporting.outputEncoding}	inert	read report output encoding (descriptor)
-maven-surefire-plugin	surefire.excludeJUnit5Engines	excludeJUnit5Engines		pin	case maven.test.failure.ignore and surefire's test
+maven-surefire-plugin	surefire.excludeJUnit5Engines	excludeJUnit5Engines		force	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.excludedEnvironmentVariables	excludedEnvironmentVariables		pin	case surefire's -Dsurefire.excludedEnvironmentVariables=PATH does not switch off a test
 maven-surefire-plugin	surefire.excludes	excludes		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.excludesFile	excludesFile		pin	case maven.test.failure.ignore and surefire's test
@@ -327,7 +327,7 @@ maven-surefire-plugin	surefire.exitTimeout	forkedProcessExitTimeoutInSeconds	30	
 maven-surefire-plugin	surefire.failIfNoSpecifiedTests	failIfNoSpecifiedTests	true	inert	while test
 maven-surefire-plugin	surefire.failOnFlakeCount	failOnFlakeCount	0	inert	while surefire.rerunFailingTestsCount
 maven-surefire-plugin	surefire.forkNode	forkNode		inert	read how the fork talks to Maven; both built-in factories only change the channel to the fork, and a foreign factory class fails the build (descriptor)
-maven-surefire-plugin	surefire.includeJUnit5Engines	includeJUnit5Engines		pin	case maven.test.failure.ignore and surefire's test
+maven-surefire-plugin	surefire.includeJUnit5Engines	includeJUnit5Engines		force	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.includes	includes		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.includesFile	includesFile		pin	case maven.test.failure.ignore and surefire's test
 maven-surefire-plugin	surefire.parallel.forcedTimeout	parallelTestsTimeoutForcedInSeconds		inert	read JUnit 4.7 and TestNG providers only, under the JUnit Platform premise (docs/contract.md, Parent POM)

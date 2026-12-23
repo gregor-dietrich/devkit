@@ -547,13 +547,14 @@
                  classpathDependencyExcludes change the test classpath, and the others drop tests.
                  The targets force these names too (scripts/lib/forced_args.sh, which names the two
                  they do not). test, groups, excludedGroups and debugForkedProcess are forced only:
-                 a developer passes them to a bare mvn. -->
+                 a developer passes them to a bare mvn. So are excludeJUnit5Engines and
+                 includeJUnit5Engines: pinned, a module's own nested lists would apply under the
+                 targets too, and of two executions split by them the plugin skips the second, as a
+                 repeat of the first. -->
             <jvm combine.self="override" />
             <additionalClasspathElements combine.self="override" />
             <excludes combine.self="override" />
             <includes combine.self="override" />
-            <excludeJUnit5Engines combine.self="override" />
-            <includeJUnit5Engines combine.self="override" />
             <classpathDependencyExcludes combine.self="override" />
             <!-- The forked test JVM inherits the JVM options variables and reads options from them,
                  so a -D there reaches JUnit Platform past the pins (#414). This list names
@@ -615,8 +616,6 @@
             <additionalClasspathElements combine.self="override" />
             <excludes combine.self="override" />
             <includes combine.self="override" />
-            <excludeJUnit5Engines combine.self="override" />
-            <includeJUnit5Engines combine.self="override" />
             <classpathDependencyExcludes combine.self="override" />
             <excludedEnvironmentVariables combine.self="override">JAVA_TOOL_OPTIONS,JDK_JAVA_OPTIONS,_JAVA_OPTIONS,OPENJ9_JAVA_OPTIONS,IBM_JAVA_OPTIONS</excludedEnvironmentVariables>
             <systemPropertyVariables>

@@ -258,7 +258,10 @@
 #          tests passing, a module's own nested surefire or failsafe excludes
 #          of a red test, surefire additionalClasspathElements, surefire
 #          excludes in the execution default-test and SpotBugs
-#          excludeFilterFiles to apply, and, under a bare mvn,
+#          excludeFilterFiles to apply, a red test to fail make test and make
+#          coverage in a module that splits two executions by JUnit engine in
+#          nested lists, for surefire and failsafe, and, under a bare mvn,
+#          that split to pass, as the plugin skips the second,
 #          surefire.excludes to leave a red test failing, -Dtest to select one
 #          test class, -DspotlessFiles to leave the bound spotless-check
 #          failing and spotless:apply to format only the file it names, and a
@@ -1124,7 +1127,9 @@ pins_forced() {
 import re, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
-forced_only = {"test", "it.test", "groups", "excludedGroups", "maven.surefire.debug", "maven.failsafe.debug"}
+forced_only = {"test", "it.test", "groups", "excludedGroups", "maven.surefire.debug", "maven.failsafe.debug",
+               "surefire.excludeJUnit5Engines", "surefire.includeJUnit5Engines",
+               "failsafe.excludeJUnit5Engines", "failsafe.includeJUnit5Engines"}
 pinned_only = {"license.includedTypes", "maven.test.dependency.excludes"}
 lint_plugins = {"maven-checkstyle-plugin", "spotbugs-maven-plugin", "maven-pmd-plugin", "spotless-maven-plugin"}
 pom, args, snapshot = (Path(arg).read_text(encoding="utf-8") for arg in sys.argv[1:])
@@ -1140,7 +1145,7 @@ names = lambda code: set(re.findall(r"-D([\w.]+)=(?=\s|[$]jvm_option_vars)", re.
 forced, lint = names(args), names(args.partition("DEVKIT_FORCED_TEST=(")[0])
 rows = [line.split("\t") for line in snapshot.splitlines()]
 wanted = {(row[0], row[2]) for row in rows if row[1] in forced - forced_only | pinned_only}
-problems = [f"{plugin} {name} " + ("is pinned, but its name not forced" if (plugin, name) in pinned else "is not pinned as unset")
+problems = [f"{plugin} {name} " + ("is pinned, but its name not forced, or forced only" if (plugin, name) in pinned else "is not pinned as unset")
             for plugin, name in sorted(pinned ^ wanted)]
 problems += [f"{row[0]} {row[1]} is not forced by make lint" for row in rows if row[0] in lint_plugins and row[1] in forced - lint]
 problems += [f"{name} is not forced" for name in sorted(forced_only - forced)]
@@ -1225,6 +1230,10 @@ config_checks() {
     forced_reject 's/ -Dspotbugs.jvmArgs=//' "spotbugs-maven-plugin jvmArgs is pinned, but its name not forced"
   check "parent: the pins and forced names check rejects a name of make lint's plugins that only make test forces" \
     forced_reject 's/ -Dspotbugs.pluginList=//; s/^    -Dtest= /&-Dspotbugs.pluginList= /' "spotbugs.pluginList is not forced by make lint"
+  check "parent: the pins and forced names check rejects a pin of a name that is forced only" \
+    lists_reject '0,/<jvm combine.self/s|<jvm combine.self="override" />|&<excludeJUnit5Engines combine.self="override" />|' "maven-surefire-plugin excludeJUnit5Engines is pinned, but its name not forced, or forced only" pins_forced
+  check "parent: the pins and forced names check rejects targets that do not force a name that is forced only" \
+    forced_reject 's/ -Dfailsafe.includeJUnit5Engines=//' "failsafe.includeJUnit5Engines is not forced"
   check "pmd-ruleset.xml: sets exactly the assertion helpers, the types AvoidCatchingGenericException reports, the thresholds of TooManyMethods and TooManyFields and LinguisticNaming's two checks, each to devkit's value, so the complexity rules run at PMD's defaults" \
     ruleset_thresholds_default "$root/java/config/pmd-ruleset.xml"
   check "pmd-ruleset.xml: the property check rejects a raised complexity threshold" \
@@ -4083,6 +4092,30 @@ execution_excludes_passes() {
     make_says pass "$dir" test
 }
 
+# engine_split_fails surefire|failsafe: a red_test_copy (surefire) or red_it_copy (failsafe) whose module excludes JUnit
+# Jupiter in the plugin's first execution and includes it in a second, both as nested elements, fails make test and make
+# coverage on the red test: the targets ignore both lists, so the first runs it. A bare mvn, which applies them, passes:
+# the plugin skips the second execution as a repeat of the first, and so would the targets if the parent pinned the lists.
+engine_split_fails() {
+  local dir=$work/negative-engines-$1 copy=red_test_copy test=RedTest.fails phase=test id=default-test mvn xml out
+  local goals="<goal>test</goal>"
+  [[ $1 != failsafe ]] || {
+    copy=red_it_copy test=GreeterIT.greetsByName phase=verify id=default
+    goals="<goal>integration-test</goal><goal>verify</goal>"
+  }
+  xml="<executions><execution><id>$id</id><configuration><excludeJUnit5Engines><engine>junit-jupiter</engine></excludeJUnit5Engines></configuration></execution>"
+  xml+="<execution><id>second</id><goals>$goals</goals><configuration><includeJUnit5Engines><engine>junit-jupiter</engine></includeJUnit5Engines></configuration></execution></executions>"
+  "$copy" "$dir" && module_config "$dir" "$1" "" && sed_into "$dir/pom.xml" "s|</configuration></plugin>|</configuration>$xml</plugin>|" &&
+    make_says fail "$dir" test "$test" && rm -r "$dir/target" &&
+    make_says fail "$dir" coverage "failing tests: devkit.fixture.${test%.*}" &&
+    mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  if ! out=$(cd "$dir" && "$mvn" -B "$phase" 2>&1) ||
+    [[ $out != *"Skipping execution of "*" because it has already been run for this configuration"* ]]; then
+    printf 'engine_split_fails: a bare mvn %s did not pass by skipping the second execution\n%s\n' "$phase" "$out"
+    return 1
+  fi
+}
+
 # nested_classpath_applies: a red_test_copy whose module's own surefire <additionalClasspathElements> names, as a nested
 # element, the filter that excludes every test reaches the coverage check, which fails as no test ran: the parent's empty
 # pin does not discard it. Were it ignored, the red test would stop make test before that check.
@@ -4322,6 +4355,10 @@ surefire_failsafe_checks() {
     nested_excludes_passes surefire
   check "java-monolith: a module's own failsafe <excludes> of the red integration test, written as nested elements, applies: make test passes" \
     nested_excludes_passes failsafe
+  check "java-monolith: a red test fails make test and make coverage in a module whose first surefire execution excludes its JUnit engine and whose second includes it, both as nested elements; a bare mvn skips the second and passes" \
+    engine_split_fails surefire
+  check "java-monolith: a red integration test fails make test and make coverage in a module whose first failsafe execution excludes its JUnit engine and whose second includes it, both as nested elements; a bare mvn skips the second and passes" \
+    engine_split_fails failsafe
   check "java-monolith: a module's own surefire <additionalClasspathElements> of a filter that excludes every test, written as nested elements, applies: make test passes a red test and fails on the coverage" \
     nested_classpath_applies
   check "java-monolith: a module's own surefire <excludes> in the execution default-test applies over the parent's plugin-level pin: make test passes" \

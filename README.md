@@ -608,24 +608,19 @@ that `make lint`, `make test` and `make coverage` empty with a `-D`
   did not empty, no longer reaches the targets either. One the project's gates
   need goes into the plugin's `<configuration>`, where it applies under the
   targets too (Spotless: see below). `-Dtest`, `-Dit.test`, `-Dgroups`,
-  `-DexcludedGroups`, `-Dmaven.surefire.debug`, `-Dmaven.failsafe.debug` and
+  `-DexcludedGroups`, `-Dmaven.surefire.debug`, `-Dmaven.failsafe.debug`, the
+  JUnit engine lists (`-Dsurefire.includeJUnit5Engines` and the like) and
   `spotless:apply` with `-DspotlessFiles` still work with a bare `mvn`.
 - Review the nested lists your poms set for surefire, failsafe and SpotBugs. In
   a module that inherits a devkit parent, the targets ignored them and now apply
   them: a test that an `<exclude>` names no longer runs under `make test`, and
-  no gate reports it. This finds them, among other plugins' lists of the same
-  names:
+  no gate reports it. The JUnit engine lists stay ignored there. This finds the
+  others, among other plugins' lists of the same names:
 
   ```sh
-  git grep -nE '<(excludes|includes|excludeJUnit5Engines|includeJUnit5Engines|additionalClasspathElements|includeFilterFiles|excludeFilterFiles|excludeBugsFiles)[ >]' -- '*pom.xml'
+  git grep -nE '<(excludes|includes|additionalClasspathElements|includeFilterFiles|excludeFilterFiles|excludeBugsFiles)[ >]' -- '*pom.xml'
   ```
 
-- Where one execution of surefire or failsafe includes a JUnit engine and
-  another, otherwise alike, excludes it, give the second a `<reportsDirectory>`
-  of its own, such as `${project.build.directory}/other-reports` (`make
-  coverage` reads only names that end in `-reports`). Without it the plugin
-  takes the second for a repeat of the first and skips its tests, and the
-  targets do not say so.
 - A `<filePatterns>` in Spotless' plugin `<configuration>` no longer narrows the
   format check that `make test`, `make coverage` and `make install` run: repeat
   it in the execution `spotless-check`.
