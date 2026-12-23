@@ -273,7 +273,9 @@
 #          that split to pass, as the plugin skips the second,
 #          surefire.excludes to leave a red test failing, -Dtest to select one
 #          test class, -DspotlessFiles to leave the bound spotless-check
-#          failing and spotless:apply to format only the file it names, and a
+#          failing and spotless:apply to format only the file it names,
+#          another eclipse-formatter.xml to fail make lint on the target/ of a
+#          passing one, and make format to reformat the sources, and a
 #          test and an integration test that need JAVA_TOOL_OPTIONS,
 #          JDK_JAVA_OPTIONS, _JAVA_OPTIONS, OPENJ9_JAVA_OPTIONS and
 #          IBM_JAVA_OPTIONS unset to pass with all five set; make test
@@ -4297,6 +4299,21 @@ spotless_files_bare() {
     cmp "$dir/$main" "$root/tests/fixtures/java-monolith/$main" && cmp "$dir/$test" "$dir.GreeterTest.java"
 }
 
+# spotless_stale: a copy that passed make lint fails it on the same target/ once .devkit brings another
+# eclipse-formatter.xml, and make format then reformats its sources. The second tree stands in for a bump: a cache of
+# its own, which .devkit is linked into, holding the pinned commit with an indentation of 2.
+spotless_stale() {
+  local dir=$work/spotless-stale main=src/main/java/devkit/fixture/Greeter.java
+  local cache=$work/spotless-stale-cache/devkit
+  setup "$root/tests/fixtures/java-monolith" "$dir" && make_says pass "$dir" lint &&
+    mkdir -p "$cache" && ln -s "$XDG_CACHE_HOME/devkit/tools" "$cache/tools" &&
+    cp -r "$XDG_CACHE_HOME/devkit/$commit" "$cache/" && chmod -R u+w "$cache/$commit" &&
+    sed_into "$cache/$commit/java/config/eclipse-formatter.xml" '/formatter\.\(tabulation\|indentation\)\.size"/s/value="4"/value="2"/' || return
+  local -x XDG_CACHE_HOME=${cache%/*}
+  make_says fail "$dir" lint "format violations" "$main" && make_says pass "$dir" format &&
+    grep -q '^  public' "$dir/$main"
+}
+
 # jvm_vars: the variables the JVM reads options from, which the forked test JVM would inherit (forced_args.sh and the parent drop them).
 jvm_vars=(JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS OPENJ9_JAVA_OPTIONS IBM_JAVA_OPTIONS)
 
@@ -4758,6 +4775,8 @@ negatives() {
     make_says fail "$work/negative-fmt-import" lint "format violations"
   check "java-monolith: under a bare mvn, the bound spotless-check ignores -DspotlessFiles, and spotless:apply formats only the file it names" \
     spotless_files_bare
+  check "java-monolith: Spotless reads files that passed under an earlier eclipse-formatter.xml again on the same target/: make lint fails on them, and make format reformats them" \
+    spotless_stale
   # javac prints localized messages: -Werror and the file name are what the output holds in any locale.
   negative rawtypes lint "-Werror" "$main" \
     's/^import edu/import java.util.ArrayList;\nimport java.util.List;\n\nimport edu/; s/^}$/\n    \/** Returns a raw list. *\/\n    public List<?> raw() {\n        return new ArrayList();\n    }\n}/'

@@ -2203,6 +2203,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   run at `verify`, and resources, whose execution `pmd-ruleset` (the copy PMD
   reads, and the values [NullAway's packages](#nullaways-packages) is checked
   with) runs at `initialize`.
+  Spotless keeps no index of the files that passed (`upToDateChecking`), since
+  it would skip them after a bump that changes `eclipse-formatter.xml`; a
+  module's own `<upToDateChecking>` with `<enabled>true</enabled>` can bring
+  that back.
   JaCoCo's check skips itself without execution data, so the enforcer
   execution `coverage-data` (goal `enforce`, at `verify`) fails a module whose
   output directory (`target/classes`) holds a class file other than
