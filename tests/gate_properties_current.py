@@ -20,7 +20,8 @@ its line, with that class, in tests/gate_properties_classified.txt (the shell pa
 descriptor marks not editable and the bindings whose root (the text before the first dot) names one of Maven's own
 objects (project, session, settings, ...) are not user properties and are left out. dependency-check-maven is not in
 the snapshot: the contract accepts its properties wholesale, except the ones make audit forces and judges.
-cyclonedx-maven-plugin is in it, as make audit reads its SBOM: the rows scripts/java/audit.sh forces are classified force.
+cyclonedx-maven-plugin is in it, as make audit reads its SBOM: the rows scripts/java/audit.sh forces are classified
+force.
 
 --audit holds those to the descriptor of dependency-check-maven's aggregate goal instead: each of the eight settings of
 scripts/java/audit.py's SETTINGS, and skip, must be a parameter of that name bound to ${property} with the default
@@ -29,8 +30,8 @@ parameters it refuses to see configured must exist. A plugin bump that renames o
 parameter, until audit.py and scripts/java/audit.sh follow. It also holds each key of audit.py's INTERNAL, which
 dependency-check reads as a system property past its parameters and audit.sh forces, to the value of
 dependencycheck.properties in the listed dependency-check-core jar (the key's fallback key's, where the file has none):
-a bump that changes one fails it, naming the key. The plugin's own mojo.properties is merged over the core file, so one that
-names a key of INTERNAL fails too.
+a bump that changes one fails it, naming the key. The plugin's own mojo.properties is merged over the core file, so one
+that names a key of INTERNAL fails too.
 
 The check verifies each jar's SHA-256 against the listing, reads the descriptor from the verified bytes and fails
 unless SNAPSHOT holds, line for line, the rows they give, naming the rows each side lacks and the command that
@@ -47,9 +48,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))  # -I drops the script's directory
-sys.path.insert(0, str(HERE.parent / "scripts" / "java"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script's directory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "java"))
 from vaadin_node_version import fail, lines, listed, verified
 
 # artifactId -> (group path in the repository, goals whose properties the gates read)
@@ -70,21 +70,38 @@ PLUGINS = {
 DESCRIPTOR = "META-INF/maven/plugin.xml"
 BINDING = re.compile(r"\$\{([^${}]+)\}")
 # the roots of Maven's own objects (a binding's text before its first dot), which a user property does not set
-OWN = {"project", "session", "mojoExecution", "plugin", "settings", "reactorProjects", "basedir", "localRepository", "mojo"}
+OWN = {
+    "project",
+    "session",
+    "mojoExecution",
+    "plugin",
+    "settings",
+    "reactorProjects",
+    "basedir",
+    "localRepository",
+    "mojo",
+}
 AUDIT_PLUGIN = ("org/owasp", "dependency-check-maven", "aggregate")
 AUDIT_CORE = ("org/owasp", "dependency-check-core", "dependencycheck.properties")
 AUDIT_MOJO = "mojo.properties"  # in the plugin jar
-# the default-value a descriptor holds where it differs from the default audit.py assumes: none, for a Boolean the plugin reads as true when unset
+# the default-value a descriptor holds where it differs from the default audit.py assumes: none, for a Boolean the
+# plugin reads as true when unset
 DESCRIPTOR_DEFAULT = {"jarAnalyzerEnabled": ""}
-REGENERATE = "python3 -I tests/gate_properties_current.py --write java/checksums/checksums.sha256 ~/.m2/repository tests/gate_properties.txt"
+REGENERATE = (
+    "python3 -I tests/gate_properties_current.py --write java/checksums/checksums.sha256 ~/.m2/repository "
+    "tests/gate_properties.txt"
+)
 
 
 def jar(paths: dict[str, str], checksums: Path, artifact: str) -> str:
     """The one listed jar of ARTIFACT's plugin as its path; any other count fails naming what was found."""
     pattern = re.compile(re.escape(f"{PLUGINS[artifact][0]}/{artifact}/") + rf"([^/\s]+)/{re.escape(artifact)}-\1\.jar")
     found = sorted(path for path in paths if pattern.fullmatch(path))
-    return found[0] if len(found) == 1 else fail(
-        f"{checksums} must list exactly one {artifact} jar, found: {', '.join(found) or 'none'}")
+    return (
+        found[0]
+        if len(found) == 1
+        else fail(f"{checksums} must list exactly one {artifact} jar, found: {', '.join(found) or 'none'}")
+    )
 
 
 def escaped(value: str) -> str:
@@ -102,11 +119,20 @@ def rows(artifact: str, data: bytes, label: str) -> set[str]:
     mojos = {mojo.findtext("goal"): mojo for mojo in root.iterfind("mojos/mojo")}
     result: set[str] = set()
     for goal in PLUGINS[artifact][1]:
-        mojo = mojos[goal] if goal in mojos else fail(f"{label} has no goal {goal}; fix PLUGINS in {Path(__file__).name} first")
+        mojo = (
+            mojos[goal]
+            if goal in mojos
+            else fail(f"{label} has no goal {goal}; fix PLUGINS in {Path(__file__).name} first")
+        )
         configuration = mojo.find("configuration")
-        configuration is not None or fail(f"{label} has no <configuration> for goal {goal}; fix PLUGINS in {Path(__file__).name} first")
-        fixed = {parameter.findtext("name") for parameter in mojo.iterfind("parameters/parameter")
-                 if (parameter.findtext("editable") or "").strip() == "false"}
+        configuration is not None or fail(
+            f"{label} has no <configuration> for goal {goal}; fix PLUGINS in {Path(__file__).name} first"
+        )
+        fixed = {
+            parameter.findtext("name")
+            for parameter in mojo.iterfind("parameters/parameter")
+            if (parameter.findtext("editable") or "").strip() == "false"
+        }
         for child in configuration:
             binding = BINDING.fullmatch((child.text or "").strip())
             if binding and child.tag not in fixed and binding[1].split(".")[0] not in OWN:
@@ -129,7 +155,9 @@ def audit_problems(data: bytes, label: str) -> list[str]:
     configuration is not None or fail(f"{label} has no <configuration> for goal {goal}")
     parameters = {child.tag: child for child in configuration}
     problems = []
-    wanted = [(s.name, s.prop, DESCRIPTOR_DEFAULT.get(s.name, s.default)) for s in audit.SETTINGS] + [("skip", audit.PROPERTY, "false")]
+    wanted = [(s.name, s.prop, DESCRIPTOR_DEFAULT.get(s.name, s.default)) for s in audit.SETTINGS] + [
+        ("skip", audit.PROPERTY, "false")
+    ]
     for name, prop, default in wanted:
         found = parameters.get(name)
         if found is None:
@@ -137,14 +165,17 @@ def audit_problems(data: bytes, label: str) -> list[str]:
             continue
         text, actual = (found.text or "").strip(), found.get("default-value") or ""
         if text != f"${{{prop}}}" or actual != default:
-            problems.append(f"{name} is bound to {text!r} with default {actual!r}, audit.py expects ${{{prop}}} with default {default!r}")
+            problems.append(
+                f"{name} is bound to {text!r} with default {actual!r},"
+                f" audit.py expects ${{{prop}}} with default {default!r}"
+            )
     problems += [f"{name} is no parameter of {goal}" for name in sorted(audit.READ_ONLY - parameters.keys())]
     return problems
 
 
 def properties(data: bytes, name: str, label: str) -> dict[str, str]:
-    """The keys and values of the properties file NAME in the jar bytes DATA (=, : or a blank between them; comments and blank
-    lines dropped)."""
+    """The keys and values of the properties file NAME in the jar bytes DATA (=, : or a blank between them; comments and
+    blank lines dropped)."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             content = archive.read(name).decode("iso-8859-1")
@@ -158,8 +189,8 @@ def properties(data: bytes, name: str, label: str) -> dict[str, str]:
 
 
 def internal_problems(core: bytes, plugin: bytes, label: str) -> list[str]:
-    """What the properties of dependency-check-core in the jar bytes CORE hold other than audit.py's INTERNAL expects, and
-    the keys of INTERNAL the plugin's mojo.properties, which is merged over them, names."""
+    """What the properties of dependency-check-core in the jar bytes CORE hold other than audit.py's INTERNAL expects,
+    and the keys of INTERNAL the plugin's mojo.properties, which is merged over them, names."""
     import audit  # scripts/java/audit.py
 
     held = properties(core, AUDIT_CORE[2], label)
@@ -169,8 +200,10 @@ def internal_problems(core: bytes, plugin: bytes, label: str) -> list[str]:
         if actual != value:
             problems.append(f"{key} is {actual!r} in {AUDIT_CORE[2]}, audit.py expects {value!r}")
     keys = {i.key for i in audit.INTERNAL}
-    problems += [f"{AUDIT_MOJO} of the plugin names {key}, which overrides {AUDIT_CORE[2]} and audit.py reads there"
-                 for key in sorted(properties(plugin, AUDIT_MOJO, label).keys() & keys)]
+    problems += [
+        f"{AUDIT_MOJO} of the plugin names {key}, which overrides {AUDIT_CORE[2]} and audit.py reads there"
+        for key in sorted(properties(plugin, AUDIT_MOJO, label).keys() & keys)
+    ]
     return problems
 
 
@@ -180,17 +213,31 @@ def audit_main(checksums: Path, repo: Path) -> int:
     def one(group: str, artifact: str) -> str:
         pattern = re.compile(re.escape(f"{group}/{artifact}/") + rf"([^/\s]+)/{re.escape(artifact)}-\1\.jar")
         found = sorted(path for path in paths if pattern.fullmatch(path))
-        return found[0] if len(found) == 1 else fail(f"{checksums} must list exactly one {artifact} jar, found: {', '.join(found) or 'none'}")
+        return (
+            found[0]
+            if len(found) == 1
+            else fail(f"{checksums} must list exactly one {artifact} jar, found: {', '.join(found) or 'none'}")
+        )
 
     plugin, core = one(*AUDIT_PLUGIN[:2]), one(*AUDIT_CORE[:2])
     plugin_jar = verified(paths, plugin, repo, checksums)
     problems = audit_problems(plugin_jar, str(repo / plugin))
     problems += internal_problems(verified(paths, core, repo, checksums), plugin_jar, str(repo / core))
     if problems:
-        fail("\n".join([f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal and {AUDIT_CORE[1]} are not what make audit forces and judges:",
-                        *(f"  {p}" for p in problems), "follow the plugin in SETTINGS and INTERNAL of scripts/java/audit.py and in scripts/java/audit.sh"]))
-    print(f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal binds the settings make audit forces and judges as audit.py expects, "
-          f"and {AUDIT_CORE[1]} holds the values of its internal keys")
+        fail(
+            "\n".join(
+                [
+                    f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal and {AUDIT_CORE[1]}"
+                    " are not what make audit forces and judges:",
+                    *(f"  {p}" for p in problems),
+                    "follow the plugin in SETTINGS and INTERNAL of scripts/java/audit.py and in scripts/java/audit.sh",
+                ]
+            )
+        )
+    print(
+        f"{AUDIT_PLUGIN[1]}'s {AUDIT_PLUGIN[2]} goal binds the settings make audit forces and judges as audit.py "
+        f"expects, and {AUDIT_CORE[1]} holds the values of its internal keys"
+    )
     return 0
 
 
@@ -220,15 +267,20 @@ def main(argv: list[str]) -> int:
         missing = sorted(set(current) - set(generated))
         shown = [[row.replace("\t", " | ") for row in side] for side in (extra, missing)]  # a tab shows as " | "
         detail = [*lines("only the descriptors have:", "+", shown[0]), *lines("only the snapshot has:", "-", shown[1])]
-        fail("\n".join([
-            f"{snapshot} is not what the descriptors of the pinned gate plugins list",
-            *(detail or ["its rows are the computed ones in another order or with duplicates"]),
-            "classify each added or re-defaulted name: a pin in java/parent/pom.xml, a forced -D in "
-            "scripts/lib/forced_args.sh (a name without a default takes both, or an exception in pins_forced of "
-            "tests/run.sh), or another class docs/contract.md, Parent POM, gives, and give its row a line with that class "
-            "in tests/gate_properties_classified.txt (the shell part fails without it)",
-            f"then regenerate the snapshot with: {REGENERATE}",
-        ]))
+        fail(
+            "\n".join(
+                [
+                    f"{snapshot} is not what the descriptors of the pinned gate plugins list",
+                    *(detail or ["its rows are the computed ones in another order or with duplicates"]),
+                    "classify each added or re-defaulted name: a pin in java/parent/pom.xml, a forced -D in "
+                    "scripts/lib/forced_args.sh (a name without a default takes both, or an exception in "
+                    "pins_forced of tests/run.sh), or another class docs/contract.md, Parent POM, gives, and give its "
+                    "row a line with that class in tests/gate_properties_classified.txt "
+                    "(the shell part fails without it)",
+                    f"then regenerate the snapshot with: {REGENERATE}",
+                ]
+            )
+        )
     print(f"{snapshot} is what the descriptors of the pinned gate plugins list ({len(generated)} rows)")
     return 0
 

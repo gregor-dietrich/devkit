@@ -1,0 +1,4 @@
+# Commits git blame skips: make hooks sets blame.ignoreRevsFile to this file.
+
+# ruff format over devkit's own Python (#219)
+4223dbba1e2983c0ecc7b0863e44ca80d8c10b27

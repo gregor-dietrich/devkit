@@ -49,6 +49,7 @@
 #          tests/fetch_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
+#          tests/lint_python_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
 #          tests/python_audit_judge_test.sh,
 #          tests/java_clean_test.sh, tests/java_audit_test.sh,
@@ -133,28 +134,31 @@
 #          bump without make maven-checksums fails here), and that
 #          MVN_LAUNCHER and pinned_maven.sh are used only where they may be,
 #          and that tests/gate_properties_classified.txt classifies every row
-#          of tests/gate_properties.txt (tests/gate_properties_classified.py);
-#          make lint-repo, not this, gates devkit's own tree. Needs git
+#          of tests/gate_properties.txt (tests/gate_properties_classified.py).
+#          Needs git
 #          >= 2.36 (make tag refuses an older git, so tests/tag_test.sh fails
 #          there; 2.34.1's %(contents:subject) keeps the signature block, so
 #          tests/release_snippet_test.sh fails there too), make, shellcheck,
 #          ssh-keygen (OpenSSH 8.1
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
-#          (pgrep, pkill, ps), tar, sha256sum or shasum,
+#          (pgrep, pkill, ps), curl, tar, sha256sum or shasum,
 #          python3 >= 3.11, and node (at or above engines.node in
-#          markdown/package.json, jscpd/package.json and
-#          tests/pnpm-yaml/package.json) with npm, which installs
-#          markdownlint-cli, jscpd and @zkochan/js-yaml from the npm
-#          registry on first use. zsh is optional: with it,
-#          tests/release_snippet_test.sh runs its cases under zsh as well.
+#          markdown/package.json, jscpd/package.json,
+#          tests/pnpm-yaml/package.json and tests/pyright/package.json)
+#          with npm, which installs markdownlint-cli, jscpd,
+#          @zkochan/js-yaml and pyright from the npm registry on first use;
+#          tests/lint_python_test.sh downloads ruff from github.com into the
+#          tools cache where it is missing. zsh is
+#          optional: with it, tests/release_snippet_test.sh runs its cases under
+#          zsh as well.
 #   floor  install the uv the python-uv-single fixture's uv.lock pins (the
 #          python part's copy, when it ran first), have it create venvs of
 #          CPython 3.11 (the helpers' floor) and 3.15 (newest_python, the
 #          newest stable, for the anchored-match gate that runs on the
 #          project's Python; a check run under the 3.11 venv fails when the
 #          pinned uv lists a newer stable minor), check each version, compile
-#          every scripts/**/*.py and tests/*.py under each, and run every
-#          shell-part test (the shell_tests files) and the shell part's
+#          every scripts/**/*.py and tests/*.py under each, and run the
+#          shell_tests files and the shell part's
 #          checks after shell_tests (config_checks, which hold its inline
 #          Python programs) under each; the java part's inline programs run
 #          under the python3 on PATH only (#354). uv uses an installed
@@ -950,7 +954,9 @@ shellcheck_all() {
   (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh scripts/lib/git_status/git tests/*.sh)
 }
 
-shell_tests() { # every test file of the shell part, run again by the floor part
+# shell_tests: every test file of the shell part, run again by the floor part; but not lint_python_test.sh, whose tools
+# the floor part's fresh cache would download each time.
+shell_tests() {
   check "devkitw tests" "$root/tests/devkitw_test.sh"
   check "select_modules tests" "$root/tests/select_modules_test.sh"
   check "make tests" "$root/tests/make_test.sh"
@@ -1200,6 +1206,7 @@ shell_part() {
   # shellcheck disable=SC2016 # literal $work and $HOME in the test file
   check "tests: the git isolation check rejects a test whose GIT_CONFIG_GLOBAL is not its own \$work/gitconfig" \
     git_isolated_rejects 's|GIT_CONFIG_GLOBAL=\$work/gitconfig|GIT_CONFIG_GLOBAL=$HOME/.gitconfig|' "export GIT_CONFIG_GLOBAL=\$work/gitconfig"
+  check "lint_python tests" "$root/tests/lint_python_test.sh"
   shell_tests
   config_checks
 }

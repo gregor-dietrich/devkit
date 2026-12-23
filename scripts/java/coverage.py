@@ -3,13 +3,12 @@
 
 import csv
 import sys
-from typing import Dict, List, Tuple
 
 COLUMNS = ["PACKAGE", "CLASS", "LINE_MISSED", "LINE_COVERED", "BRANCH_MISSED", "BRANCH_COVERED"]
 COUNTERS = COLUMNS[2:]
 
 
-def row_error(row: Dict[str, str | None]) -> str | None:
+def row_error(row: dict[str, str | None]) -> str | None:
     """Why the report cannot read a CSV row (a column it reads missing, a counter not an integer)."""
     for column in COLUMNS:
         value = row[column]
@@ -28,7 +27,7 @@ def get_module_from_path(csv_path: str) -> str:
     return csv_path.removesuffix("/target/site/jacoco/jacoco.csv")
 
 
-def calculate_coverage(rows_list: List[Dict[str, str]]) -> Tuple[float, float]:
+def calculate_coverage(rows_list: list[dict[str, str]]) -> tuple[float, float]:
     """Calculate line and branch coverage percentages."""
     total_lm = sum(int(r["LINE_MISSED"]) for r in rows_list)
     total_lc = sum(int(r["LINE_COVERED"]) for r in rows_list)
@@ -44,7 +43,7 @@ def calculate_coverage(rows_list: List[Dict[str, str]]) -> Tuple[float, float]:
     return line_pct, branch_pct
 
 
-def render_table(headers: List[str], alignments: List[str], data_rows: List[List[str]]) -> str:
+def render_table(headers: list[str], alignments: list[str], data_rows: list[list[str]]) -> str:
     """Render a padded markdown table compatible with common linting rules."""
     widths = [len(h) for h in headers]
     for row in data_rows:
@@ -54,7 +53,7 @@ def render_table(headers: List[str], alignments: List[str], data_rows: List[List
     # Ensure at least 3 chars for separator compatibility
     widths = [max(w, 3) for w in widths]
 
-    header_parts: List[str] = []
+    header_parts: list[str] = []
     for i, h in enumerate(headers):
         if alignments[i] == "right":
             header_parts.append(h.rjust(widths[i]))
@@ -64,7 +63,7 @@ def render_table(headers: List[str], alignments: List[str], data_rows: List[List
             header_parts.append(h.ljust(widths[i]))
     header_line = "| " + " | ".join(header_parts) + " |"
 
-    sep_parts: List[str] = []
+    sep_parts: list[str] = []
     for i, align in enumerate(alignments):
         w = widths[i]
         if align == "right":
@@ -75,9 +74,9 @@ def render_table(headers: List[str], alignments: List[str], data_rows: List[List
             sep_parts.append(":" + "-" * (w - 1))
     sep_line = "| " + " | ".join(sep_parts) + " |"
 
-    data_lines: List[str] = []
+    data_lines: list[str] = []
     for row in data_rows:
-        row_parts: List[str] = []
+        row_parts: list[str] = []
         for i, cell in enumerate(row):
             val = str(cell)
             if alignments[i] == "right":
@@ -88,7 +87,7 @@ def render_table(headers: List[str], alignments: List[str], data_rows: List[List
                 row_parts.append(val.ljust(widths[i]))
         data_lines.append("| " + " | ".join(row_parts) + " |")
 
-    return "\n".join([header_line, sep_line] + data_lines) + "\n"
+    return "\n".join([header_line, sep_line, *data_lines]) + "\n"
 
 
 def main() -> None:
@@ -97,17 +96,17 @@ def main() -> None:
         sys.exit(1)
 
     report_path: str = sys.argv[1]
-    csv_paths: List[str] = sys.argv[2:]
+    csv_paths: list[str] = sys.argv[2:]
 
-    rows: List[Dict[str, str]] = []
-    module_rows: Dict[str, List[Dict[str, str]]] = {}
+    rows: list[dict[str, str]] = []
+    module_rows: dict[str, list[dict[str, str]]] = {}
 
     for csv_path in csv_paths:
         module = get_module_from_path(csv_path)
         if module not in module_rows:
             module_rows[module] = []
         try:
-            with open(csv_path, "r", encoding="utf-8") as file:  # the parent's project.reporting.outputEncoding
+            with open(csv_path, encoding="utf-8") as file:  # the parent's project.reporting.outputEncoding
                 reader = csv.DictReader(file)
                 missing = [c for c in COLUMNS if c not in (reader.fieldnames or [])]
                 if missing:
@@ -136,27 +135,25 @@ def main() -> None:
     # 1. Summary by Module (multi-module builds only)
     module_headers = ["Module", "Line %", "Branch %"]
     module_alignments = ["left", "right", "right"]
-    module_table_data: List[List[str]] = []
+    module_table_data: list[list[str]] = []
 
-    module_coverages: Dict[str, Tuple[float, float]] = {}
+    module_coverages: dict[str, tuple[float, float]] = {}
     for module in sorted(module_rows.keys()):
         if module_rows[module]:
             line_pct, branch_pct = calculate_coverage(module_rows[module])
             module_coverages[module] = (line_pct, branch_pct)
-            module_table_data.append(
-                [module, f"{line_pct:.1f}%", f"{branch_pct:.1f}%"])
+            module_table_data.append([module, f"{line_pct:.1f}%", f"{branch_pct:.1f}%"])
 
     if len(module_coverages) > 1:
         # Calculate true weighted average across all modules
         total_line_pct, total_branch_pct = calculate_coverage(rows)
-        module_table_data.append(
-            ["**Total**", f"**{total_line_pct:.1f}%**", f"**{total_branch_pct:.1f}%**"])
+        module_table_data.append(["**Total**", f"**{total_line_pct:.1f}%**", f"**{total_branch_pct:.1f}%**"])
         md += "## Summary by Module\n\n"
         md += render_table(module_headers, module_alignments, module_table_data)
         md += "\n"
 
     # 2. By Package
-    pkg_data: Dict[str, Dict[str, int]] = {}
+    pkg_data: dict[str, dict[str, int]] = {}
     for r in rows:
         pkg = r["PACKAGE"]
         if pkg not in pkg_data:
@@ -168,18 +165,13 @@ def main() -> None:
 
     pkg_sorted = sorted(
         pkg_data.items(),
-        key=lambda x: (
-            x[1]["lc"] / (x[1]["lm"] + x[1]["lc"])
-            if (x[1]["lm"] + x[1]["lc"]) > 0
-            else 1.0
-        ),
+        key=lambda x: x[1]["lc"] / (x[1]["lm"] + x[1]["lc"]) if (x[1]["lm"] + x[1]["lc"]) > 0 else 1.0,
     )
 
     md += "## By Package (sorted by line coverage)\n\n"
-    pkg_headers = ["Package", "Lines Missed",
-                   "Lines Covered", "Line %", "Branch %"]
+    pkg_headers = ["Package", "Lines Missed", "Lines Covered", "Line %", "Branch %"]
     pkg_alignments = ["left", "right", "right", "right", "right"]
-    pkg_table_data: List[List[str]] = []
+    pkg_table_data: list[list[str]] = []
 
     total_lm = 0
     total_lc = 0
@@ -199,13 +191,15 @@ def main() -> None:
     tl = total_lm + total_lc
     tb = total_bm + total_bc
     if tl > 0:
-        pkg_table_data.append([
-            "**Total**",
-            f"**{total_lm}**",
-            f"**{total_lc}**",
-            f"**{total_lc / tl * 100:.1f}%**",
-            f"**{total_bc / tb * 100:.1f}%**" if tb > 0 else "**100.0%**"
-        ])
+        pkg_table_data.append(
+            [
+                "**Total**",
+                f"**{total_lm}**",
+                f"**{total_lc}**",
+                f"**{total_lc / tl * 100:.1f}%**",
+                f"**{total_bc / tb * 100:.1f}%**" if tb > 0 else "**100.0%**",
+            ]
+        )
     else:
         pkg_table_data.append(["**Total**", "0", "0", "100.0%", "100.0%"])
 
@@ -216,8 +210,7 @@ def main() -> None:
     rows_sorted = sorted(
         rows,
         key=lambda r: (
-            (int(r["LINE_COVERED"]) /
-             (int(r["LINE_MISSED"]) + int(r["LINE_COVERED"])))
+            (int(r["LINE_COVERED"]) / (int(r["LINE_MISSED"]) + int(r["LINE_COVERED"])))
             if (int(r["LINE_MISSED"]) + int(r["LINE_COVERED"])) > 0
             else 1.0
         ),
@@ -225,10 +218,9 @@ def main() -> None:
 
     md += "## By File (sorted by line coverage)\n\n"
     md += "> **Note:** Files with full line _and_ branch coverage have been omitted.\n\n"
-    file_headers = ["Package", "Class", "Lines Missed",
-                    "Lines Covered", "Line %", "Branch %"]
+    file_headers = ["Package", "Class", "Lines Missed", "Lines Covered", "Line %", "Branch %"]
     file_alignments = ["left", "left", "right", "right", "right", "right"]
-    file_table_data: List[List[str]] = []
+    file_table_data: list[list[str]] = []
 
     for r in rows_sorted:
         lm, lc = int(r["LINE_MISSED"]), int(r["LINE_COVERED"])
@@ -246,7 +238,7 @@ def main() -> None:
 
     md += render_table(file_headers, file_alignments, file_table_data)
 
-    with open(report_path, "w") as file:
+    with open(report_path, "w", encoding="utf-8") as file:
         file.write(md)
 
     print(f"Written to {report_path}")

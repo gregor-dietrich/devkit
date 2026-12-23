@@ -183,6 +183,14 @@ breaks a gate script does not pass on that gate alone; `devkitw`, the
 runs `make lint-repo` both ways. `make gate` records HEAD whichever way it
 ran, and `pre-push` then skips either.
 
+Here `make lint-repo` also runs `make lint-python`, which no consumer has:
+ruff's checks and its format check (`ruff.toml`) and pyright's type checks
+(`pyrightconfig.json`) over devkit's own Python. The first run fetches the
+pinned ruff from GitHub and pyright from the npm registry. The Python embedded
+in shell scripts is not covered, nor are the fixtures, which are consumer
+projects with a style of their own. `.git-blame-ignore-revs` lists the commit
+that first formatted the tree; `make hooks` has `git blame` skip it.
+
 `make check` applies to `GATES=release` only, since it requires `.devkit`
 to resolve to the pin, so run on its own (or with `check-devkit`) it
 defaults to that mode; run it once per clone, which also quiets the hooks'
@@ -200,22 +208,23 @@ devkit's own.
 
 `make audit` runs `npm audit` over the lockfiles of the closures in `markdown/`
 and `jscpd/`, so consumers need not audit them themselves, and in
-`tests/pnpm-yaml/`, which only devkit's own tests run: any advisory fails it. It
-runs the working tree's scripts whichever `GATES` is set, needs the network and
-fails closed without it; it asks `registry.npmjs.org` whatever npm's own
-configuration says. Neither `lint-repo`, `test` nor `gate` runs it. CI runs it
-on every pull request and every push to `main`, as a required check, so a new
-advisory fails every pull request until it is dealt with; the `audit` workflow
-also runs it weekly. Every directory at the top or one below it that holds a
-`package-lock.json` must be in its list, which `tests/closure_audit_test.sh`
-checks. An advisory the closure's gate never reaches goes in the closure's
-`audit-ignore`, one per line: the GHSA id, the package npm reports it against,
-then why. An entry without a package or a reason fails, and so does one that
-matches no advisory, so a bump that fixes it forces its removal. Otherwise the
-fix is a bump of the closure, except for the `@zkochan/js-yaml` of
-`tests/pnpm-yaml/`, whose version follows Vaadin's pnpm: an advisory against it
-goes in `audit-ignore` until that moves. One against `js-yaml` itself is not
-reported for that fork, as npm matches advisories by package name.
+`tests/pnpm-yaml/` and `tests/pyright/`, which only devkit itself runs: any
+advisory fails it. It runs the working tree's scripts whichever `GATES` is set,
+needs the network and fails closed without it; it asks `registry.npmjs.org`
+whatever npm's own configuration says. Neither `lint-repo`, `test` nor `gate`
+runs it. CI runs it on every pull request and every push to `main`, as a
+required check, so a new advisory fails every pull request until it is dealt
+with; the `audit` workflow also runs it weekly. Every directory at the top or
+one below it that holds a `package-lock.json` must be in its list, which
+`tests/closure_audit_test.sh` checks. An advisory the closure's gate never
+reaches goes in the closure's `audit-ignore`, one per line: the GHSA id, the
+package npm reports it against, then why. An entry without a package or a reason
+fails, and so does one that matches no advisory, so a bump that fixes it forces
+its removal. Otherwise the fix is a bump of the closure, except for the
+`@zkochan/js-yaml` of `tests/pnpm-yaml/`, whose version follows Vaadin's pnpm:
+an advisory against it goes in `audit-ignore` until that moves. One against
+`js-yaml` itself is not reported for that fork, as npm matches advisories by
+package name.
 
 When a plugin's version, `eclipse-formatter.version`,
 `quarkus.platform.version`, `vaadin.version`, a library version pinned ahead
@@ -260,9 +269,10 @@ likelier to be caught and withdrawn before it ships: a plugin or tool version in
 `jackson3.version` in `java/vaadin/pom.xml`, maven-help-plugin and
 maven-dependency-plugin in `scripts/java/check_frontend_deps.py`, the Maven
 `scripts/lib/pinned_maven.sh` pins, gitleaks in `scripts/secrets.sh`,
-osv-scanner in `scripts/java/osv.sh`, a closure in `markdown/`, `jscpd/` or
-`tests/pnpm-yaml/`, an action's commit in `.gitea/workflows/`, and a fixture's
-`junit.version`, `assertj.version` or `uv.lock` in `tests/fixtures/`.
+osv-scanner in `scripts/java/osv.sh`, ruff in `scripts/lint_python.sh`, a
+closure in `markdown/`, `jscpd/`, `tests/pnpm-yaml/` or `tests/pyright/`, an
+action's commit in `.gitea/workflows/`, and a fixture's `junit.version`,
+`assertj.version` or `uv.lock` in `tests/fixtures/`.
 A release staged and voted on before it reaches Maven Central, as Apache's are,
 is published when it reaches Central, not when its files were uploaded for the
 vote or when the vote passed: Central's `maven-metadata.xml` `lastUpdated` gives
@@ -371,8 +381,9 @@ key, whose allowed-signers line `devkitw` carries. `devkitw` refuses a tag
 that key did not sign, one named other than the pinned version, and one whose
 commit is not on `main`. The last check relies on every commit on `main` having
 been reviewed, on devkit's remote and on the mirror a consumer may pin: `main`
-protected, and pull requests squash-merged, but for a [patch release from an
-older tag](#a-patch-release-from-an-older-tag). The release commit sets the
+protected, and pull requests squash-merged, but for one that carries a commit
+`.git-blame-ignore-revs` lists and a [patch release from an older
+tag](#a-patch-release-from-an-older-tag). The release commit sets the
 version in `java/parent/pom.xml`, the `<parent><version>` of
 `java/quarkus/pom.xml` and of `java/vaadin/pom.xml`, the `<parent>` versions of
 the fixtures in `tests/fixtures/` (the `ui` module of `java-quarkus` included),

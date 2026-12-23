@@ -89,8 +89,7 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
         "a bare tag, in a FROM and in a COPY --from=",
         {
             "Dockerfile": (
-                "FROM python:3.14.7-alpine3.24 AS builder\n"
-                "COPY --from=ghcr.io/astral-sh/uv:0.12.10 /uv /usr/bin/\n"
+                "FROM python:3.14.7-alpine3.24 AS builder\nCOPY --from=ghcr.io/astral-sh/uv:0.12.10 /uv /usr/bin/\n"
             )
         },
         NS,
@@ -167,7 +166,7 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
         NS,
         (
             f"ci.yml:4: live line '- {{uses: {CHECKOUT}}}' {UNREAD}",
-            "ci.yml:5: live line '- \"uses\": ",
+            'ci.yml:5: live line \'- "uses": ',
             "ci.yml:6: live line '- uses : ",
             f"ci.yml:7: live line '- uses:' {UNREAD}",
         ),
@@ -345,12 +344,7 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
     (
         "# syntax= is an image reference; # escape= fails; # check= is left alone",
         {
-            "Dockerfile": (
-                "# syntax=docker/dockerfile:1\n"
-                "# escape=`\n"
-                "# check=skip=all\n"
-                f"FROM alpine:3.20{DIGEST}\n"
-            ),
+            "Dockerfile": (f"# syntax=docker/dockerfile:1\n# escape=`\n# check=skip=all\nFROM alpine:3.20{DIGEST}\n"),
             "b/Dockerfile.pinned": f"# syntax=docker/dockerfile:1.10{DIGEST}\nFROM scratch\n",
         },
         NS,
@@ -409,13 +403,7 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
         "key positions holding '?', ':', an alias or a tag fail, as does a nested sequence item",
         {
             "compose.yaml": (
-                "x-base:\n"
-                "  ? db\n"
-                "  : image: postgres:18\n"
-                "  web:\n"
-                "    *key : nginx:1\n"
-                "  api:\n"
-                "    !t name: nginx:1\n"
+                "x-base:\n  ? db\n  : image: postgres:18\n  web:\n    *key : nginx:1\n  api:\n    !t name: nginx:1\n"
             ),
             "ci.yml": "jobs:\n  a:\n    steps:\n      - - uses: actions/checkout@v4\n      - ? |-\n          uses\n",
         },
@@ -592,7 +580,7 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
         (
             f"a/Dockerfile:2: image reference 'docker/dockerfile:1' {UNPINNED}",
             f"b/Dockerfile:1: live line '// syntax=docker/dockerfile:1' {UNREAD}",
-            f"c/Dockerfile:1: live line '{{\"syntax\": \"docker/dockerfile:1\"}}' {UNREAD}",
+            f'c/Dockerfile:1: live line \'{{"syntax": "docker/dockerfile:1"}}\' {UNREAD}',
             f"d/Dockerfile:2: live line 'FETCH alpine:3' {UNREAD}",
         ),
         4,
@@ -632,18 +620,7 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
     ),
     (
         "a quoted scalar left open fails, and its continuation lines cannot fake a block scalar",
-        {
-            "ci.yml": (
-                "jobs:\n"
-                "  a:\n"
-                "    env:\n"
-                '      X: "q\n'
-                " k: |\n"
-                '"\n'
-                "    container:\n"
-                "      node:22\n"
-            )
-        },
+        {"ci.yml": ('jobs:\n  a:\n    env:\n      X: "q\n k: |\n"\n    container:\n      node:22\n')},
         NS,
         (f"ci.yml:4: live line 'X: \"q' {UNREAD}", f"ci.yml:8: live line 'node:22' {UNREAD}"),
         2,
@@ -657,16 +634,7 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
     ),
     (
         "a quoted scalar's continuation lines cannot close services:",
-        {
-            "compose.yaml": (
-                "services:\n"
-                "  web:\n"
-                "    environment:\n"
-                '      X: "a\n'
-                'x: "\n'
-                "  db: postgres:18\n"
-            )
-        },
+        {"compose.yaml": ('services:\n  web:\n    environment:\n      X: "a\nx: "\n  db: postgres:18\n')},
         NS,
         (f"compose.yaml:4: live line 'X: \"a' {UNREAD}", f"compose.yaml:6: image reference 'postgres:18' {UNPINNED}"),
         2,

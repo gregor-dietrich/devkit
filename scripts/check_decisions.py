@@ -274,7 +274,8 @@ def census(entries: list[Entry]) -> str:
     active = [entry for entry in guarded if not entry.retired]
     by_class = ", ".join(f"{sum(e.guard_class == name for e in active)} {name}" for name in GUARD_CLASSES)
     return (
-        f"decisions log: {len(entries)} {'entry' if len(entries) == 1 else 'entries'}; premise guards: {len(active)} active ({by_class}), "
+        f"decisions log: {len(entries)} {'entry' if len(entries) == 1 else 'entries'}; "
+        f"premise guards: {len(active)} active ({by_class}), "
         f"{len(guarded) - len(active)} retired"
     )
 

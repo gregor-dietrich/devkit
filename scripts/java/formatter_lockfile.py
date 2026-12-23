@@ -26,9 +26,7 @@ from pathlib import Path
 
 NS = "{http://maven.apache.org/POM/4.0.0}"
 PROPERTY = "eclipse-formatter.version"
-LIB_JAR = re.compile(
-    r"com/diffplug/spotless/spotless-lib-extra/([^/\s]+)/spotless-lib-extra-\1\.jar"
-)
+LIB_JAR = re.compile(r"com/diffplug/spotless/spotless-lib-extra/([^/\s]+)/spotless-lib-extra-\1\.jar")
 
 
 def check(pom: Path, repo: Path, checksums: Path) -> list[str]:
@@ -88,8 +86,7 @@ def check(pom: Path, repo: Path, checksums: Path) -> list[str]:
         path = f"{group.replace('.', '/')}/{artifact}/{ver}/{artifact}-{ver}.jar"
         if path not in listed:
             errors.append(
-                f"{checksums} does not list {path}: make maven-checksums has not recorded "
-                f"{PROPERTY} {version}"
+                f"{checksums} does not list {path}: make maven-checksums has not recorded {PROPERTY} {version}"
             )
     return errors
 

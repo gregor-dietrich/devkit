@@ -1,11 +1,13 @@
 # The test jobs call tests/run.sh, the entrypoint that also runs locally; the
 # lint-repo jobs run make lint-repo on devkit's own tree, once with the working
-# tree's gates and once with the previous release's, which devkit.toml pins.
+# tree's gates and once with the previous release's, which devkit.toml pins
+# (lint-python runs the working tree's in both).
 # Actions are pinned by commit SHA; the comment names the tag it resolved from.
 # The lint-repo, java and python jobs download gitleaks for lint-secrets,
-# verifying the linux_x64 pin; the java job's first make target downloads the
-# Maven scripts/lib/pinned_maven.sh pins, verified the same way, and its make
-# audit downloads osv-scanner, also verified, and the OSV database. The audit job
+# verifying the linux_x64 pin, and the lint-repo and shell jobs ruff for
+# lint-python; the java job's first make target downloads the Maven
+# scripts/lib/pinned_maven.sh pins, and its make audit osv-scanner, all
+# verified the same way, and the OSV database, which has no pin. The audit job
 # runs make audit on every change, so a required ci check covers it: a new
 # advisory against a closure fails every pull request until a bump or an
 # audit-ignore entry lands (#58). The shell job's floor part bootstraps the
@@ -57,7 +59,7 @@ jobs:
           fetch-depth: 0 # lint-secrets scans the full history; a shallow clone fails it
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22" # the newest 22.x, at or above markdown/package.json's engines.node
+          node-version: "22" # the newest 22.x, at or above engines.node in the package.json of markdown/ and tests/pyright/
           check-latest: true # not an older 22.x the runner has cached
       - run: .gitea/apt_install.sh make
       # devkit.toml pins devkit's SSH URL, and the forge requires sign-in for every read. CI has
@@ -103,7 +105,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22" # the newest 22.x, at or above engines.node in the package.json of markdown/, jscpd/ and tests/pnpm-yaml/
+          node-version: "22" # the newest 22.x, at or above engines.node in the package.json of markdown/, jscpd/, tests/pnpm-yaml/ and tests/pyright/
           check-latest: true # not an older 22.x the runner has cached
       - run: .gitea/apt_install.sh make shellcheck procps python3-venv # make: hooks_test; procps: pgrep, pkill, ps for kill_test and tests/run.sh; python3-venv: the floor part's uv bootstrap
       - run: tests/run.sh shell floor

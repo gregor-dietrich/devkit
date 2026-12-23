@@ -33,8 +33,10 @@ EFFECTS = {
     "NullAway": "NullAway honours an annotation of that name",
     "JaCoCo": "JaCoCo leaves that code out of the coverage check",
 }
-FIX = ("To fix: remove the annotation, or use a repeated one only once; suppress a single SpotBugs finding with "
-       "SpotBugs' own @SuppressFBWarnings and its bug type (.devkit/docs/contract.md, \"Tool-named annotations\").")
+FIX = (
+    "To fix: remove the annotation, or use a repeated one only once; suppress a single SpotBugs finding with "
+    'SpotBugs\' own @SuppressFBWarnings and its bug type (.devkit/docs/contract.md, "Tool-named annotations").'
+)
 
 
 def error_line(line: str) -> str:
@@ -43,9 +45,13 @@ def error_line(line: str) -> str:
     if len(fields) != 4 or fields[0] not in EFFECTS or not fields[1] or not fields[2]:
         raise Failure(f"{PROGRAM_NAME} printed a line that is not a finding: {line!r}")
     tool, place, annotation, repeated = map(java_program.printable, fields)
-    what = (f"{annotation}, the container javac writes for the repeated @{repeated}" if repeated
-            else f"{annotation}, whose value is not an array, so that it names no bug type"
-            if annotation.endswith("SuppressFBWarnings") else annotation)
+    what = (
+        f"{annotation}, the container javac writes for the repeated @{repeated}"
+        if repeated
+        else f"{annotation}, whose value is not an array, so that it names no bug type"
+        if annotation.endswith("SuppressFBWarnings")
+        else annotation
+    )
     return f"ERROR: {place} carries {what}: {EFFECTS[tool]}"
 
 
@@ -56,8 +62,13 @@ def find(java: str, modules: list[str]) -> list[str]:
 
 def main() -> None:
     java_program.run_check(
-        "tool_named_annotations.py", check="the tool-named annotations check", what="tool-named annotations",
-        not_this=("module-info",), find=find, fix=FIX, verdict="none",
+        "tool_named_annotations.py",
+        check="the tool-named annotations check",
+        what="tool-named annotations",
+        not_this=("module-info",),
+        find=find,
+        fix=FIX,
+        verdict="none",
     )
 
 

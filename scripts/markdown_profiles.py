@@ -55,7 +55,8 @@ def load_profiles(toml_path: Path) -> dict[str, str]:
             ):
                 hint = "; quote a subtree that holds a dot" if isinstance(path, dict) else ""
                 raise ValueError(
-                    f"{name}: [markdown.profiles] {what} {path!r} is not a relative, normalized path inside the project{hint}"
+                    f"{name}: [markdown.profiles] {what} {path!r} is not a relative, normalized path"
+                    f" inside the project{hint}"
                 )
         if not (config.endswith(".jsonc") and (toml_path.parent / config).is_file()):
             raise ValueError(f"{name}: [markdown.profiles] config {config!r} is not a .jsonc file in the project")
@@ -72,7 +73,10 @@ def group_files(default: str, files: list[str], profiles: dict[str, str]) -> lis
         held[max(subtrees, key=len, default=None)].append(file)
     for subtree, group in held.items():
         if subtree and not group:
-            raise ValueError(f"devkit.toml: [markdown.profiles] subtree {subtree!r} holds no Markdown file lint-md checks (symlinks and deleted files are skipped)")
+            raise ValueError(
+                f"devkit.toml: [markdown.profiles] subtree {subtree!r} holds no Markdown file lint-md checks"
+                " (symlinks and deleted files are skipped)"
+            )
     return [(profiles[subtree] if subtree else default, group) for subtree, group in held.items() if group]
 
 

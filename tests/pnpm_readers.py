@@ -192,7 +192,8 @@ VALS = [
     "$a", "npm:e@6", "link:../x", "'catalog:'", "^6", "6.6.6-rc.1", "1.0.0-rc.1", "'1.0.0-rc.1'", "1.0.0+b",
     "1.0.0-rc.1+b.2", "2.0.0-0",
 ]  # fmt: skip
-CHARS = list(" \t#'\"{}[]:,-?&*!|>%@`\\\n\r<.()") + [
+CHARS = [
+    *" \t#'\"{}[]:,-?&*!|>%@`\\\n\r<.()",
     "\n ", "\n  ", ": ", " #", "\u2028", "\x85", "\u00a0", "\ufeff", "---\n", "...\n", "\n---\n",
 ]  # fmt: skip
 # Spaces that JavaScript trims from a name and the readers do not, and versions with a prerelease or build suffix.
@@ -200,8 +201,17 @@ SPACES = ["\u00a0", "\u2003", "\u3000", "\u2028", "\x85", "\ufeff", "\u1680", "\
 EXACTS = ["1.0.0-rc.1", "'1.0.0-rc.1'", "1.0.0+b", "2.0.0-0", "1.0.0-rc.1+b.2", "6.6.6-x", '"1.0.0+b"']
 # Versions with a peer suffix of the shapes pnpm cuts at, and of those it does not.
 SUFFIXED = [
-    "6.6.6())(", "6.6.6)(", "6.6.6((x)", "6.6.6(x))", "6.6.6(x)y", "6.6.6(x)(y)", "6.6.6(x(y))", "1.0.0(patch_hash=h)",
-    "1.0.0(patch_hash=h)(p@1.0.0)", "1.0.0(p@1.0.0)(patch_hash=h)", "1.0.0(patch_hash=h)x(p@1.0.0)",
+    "6.6.6())(",
+    "6.6.6)(",
+    "6.6.6((x)",
+    "6.6.6(x))",
+    "6.6.6(x)y",
+    "6.6.6(x)(y)",
+    "6.6.6(x(y))",
+    "1.0.0(patch_hash=h)",
+    "1.0.0(patch_hash=h)(p@1.0.0)",
+    "1.0.0(p@1.0.0)(patch_hash=h)",
+    "1.0.0(patch_hash=h)x(p@1.0.0)",
 ]
 # A line a carriage return starts after a comment: a YAML parser reads it as a line, the readers as the comment.
 AFTER_CR = ["a: 6.6.6", "b: 6.6.6", "version: 6.6.6", "dependencies:", "- a", "x: 1", "  specifier: 1.0.0"]
@@ -263,7 +273,7 @@ def load_reader(path: Path) -> Any:
     sys.dont_write_bytecode = True
     try:
         spec.loader.exec_module(module)
-    except Exception as error:  # noqa: BLE001 - whatever the file does at import is the file's failure
+    except Exception as error:  # whatever the file does at import is the file's failure
         fail(f"{path} does not load: {error!r}")
     finally:
         sys.dont_write_bytecode = dont_write
@@ -433,7 +443,7 @@ def judge(reader: Any, name: str, text: str, answer: Any) -> tuple[bool, list[st
         result = (reader.read_pnpm_lock if kind == "lockfile" else reader.read_workspace_overrides)(Memory(text))
     except ValueError:
         return False, []
-    except Exception as error:  # noqa: BLE001 - a crash is the reader failing open or closed by accident
+    except Exception as error:  # a crash is the reader failing open or closed by accident
         return True, [f"the reader raised {error!r}"]
     findings = [f"pnpm sees the {where} {what!r}, which the reader must refuse" for where, what in answer["refused"]]
     if kind == "lockfile":  # (what the findings call it, recorded, judged, pnpm's facts)
@@ -479,7 +489,7 @@ def main(argv: list[str]) -> int:
     answers = ask_pnpm(args.parser, cases)
     stats = {kind: {"generated": 0, "parsed": 0, "accepted": 0} for kind in FLOOR}
     found: dict[str, tuple[int, str, list[str], str]] = {}
-    for index, ((name, text), answer) in enumerate(zip(cases, answers)):
+    for index, ((name, text), answer) in enumerate(zip(cases, answers, strict=True)):
         accepted, findings = judge(reader, name, text, answer)
         if index < len(BASES) and not accepted:
             fail(f"the base {name} is not accepted by both sides", 1)

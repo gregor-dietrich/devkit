@@ -67,18 +67,20 @@ def packages(lock: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def below_floor(version: str, match: re.Match[str], floor: tuple[int, ...]) -> bool:
-    """Whether a VERSION, matched, is older than FLOOR: a pre-release of the floor is, a post-release or local one is not."""
+def below_floor(match: re.Match[str], floor: tuple[int, ...]) -> bool:
+    """Whether a matched VERSION is older than FLOOR: a pre-release of the floor is, a post-release or local one is
+    not."""
     if int(match[1] or 0) > 0:  # any epoch outranks the floor's (PEP 440)
         return False
     numbers = tuple(int(number) for number in match[2].split("."))
     width = max(len(numbers), len(floor))
     padded, minimum = (n + (0,) * (width - len(n)) for n in (numbers, floor))
-    return padded < minimum or (padded == minimum and PRERELEASE.match(version, match.end(2)) is not None)
+    return padded < minimum or (padded == minimum and PRERELEASE.match(match.string, match.end(2)) is not None)
 
 
 def uv_package(lock: dict[str, Any]) -> dict[str, Any]:
-    """The one [[package]] entry named uv, with a version safe to use as a path and pin, and at least devkit's minimum."""
+    """The one [[package]] entry named uv, with a version safe to use as a path and pin, and at least devkit's
+    minimum."""
     found = [package for package in packages(lock) if package.get("name") == "uv"]
     if not found:
         raise Failure(f"uv.lock pins no uv package; {RELOCK}.")
@@ -89,7 +91,7 @@ def uv_package(lock: dict[str, Any]) -> dict[str, Any]:
     match = VERSION.fullmatch(version) if isinstance(version, str) else None
     if not match:
         raise Failure(f"uv.lock's uv package has no usable version ({version!r}); {RELOCK}.")
-    if below_floor(version, match, UV_FLOOR):
+    if below_floor(match, UV_FLOOR):
         floor = ".".join(map(str, UV_FLOOR))
         raise Failure(
             f"uv.lock pins uv {version}, below devkit's minimum {floor}; require uv>={floor} in the dev group, "
@@ -99,7 +101,8 @@ def uv_package(lock: dict[str, Any]) -> dict[str, Any]:
 
 
 def certifi_versions() -> list[str]:
-    """Every version of the [[package]] entries named certifi, in lock order, each at least CERTIFI_FLOOR; a fork pins several."""
+    """Every version of the [[package]] entries named certifi, in lock order, each at least CERTIFI_FLOOR; a fork pins
+    several."""
     versions = []
     below = []
     for package in packages(load("uv.lock")):
@@ -108,16 +111,19 @@ def certifi_versions() -> list[str]:
         version = package.get("version")
         match = VERSION.fullmatch(version) if isinstance(version, str) else None
         if not match:
-            raise Failure(f"uv.lock's certifi package has no usable version ({version!r}); relock it with uv lock --upgrade-package certifi.")
+            raise Failure(
+                f"uv.lock's certifi package has no usable version ({version!r});"
+                " relock it with uv lock --upgrade-package certifi."
+            )
         versions.append(version)
-        if below_floor(version, match, CERTIFI_FLOOR):
+        if below_floor(match, CERTIFI_FLOOR):
             below.append(version)
     if below:
         floor = ".".join(map(str, CERTIFI_FLOOR))
         raise Failure(
-            f"uv.lock pins certifi ({', '.join(below)}) below devkit's minimum {floor}: make audit's pip-audit trusts the "
-            "locked certifi's CA bundle, and older ones carry the compromised emSign ECC Root CA - G3; lift any certifi "
-            f"constraint below {floor}, then uv lock --upgrade-package certifi and make install."
+            f"uv.lock pins certifi ({', '.join(below)}) below devkit's minimum {floor}: make audit's "
+            "pip-audit trusts the locked certifi's CA bundle, and older ones carry the compromised emSign ECC Root CA "
+            f"- G3; lift any certifi constraint below {floor}, then uv lock --upgrade-package certifi and make install."
         )
     return versions
 
@@ -165,7 +171,9 @@ def members() -> list[str]:
     found: set[str] = set()
     for name in names:
         if name not in by_name:
-            raise Failure(f"uv.lock lists workspace member {name} but no package entry for it; regenerate it with uv lock.")
+            raise Failure(
+                f"uv.lock lists workspace member {name} but no package entry for it; regenerate it with uv lock."
+            )
         found.update(by_name[name])
     # A single project is no workspace member: its own package is the one at ".".
     if any("." in paths for paths in by_name.values()):
@@ -186,7 +194,8 @@ def vulture_paths() -> list[str]:
     paths = vulture.get("paths") if isinstance(vulture, dict) else None
     if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
         raise Failure(
-            'pyproject.toml sets no [tool.vulture] paths; list the directories vulture scans, e.g. paths = ["src", "tests"].'
+            "pyproject.toml sets no [tool.vulture] paths;"
+            ' list the directories vulture scans, e.g. paths = ["src", "tests"].'
         )
     return paths
 

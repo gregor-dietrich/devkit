@@ -1,0 +1,31 @@
+# Lints and formats devkit's own Python (README, "Gating devkit itself"). No
+# consumer uses this file: a project's ruff reads the project's own settings.
+target-version = "py311" # the floor scripts/lib/python.sh checks
+line-length = 120
+# fixtures: consumer projects with a style of their own. controls: the input of
+# jscpd's detector control, whose clones must stay as they are. *.md: ruff would
+# format the Python in code blocks.
+extend-exclude = ["tests/fixtures", "jscpd/controls", "*.md"]
+
+[lint]
+# preview admits PLW1514 (open() without encoding), explicit-preview-rules keeps
+# every other preview rule out. Not at the top level, where it would also switch
+# on the formatter's unstable style.
+preview = true
+explicit-preview-rules = true
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "S", "PLW1514", "G", "LOG", "TID252"]
+ignore = [
+  # XML from the network is refused with a DOCTYPE (version_check.py), so it can
+  # declare no entity; the rest is the project's own files, and jars whose hash
+  # was checked.
+  "S314",
+  # Flags every subprocess call that takes a variable. Each one passes a list; S602,
+  # S604 and S605, which find a shell, stay on.
+  "S603",
+  # git, node and javap are meant to come from PATH.
+  "S607",
+]
+
+[lint.per-file-ignores]
+# S311: the random input is seeded, so that a run can be repeated.
+"tests/**" = ["S101", "S311"]
