@@ -3,9 +3,10 @@
 # tree's gates and once with the previous release's, which devkit.toml pins.
 # Actions are pinned by commit SHA; the comment names the tag it resolved from.
 # The lint-repo, java and python jobs download gitleaks for lint-secrets,
-# verifying the linux_x64 pin; the java job's first make target downloads the
-# Maven scripts/lib/pinned_maven.sh pins, verified the same way, and its make
-# audit downloads osv-scanner, also verified, and the OSV database. The audit job
+# verifying the linux_x64 pin, and the lint-repo and shell jobs ruff for
+# lint-python; the java job's first make target downloads the Maven
+# scripts/lib/pinned_maven.sh pins, and its make audit osv-scanner, all
+# verified the same way, and the OSV database. The audit job
 # runs make audit on every change, so a required ci check covers it: a new
 # advisory against a closure fails every pull request until a bump or an
 # audit-ignore entry lands (#58). The shell job's floor part bootstraps the

@@ -183,6 +183,14 @@ breaks a gate script does not pass on that gate alone; `devkitw`, the
 runs `make lint-repo` both ways. `make gate` records HEAD whichever way it
 ran, and `pre-push` then skips either.
 
+Here `make lint-repo` also runs `make lint-python`, which no consumer has:
+ruff's checks and its formatter over devkit's own Python, with the settings in
+`ruff.toml`. It runs the working tree's script whichever `GATES` is set, and
+downloads the pinned ruff on first use. The Python embedded in shell scripts is
+not covered, nor are the fixtures, which are consumer projects with a style of
+their own. `.git-blame-ignore-revs` lists the commit that first formatted the
+tree; `make hooks` has `git blame` skip it.
+
 `make check` applies to `GATES=release` only, since it requires `.devkit`
 to resolve to the pin, so run on its own (or with `check-devkit`) it
 defaults to that mode; run it once per clone, which also quiets the hooks'
@@ -260,9 +268,10 @@ likelier to be caught and withdrawn before it ships: a plugin or tool version in
 `jackson3.version` in `java/vaadin/pom.xml`, maven-help-plugin and
 maven-dependency-plugin in `scripts/java/check_frontend_deps.py`, the Maven
 `scripts/lib/pinned_maven.sh` pins, gitleaks in `scripts/secrets.sh`,
-osv-scanner in `scripts/java/osv.sh`, a closure in `markdown/`, `jscpd/` or
-`tests/pnpm-yaml/`, an action's commit in `.gitea/workflows/`, and a fixture's
-`junit.version`, `assertj.version` or `uv.lock` in `tests/fixtures/`.
+osv-scanner in `scripts/java/osv.sh`, ruff in `scripts/lint_python.sh`, a
+closure in `markdown/`, `jscpd/` or `tests/pnpm-yaml/`, an action's commit in
+`.gitea/workflows/`, and a fixture's `junit.version`, `assertj.version` or
+`uv.lock` in `tests/fixtures/`.
 A release staged and voted on before it reaches Maven Central, as Apache's are,
 is published when it reaches Central, not when its files were uploaded for the
 vote or when the vote passed: Central's `maven-metadata.xml` `lastUpdated` gives

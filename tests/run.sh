@@ -49,6 +49,7 @@
 #          tests/fetch_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
+#          tests/lint_python_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
 #          tests/python_audit_judge_test.sh,
 #          tests/java_clean_test.sh, tests/java_audit_test.sh,
@@ -145,8 +146,10 @@
 #          markdown/package.json, jscpd/package.json and
 #          tests/pnpm-yaml/package.json) with npm, which installs
 #          markdownlint-cli, jscpd and @zkochan/js-yaml from the npm
-#          registry on first use. zsh is optional: with it,
-#          tests/release_snippet_test.sh runs its cases under zsh as well.
+#          registry on first use; tests/lint_python_test.sh downloads ruff
+#          from github.com into the tools cache where it is missing. zsh is
+#          optional: with it, tests/release_snippet_test.sh runs its cases under
+#          zsh as well.
 #   floor  install the uv the python-uv-single fixture's uv.lock pins (the
 #          python part's copy, when it ran first), have it create venvs of
 #          CPython 3.11 (the helpers' floor) and 3.15 (newest_python, the
@@ -984,6 +987,7 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "coverage tests" "$root/tests/coverage_test.sh"
   check "version_check tests" "$root/tests/version_check_test.sh"
   check "python invocations tests" "$root/tests/python_invocations_test.sh"
+  check "lint_python tests" "$root/tests/lint_python_test.sh"
   check "python clean tests" "$root/tests/python_clean_test.sh"
   check "python audit tests" "$root/tests/python_audit_test.sh"
   check "python audit judge tests" "$root/tests/python_audit_judge_test.sh"
