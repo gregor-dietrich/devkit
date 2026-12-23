@@ -451,7 +451,7 @@ public final class UnusedMethods implements AutoCloseable {
     // by printed name: two methods that differ in the return type only share one
     final var unreached = candidates.stream().filter(r -> !reached.contains(r)).collect(Collectors.groupingBy(
         r -> ClassFiles.format(r.owner(), r.name(), r.desc()), TreeMap::new, Collectors.toList()));
-    // A reached method calls no unreached one, so the searches from the accepted methods can leave them out.
+    // A reached method calls no unreached one, so the searches below do without the reached ones' calls.
     edges.keySet().removeAll(reached);
     final var kept = new TreeMap<>(unreached);
     kept.keySet().retainAll(accepted);

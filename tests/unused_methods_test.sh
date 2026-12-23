@@ -258,6 +258,9 @@ config '[devkit]'
 STUB_OUT=$'stale p.A#f\x1b()\nunneeded p.A#g\x1b()\n' expect "a non-printable character in an entry's method is printed escaped" 1 "${run[@]}" -- \
   'not an unused method: p.A#f\x1b()' 'reaches it: p.A#g\x1b()'
 raw_free "the output on the entries holds no raw escape" $'\x1b'
+STUB_OUT="com.example.Zed#z()\ncom.example.Alpha#a()\n" expect "findings keep the finder's order" 1 "${run[@]}" -- \
+  "ERROR: no production code reaches com.example.Zed#z()
+ERROR: no production code reaches com.example.Alpha#a()"
 # shellcheck disable=SC2016 # a nested class's $ is literal
 nested='com.example.Outer$Inner#run()' arrays='com.example.A#f(java.lang.String[],int[][])'
 config "$(accept "$nested")" "$(accept "$arrays")" "$(accept "$other")"
