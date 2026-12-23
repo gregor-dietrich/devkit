@@ -698,7 +698,8 @@ include .devkit/make/python-uv.mk
     naming another repository has that repository's index and excludes
     decide, so a file git tracks here can be read. The check leaves the
     variable alone, because a checkout found only through it would otherwise
-    read as no repository.
+    read as no repository. Under a `GIT_WORK_TREE` that does not hold the
+    directory it fails without reading the file.
   - It drops every CR from the file and runs the rest as shell code, so
     `export`, quotes and comments behave as in a shell script. Where a script
     under `set -euo pipefail` would end, or the file itself exits, the target
@@ -790,6 +791,12 @@ ignored), fails when git cannot list them, and passes when none match.
 `lint-devkitw` reads `devkitw` and `lint-decisions` reads
 `docs/decisions.md` directly; `lint-secrets` reads git's history and
 changes instead.
+
+These gates, a uv project's `make lint` and `make hooks` ask git without an
+inherited `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` (`lint-secrets` keeps
+one index, see below). git sets them for its hooks, and in a hook of another
+repository they would make it answer for that one. A repository git finds only
+through them therefore counts as none.
 
 - `lint-devkitw` passes when the project's `devkitw` is byte-identical to
   `$DEVKIT/devkitw`, or its `# devkitw revision` line names a greater
@@ -938,8 +945,9 @@ changes instead.
     commit it. gitleaks, git and whatever git starts run with `LC_ALL=C`, as
     gitleaks knows git's warnings in English only.
   - It stops with one `ERROR` line, before any scan, when `$PROJECT_ROOT`
-    is not a git work tree, on a shallow clone, on a platform devkit pins
-    no gitleaks build for (Linux and macOS, x86-64 and arm64 are pinned),
+    is not a git work tree, while a file in it has an unresolved conflict
+    (below), on a shallow clone, on a platform devkit pins no gitleaks build
+    for (Linux and macOS, x86-64 and arm64 are pinned),
     when the download fails, when its sha256 differs from the pin and when
     `git rev-parse` cannot tell whether there is a commit. Before the first
     commit it skips the history scan, and so it does on a damaged branch ref,
@@ -960,6 +968,12 @@ changes instead.
     repository or worktree does not lead the scans there. The index `git commit
     -a` or `git commit <path>` hands a project's own hook is read; devkit's
     `pre-commit` drops it.
+  - Of a file changed on both sides of a merge, rebase, cherry-pick or revert,
+    `git diff` shows gitleaks nothing until the conflict is resolved and the
+    file added, so the gate fails until then and names the files. devkit's
+    `pre-commit` therefore refuses a `git commit -a` that would conclude the
+    conflict (`git add` the files first), and `pre-push` a push from such a
+    tree.
   - It needs curl (7.52 or later, which added `--retry-connrefused`), tar,
     `sha256sum` or `shasum`, and git 2.36 or later for the history scan; a
     failed download is retried up to three times, none decided later than 300

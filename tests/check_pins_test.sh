@@ -487,6 +487,27 @@ project .gitea/workflows/ci.yml "jobs:" "  a:" "    services:" "      db:" "    
 put devkit.toml '[pins]' 'first-party = ["acme"]'
 expect "a workflow's services are not compose services" 0 "1 workflow,"
 
+# Run from a hook of another repository, pins.sh still reads this one: a tracked workflow that .gitignore names.
+git init -q -b main "$work/other"
+: >"$work/other/other.txt"
+git -C "$work/other" add -A
+git -C "$work/other" commit -q -m other
+step "- uses: actions/checkout@v4"
+put .gitignore ".gitea/workflows/ci.yml"
+for names in "GIT_DIR" "GIT_DIR and GIT_WORK_TREE"; do
+  foreign=("GIT_DIR=$work/other/.git")
+  [[ $names == GIT_DIR ]] || foreign+=("GIT_WORK_TREE=$work/other")
+  rc=0
+  out=$(env "${foreign[@]}" PROJECT_ROOT="$repo" DEVKIT="$root" "$root/scripts/pins.sh" 2>&1) || rc=$?
+  if [[ $rc == 1 && $out == *"ci.yml:4: "*"actions/checkout@v4"* ]]; then
+    echo "PASS an unpinned action fails under a foreign $names"
+  else
+    echo "FAIL an unpinned action fails under a foreign $names: exit $rc, output:"
+    printf '%s\n' "$out"
+    fails=$((fails + 1))
+  fi
+done
+
 # The table of reference shapes, over the pure check.
 PYTHONPATH=$root/scripts python3 "$root/tests/check_pins_corpus.py" || fails=$((fails + 1))
 

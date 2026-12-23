@@ -22,8 +22,13 @@ check_env_build() {
         echo "ERROR: git cannot say whether it ignores .env.build, which holds the NVD API key (${why%%$'\n'*}); set NVD_API_KEY in the environment instead." >&2
         exit 1
     }
-    # false: inside a .git directory or a bare repository, with no work tree to commit the file from.
-    [[ $inside != false ]] || return 0
+    # false: inside a .git directory or a bare repository, with no work tree to commit the file from; or GIT_WORK_TREE
+    # leads git to another work tree, which says nothing about this one.
+    if [[ $inside == false ]]; then
+        [[ -n ${GIT_WORK_TREE+set} ]] || return 0
+        echo "ERROR: GIT_WORK_TREE is set and names a work tree that does not hold this directory, so git cannot say whether it ignores .env.build, which holds the NVD API key; unset it, or set NVD_API_KEY in the environment instead." >&2
+        exit 1
+    fi
     if git ls-files --error-unmatch -- .env.build >/dev/null 2>&1; then
         echo "ERROR: git tracks .env.build, which holds the NVD API key; run git rm --cached .env.build, add .env.build to .gitignore, and treat the key as exposed: request a new one." >&2
         exit 1

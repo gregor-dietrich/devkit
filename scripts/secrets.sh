@@ -21,6 +21,7 @@
 # scans read changes as `git diff` shows them, so a path git treats as binary,
 # or one a textconv driver rewrites, is read only once committed, by the history
 # scan.
+# A tree with unresolved conflicts fails before any scan.
 # Never `gitleaks dir`: it reads ignored files too, such as a local env file
 # holding a real key, build output and installed dependencies.
 #
@@ -67,6 +68,13 @@ unset GIT_DIR GIT_WORK_TREE GIT_CONFIG_PARAMETERS
 # what is staged here.
 [[ ${GIT_INDEX_FILE-} == /* && ${GIT_INDEX_FILE%/*} -ef $(git rev-parse --absolute-git-dir) && -f $GIT_INDEX_FILE ]] ||
   unset GIT_INDEX_FILE
+# For a file changed on both sides of a conflict, git diff prints a combined
+# diff, in which gitleaks finds nothing.
+unmerged=$(git -c core.quotePath=true ls-files --unmerged | cut -f2- | LC_ALL=C sort -u) ||
+  die "git cannot list the files with conflicts"
+[[ -z $unmerged ]] ||
+  die "unresolved conflicts in ${unmerged//$'\n'/, }; the scans do not read such a file." \
+    "Resolve them and git add the files (before git commit -a, too)"
 # A shallow clone holds a fraction of the history, and gitleaks passes it.
 [[ $(git rev-parse --is-shallow-repository) == false ]] ||
   die "shallow clone; lint-secrets scans the full history:" \

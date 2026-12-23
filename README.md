@@ -732,6 +732,18 @@ markdownlint's stern mode. With the bump:
   itself: an `MD013` entry of its own replaces devkit's whole entry, so it keeps
   working as written.
 
+`make lint-secrets`, and with it `make lint` and the git hooks, now fails while
+a file has an unresolved merge conflict: a secret typed into the resolution went
+unseen. A `git commit -a` that concludes the conflict is refused too: `git add`
+the files first.
+
+`lint-pins`, `lint-md`, `lint-decisions`, a uv project's `make lint` and
+`make hooks` now ignore an inherited `GIT_DIR`, `GIT_WORK_TREE` and
+`GIT_INDEX_FILE`, which could make them check another repository and pass. They
+need a checkout with a `.git` of its own: one git finds only through these
+variables counts as none. `make audit` (Java) refuses `.env.build` while
+`GIT_WORK_TREE` names a work tree that does not hold the project.
+
 A Maven build that passed with a `PMD processing error` or `Failure executing
 PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set
 `<skipPmdError>true</skipPmdError>` in that module's own maven-pmd-plugin

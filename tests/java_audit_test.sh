@@ -296,6 +296,16 @@ run_audit plain
 check "no git work tree: exits 0" exited 0
 check "no git work tree: Maven sees the key from the file" log_has key=from-file
 
+# 6b: git's variables lead to another repository, whose work tree does not hold the project (git answers that this is no
+# work tree), so nothing says whether the project tracks the file
+new_project elsewhere git
+echo 'NVD_API_KEY=from-file' >"$work/elsewhere/.env.build"
+git -C "$work/elsewhere" add .env.build
+git init -q "$work/other"
+run_audit elsewhere GIT_DIR="$work/other/.git" GIT_WORK_TREE="$work/other"
+check "GIT_WORK_TREE names another work tree: refused, Maven not run" refused_saying \
+  "ERROR: GIT_WORK_TREE is set and names a work tree that does not hold this directory, so git cannot say whether it ignores .env.build, which holds the NVD API key; unset it, or set NVD_API_KEY in the environment instead."
+
 # 7: CRLF file with a blank line, a comment and export
 new_project crlf git
 printf '\r\n# the key\r\nexport NVD_API_KEY=%s\r\n' "'from-crlf'" >"$work/crlf/.env.build"

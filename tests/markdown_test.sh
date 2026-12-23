@@ -235,6 +235,18 @@ PATH=${PATH#*:}; exec sort "$@"'
 expect "a failing sort of the file list fails" 2 -- ""
 rm "$STUBS/sort"
 
+# Run from a hook of another repository, a tracked file that .gitignore names is still checked.
+git init -q -b main "$work/other"
+: >"$work/other/other.txt"
+git -C "$work/other" add -A
+git -C "$work/other" commit -q -m other
+project README.md ignored.md
+printf 'ignored.md\n' >"$proj/.gitignore"
+GIT_DIR=$work/other/.git expect "a foreign GIT_DIR still checks the project's files" 0 -- \
+  "lint-md: 2 Markdown files checked."
+GIT_DIR=$work/other/.git GIT_WORK_TREE=$work/other expect "a foreign GIT_DIR and GIT_WORK_TREE do too" 0 -- \
+  "lint-md: 2 Markdown files checked."
+
 # Profiles.
 project README.md .claude/a.md .claude/sub/b.md .agents/c.md docs/d.md docs/agents/e.md
 printf '{}\n' >"$proj/.markdownlint.jsonc"

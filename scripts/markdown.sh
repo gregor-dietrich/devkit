@@ -21,6 +21,8 @@ die() {
     exit 1
 }
 
+# Inherited, as in a git hook, these make git answer for another repository (scripts/java/clean.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 cd "$PROJECT_ROOT"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

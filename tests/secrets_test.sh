@@ -264,6 +264,37 @@ case_commit_index() { # the temporary index git commit -a hands its hook, by the
   rm -f "$proj/.git/index.lock"
   return $ok
 }
+conflicted() { # conflicted DIR [gone]: a project whose merge left a conflict in file (changed on both sides, or gone from the merged one)
+  project "$1"
+  git -C "$1" switch -q -c side
+  if [[ ${2-} == gone ]]; then git -C "$1" rm -q file; else echo side >"$1/file"; fi
+  git -C "$1" commit -q -am side
+  git -C "$1" switch -q main
+  echo main >"$1/file"
+  git -C "$1" commit -q -am main
+  ! git -C "$1" merge -q side >/dev/null 2>&1 && [[ -n $(git -C "$1" ls-files --unmerged) ]]
+}
+case_conflict() { # a conflicted tree fails before any scan, naming each file once
+  local kind
+  for kind in both gone; do
+    conflicted "$work/conflict" "$kind" && run "$work/conflict" && one_error "unresolved conflicts in file; " &&
+      ! logged curl && ! logged gitleaks || return 1
+  done
+  # Below the top level the scans read the project's own files, so a conflict elsewhere does not count.
+  mkdir "$work/conflict/sub" && run "$work/conflict/sub" && [[ $rc == 0 && -z $err ]] && scanned "${scans[@]}"
+}
+case_conflict_commit() { # git commit -a after a conflict: the index it hands a project's own hook holds the file as resolved
+  conflicted "$work/conflict" || return 1
+  cp "$work/conflict/.git/index" "$work/index"
+  GIT_INDEX_FILE=$work/index git -C "$work/conflict" add file
+  mv "$work/index" "$work/conflict/.git/index.lock"
+  GIT_INDEX_FILE=$work/conflict/.git/index.lock run "$work/conflict"
+  [[ $rc == 0 && -z $err ]] && scanned "${scans[@]}"
+}
+case_conflict_unknown() { # a git that cannot list the conflicts is no tree without one
+  FAKE_GIT_ON="-c core.quotePath=true ls-files" FAKE_GIT_DO=128 PATH=$work/badgit:$PATH run
+  one_error "git cannot list the files with conflicts" && ! logged gitleaks
+}
 case_scan_fails() { # the other two still run, and the gate fails at the end
   local scan
   for scan in "${scans[@]#git . }"; do
@@ -384,6 +415,9 @@ t "7b a git error gitleaks exits 0 on fails that scan" case_git_error
 t "7c git config overrides reach gitleaks' git, after the caller's" case_git_config
 t "7ca an inherited GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE does not lead the scans elsewhere" case_git_pointers
 t "7cb the index that git commit hands its hook is the one read" case_commit_index
+t "7cc a file with an unresolved conflict fails before any scan" case_conflict
+t "7cd the index git commit -a prepares after a conflict passes" case_conflict_commit
+t "7ce a git that cannot list the conflicts fails" case_conflict_unknown
 t "7d a git killed by a signal fails that scan" case_git_killed
 t "7e a git failing without a word fails that scan" case_git_silent
 t "7f a gitleaks that runs no git fails every scan" case_no_git
