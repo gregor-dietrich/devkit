@@ -267,8 +267,9 @@
 #          tests passing, a module's own nested surefire or failsafe excludes
 #          of a red test, surefire additionalClasspathElements, surefire
 #          excludes in the execution default-test and SpotBugs
-#          excludeFilterFiles to apply, but not its nested JUnit engine lists
-#          to make coverage, a red test that the second of two surefire or
+#          excludeFilterFiles to apply, its nested excludeJUnit5Engines to leave
+#          a red test and a red integration test failing make coverage but out
+#          of a bare mvn, a red test that the second of two surefire or
 #          failsafe executions split by group or by engine runs to fail make
 #          test and make coverage (by engine, a bare mvn too), and, split by
 #          group, to pass make test where the module drops devkit.execution,
@@ -589,11 +590,12 @@
 #          version, CI build, home Node, pnpm or React flag, with the parent's
 #          Node, CI, pnpm and React properties, all handed to
 #          quarkus-maven-plugin (the Quarkus build step and dev mode), and the
-#          pnpm and React ones to the JVMs of surefire and failsafe; neither
-#          builds natively or runs the frontend build, and each of those two
-#          checks fails without its flag, the second also on a parent that hands
-#          the pnpm property on as the React one; without -Pproduction,
-#          pluginManagement holds vaadin-maven-plugin at vaadin.version. Expect
+#          pnpm and React ones to the JVMs of surefire and failsafe, beside
+#          devkit.execution; neither builds natively or runs the frontend build,
+#          and each of those two checks fails without its flag, the second also
+#          on a parent that hands the pnpm property on as the React one; without
+#          -Pproduction, pluginManagement holds vaadin-maven-plugin at
+#          vaadin.version. Expect
 #          vaadin-maven-plugin's descriptor to read those properties under
 #          those names (from ~/.m2, where dependency:get through mvn_checked.sh
 #          resolves the jar first, its SHA-256 verified), and that check to
@@ -4190,7 +4192,8 @@ split_copy() {
 }
 
 # split_fails surefire|failsafe groups|engines: a split_copy fails make test and make coverage on the red test, and, split
-# by engine, a bare mvn, where the plugin would skip that second execution too.
+# by engine, a bare mvn, which without devkit.execution skips that second execution too. The bare mvn's log, which names
+# the executions, shows that the first leaves the test out.
 split_fails() {
   local dir=$work/negative-split-$1-$2 class=TaggedTest phase=test mvn out
   [[ $1 != failsafe ]] || class=TaggedIT phase=verify
@@ -4198,8 +4201,9 @@ split_fails() {
     make_says fail "$dir" coverage "failing tests: devkit.fixture.$class" || return
   [[ $2 == engines ]] || return 0
   mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  if out=$(cd "$dir" && "$mvn" -B "$phase" 2>&1) || [[ $out != *"$class.fails"* ]]; then
-    printf 'split_fails: a bare mvn %s did not fail on %s.fails\n%s\n' "$phase" "$class" "$out"
+  if out=$(cd "$dir" && "$mvn" -B "$phase" 2>&1) || [[ $out != *"(second)"*"$class.fails"* ]] ||
+    [[ ${out%%"(second)"*} == *"$class.fails"* ]]; then
+    printf 'split_fails: a bare mvn %s did not fail on %s.fails in the second execution alone\n%s\n' "$phase" "$class" "$out"
     return 1
   fi
 }
@@ -4213,12 +4217,18 @@ split_skips() {
 }
 
 # nested_engines_ignored: a monolith copy with a red test and a red integration test, whose surefire and failsafe
-# configurations exclude their JUnit engine in nested elements, fails make coverage on both: the targets ignore the lists.
+# configurations exclude their JUnit engine in nested elements, fails make coverage on both, which ignores the lists. A
+# bare mvn, which applies them, runs neither test.
 nested_engines_ignored() {
-  local dir=$work/negative-nested-engines list='<excludeJUnit5Engines><engine>junit-jupiter</engine></excludeJUnit5Engines>'
+  local dir=$work/negative-nested-engines mvn out list='<excludeJUnit5Engines><engine>junit-jupiter</engine></excludeJUnit5Engines>'
   test_class_copy "$dir" write_tagged_test TaggedIT && write_tagged_test "$dir" TaggedTest &&
     module_config "$dir" failsafe "$list" && surefire_beside_its "$dir" "<configuration>$list</configuration>" &&
-    make_says fail "$dir" coverage "failing tests: devkit.fixture.TaggedIT, devkit.fixture.TaggedTest"
+    make_says fail "$dir" coverage "failing tests: devkit.fixture.TaggedIT, devkit.fixture.TaggedTest" &&
+    mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  if ! out=$(cd "$dir" && "$mvn" -B integration-test 2>&1) || [[ $out == *Tagged@(Test|IT)* ]]; then
+    printf 'nested_engines_ignored: a bare mvn did not apply the nested lists\n%s\n' "$out"
+    return 1
+  fi
 }
 
 # nested_classpath_applies: a red_test_copy whose module's own surefire <additionalClasspathElements> names, as a nested
@@ -4472,7 +4482,7 @@ surefire_failsafe_checks() {
     split_fails failsafe engines
   check "java-monolith: control: failsafe skips the second of two executions split by group in a module whose own <systemPropertyVariables> drops devkit.execution: make test passes a red integration test" \
     split_skips failsafe
-  check "java-monolith: a module's own surefire and failsafe <excludeJUnit5Engines>, written as nested elements, leave out neither a red test nor a red integration test, which fail make coverage" \
+  check "java-monolith: a module's own surefire and failsafe <excludeJUnit5Engines>, written as nested elements, leave out neither a red test nor a red integration test, which fail make coverage, while a bare mvn runs neither" \
     nested_engines_ignored
   check "java-monolith: a module's own surefire <additionalClasspathElements> of a filter that excludes every test, written as nested elements, applies: make test passes a red test and fails on the coverage" \
     nested_classpath_applies

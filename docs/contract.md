@@ -2191,15 +2191,17 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
 - Surefire and failsafe also hand the test JVM the id of their execution, as
   `devkit.execution`. They skip an execution whose settings match an earlier
   one's, and the id makes them differ, so every execution runs, under a bare
-  `mvn` too; two that differ in nothing else run the same tests twice. Without
-  the id, the second of two otherwise alike is also skipped where one includes a
-  JUnit engine that the other excludes or, under the targets, where the
-  `<groups>` of one are the `<excludedGroups>` of the other. The targets do not
-  show it. The id does not reach a module that inherits no devkit parent, or one
-  whose own `combine.self="override"` drops it: there, give the second execution
-  a `<reportsDirectory>` of its own, `target/<name>-reports`
+  `mvn` too; two that differ in nothing else run the same tests twice, also
+  where one is failsafe's `default`, which the parent brings, or surefire's
+  `default-test`, which Maven does. Without the id, the second of two otherwise
+  alike is also skipped where one includes a JUnit engine that the other
+  excludes or, under the targets, where the `<groups>` of one are the
+  `<excludedGroups>` of the other. The targets do not show it. The id does not
+  reach a module that inherits no devkit parent, or one whose own
+  `combine.self="override"` drops it: there, give the second execution a
+  `<reportsDirectory>` of its own, `target/<name>-reports`
   ([Scripts](#scripts)). Accepted: the parent check does not refuse such an
-  override, which loses nothing in a module with one execution per plugin.
+  override, which skips no execution where the module has one per plugin.
 - It configures the compiler (`-Werror`, `-Xlint:all` minus `classfile`,
   Error Prone with NullAway; `@SuppressWarnings("serial")` or
   `("this-escape")` silences one site, and a module where the construct is
