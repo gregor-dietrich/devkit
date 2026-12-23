@@ -132,7 +132,7 @@ CORE_MANIFEST_MEMBERS: tuple[str, ...] = (
 
 # The bundle jar whose package-lock.json carries the versions vaadin-core-versions.json omits.
 # Vaadin's dev mode resolves it, but no gate's build does, so the check resolves it itself. The
-# prod bundle, which a build does resolve, carries no package-lock.json (Vaadin 25.0–25.3: only
+# prod bundle, which a build does resolve, carries no package-lock.json (Vaadin 25.0-25.3: only
 # config/stats.json).
 BUNDLE_ARTIFACT = "vaadin-dev-bundle"
 

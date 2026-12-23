@@ -192,7 +192,8 @@ VALS = [
     "$a", "npm:e@6", "link:../x", "'catalog:'", "^6", "6.6.6-rc.1", "1.0.0-rc.1", "'1.0.0-rc.1'", "1.0.0+b",
     "1.0.0-rc.1+b.2", "2.0.0-0",
 ]  # fmt: skip
-CHARS = list(" \t#'\"{}[]:,-?&*!|>%@`\\\n\r<.()") + [
+CHARS = [
+    *" \t#'\"{}[]:,-?&*!|>%@`\\\n\r<.()",
     "\n ", "\n  ", ": ", " #", "\u2028", "\x85", "\u00a0", "\ufeff", "---\n", "...\n", "\n---\n",
 ]  # fmt: skip
 # Spaces that JavaScript trims from a name and the readers do not, and versions with a prerelease or build suffix.
@@ -488,7 +489,7 @@ def main(argv: list[str]) -> int:
     answers = ask_pnpm(args.parser, cases)
     stats = {kind: {"generated": 0, "parsed": 0, "accepted": 0} for kind in FLOOR}
     found: dict[str, tuple[int, str, list[str], str]] = {}
-    for index, ((name, text), answer) in enumerate(zip(cases, answers)):
+    for index, ((name, text), answer) in enumerate(zip(cases, answers, strict=True)):
         accepted, findings = judge(reader, name, text, answer)
         if index < len(BASES) and not accepted:
             fail(f"the base {name} is not accepted by both sides", 1)

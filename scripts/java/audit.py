@@ -10,8 +10,8 @@ Usage, in the project root:
   audit.py judge EFFECTIVE SBOM RC REPORT PROJECT_SUPPRESSIONS OUT
                                   judge osv-scanner's JSON REPORT (exit status RC) of the CycloneDX SBOM of the build
                                   against the [[java.audit.accepted]] entries, and write OUT, the dependency-check
-                                  suppression file: PROJECT_SUPPRESSIONS (a file that may not exist, or "") plus one rule
-                                  per accepted finding (see judge_osv)
+                                  suppression file: PROJECT_SUPPRESSIONS (a file that may not exist, or "") plus one
+                                  rule per accepted finding (see judge_osv)
 dependency-check-maven (org.owasp) leaves dependencies unaudited when a setting or a module says so, and the run
 still passes. check-poms fails on each of these, reading the effective POM, which holds inherited and profile
 values too (read with parent_check.load: tags as written, no namespace processing, a DOCTYPE refused):
@@ -25,8 +25,9 @@ values too (read with parent_check.load: tags as written, no namespace processin
     none or several fail): in the plugin's configuration (its build/plugins entry, else its
     build/pluginManagement one, at the plugin level and in the execution default-cli, every occurrence counting): an
     element named after one of the eight settings make audit forces on the command line, which that configuration
-    can override, or skip, that is not empty or the default, in any case, without attributes or child elements (an attribute
-    such as default-value sets a value too); project, reactorProjects or session; and the property dependency-check.skip
+    can override, or skip, that is not empty or the default, in any case, without attributes or child elements (an
+    attribute such as default-value sets a value too); project, reactorProjects or session; and the property
+    dependency-check.skip
   - a module that skips as AggregateMojo.isConfiguredToSkip reads it (property dependency-check.skip, or <skip> in
     the plugin-level configuration of its build/plugins entry), unless an entry accepts it
   - a module that does not skip but is left out, as AggregateMojo.getDescendants collects the modules that do not
@@ -68,7 +69,10 @@ ACCEPTED = "[[java.audit.accepted]]"
 ACCEPTED_IN = f"{ACCEPTED} in devkit.toml"
 ACCEPTED_KEYS = {"package", "id", "reason"}
 ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9.-]+")  # GHSA-..., CVE-...; as scripts/python/audit.py reads it
-ACCEPTED_EXAMPLE = '[[java.audit.accepted]]\npackage = "com.example:lib"\nid = "GHSA-xxxx-xxxx-xxxx"\nreason = "why it does not apply"\n'
+ACCEPTED_EXAMPLE = (
+    '[[java.audit.accepted]]\npackage = "com.example:lib"\nid = "GHSA-xxxx-xxxx-xxxx"\n'
+    'reason = "why it does not apply"\n'
+)
 CVE_RE = re.compile(r"CVE-[0-9]{4}-[0-9]+", re.IGNORECASE)
 NUMBER_RE = re.compile(
     r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?[fFdD]?"
@@ -165,7 +169,8 @@ def entries() -> dict[str, str]:
     for number, entry in enumerate(skipped, 1):
         if stray := sorted(entry.keys() - ENTRY_KEYS):
             raise Failure(
-                f"{SKIPPED} entry {number} sets unknown key(s) {', '.join(map(printable, stray))}; it reads only module and reason."
+                f"{SKIPPED} entry {number} sets unknown key(s) {', '.join(map(printable, stray))};"
+                " it reads only module and reason."
             )
         if missing := sorted(ENTRY_KEYS - entry.keys()):
             raise Failure(f"{SKIPPED} entry {number} sets no {', '.join(missing)}; it needs module and reason.")
@@ -188,7 +193,8 @@ class Accepted(NamedTuple):
 
 def accepted_entries() -> list[Accepted]:
     """The accepted advisories devkit.toml lists, under the rules of scripts/python/audit.py's entries. Not shared with
-    it: that file reads another table, raises another Failure and compares a package by its PEP 503 name, here exactly."""
+    it: that file reads another table, raises another Failure and compares a package by its PEP 503 name, here
+    exactly."""
     accepted = java_config.java_table("audit").get("accepted", [])
     if not isinstance(accepted, list) or not all(isinstance(entry, dict) for entry in accepted):
         raise Failure(
@@ -199,7 +205,8 @@ def accepted_entries() -> list[Accepted]:
     for number, entry in enumerate(accepted, 1):
         if stray := sorted(entry.keys() - ACCEPTED_KEYS):
             raise Failure(
-                f"{ACCEPTED_IN} entry {number} sets unknown key(s) {', '.join(map(printable, stray))}; it reads only package, id and reason."
+                f"{ACCEPTED_IN} entry {number} sets unknown key(s) {', '.join(map(printable, stray))};"
+                " it reads only package, id and reason."
             )
         if missing := sorted(ACCEPTED_KEYS - entry.keys()):
             raise Failure(
@@ -210,11 +217,13 @@ def accepted_entries() -> list[Accepted]:
             raise Failure(f"{ACCEPTED_IN} entry {number}: package must be groupId:artifactId, not {package!r}.")
         if not isinstance(advisory, str) or not ID_RE.fullmatch(advisory):
             raise Failure(
-                f"{ACCEPTED_IN} entry {number} ({package}): id must be an advisory id such as GHSA-xxxx-xxxx-xxxx or CVE-2026-1, not {advisory!r}."
+                f"{ACCEPTED_IN} entry {number} ({package}): id must be an advisory id such as GHSA-xxxx-xxxx-xxxx or "
+                f"CVE-2026-1, not {advisory!r}."
             )
         if not isinstance(reason, str) or not reason.strip():
             raise Failure(
-                f"{ACCEPTED_IN} entry {number} ({advisory} on {package}) needs a reason saying why the advisory is accepted."
+                f"{ACCEPTED_IN} entry {number} ({advisory} on {package}) needs a reason saying why"
+                " the advisory is accepted."
             )
         key = (package, advisory.casefold())
         if key in found:
@@ -227,7 +236,8 @@ def accepted_entries() -> list[Accepted]:
 
 
 def element_text(element: ET.Element) -> str:
-    """The element's text without the whitespace XML allows (parent_check.XML_SPACE); any other blank, a U+00A0, stays."""
+    """The element's text without the whitespace XML allows (parent_check.XML_SPACE); any other blank, a U+00A0,
+    stays."""
     return (element.text or "").strip(parent_check.XML_SPACE)
 
 
@@ -258,7 +268,8 @@ def coordinates(element: ET.Element | None) -> str:
     group, artifact = (text(element.find(name)) if element is not None else "" for name in ("groupId", "artifactId"))
     if not group or not artifact:
         raise Failure(
-            "the effective POM holds a project or parent without a groupId or artifactId; its format changed under devkit."
+            "the effective POM holds a project or parent without a groupId or artifactId;"
+            " its format changed under devkit."
         )
     return f"{group}:{artifact}"
 
@@ -270,7 +281,8 @@ def identity(element: ET.Element) -> str:
 
 
 def plugin_entries(project: ET.Element, managed: bool) -> list[ET.Element]:
-    """The dependency-check-maven entries of the project's build/plugins (build/pluginManagement/plugins when managed)."""
+    """The dependency-check-maven entries of the project's build/plugins (build/pluginManagement/plugins when
+    managed)."""
     return [
         plugin
         for plugin in project.findall("build/pluginManagement/plugins/plugin" if managed else "build/plugins/plugin")
@@ -280,8 +292,8 @@ def plugin_entries(project: ET.Element, managed: bool) -> list[ET.Element]:
 
 def root_configuration(project: ET.Element) -> list[ET.Element]:
     """Every parameter element of the plugin's configuration for the root: its build/plugins entries, else its
-    build/pluginManagement ones, at the plugin level and in the execution default-cli. None is dropped for another of the
-    same name: how the plugin's configuration merges them is not read, so any occurrence counts."""
+    build/pluginManagement ones, at the plugin level and in the execution default-cli. None is dropped for another of
+    the same name: how the plugin's configuration merges them is not read, so any occurrence counts."""
     plugins = plugin_entries(project, False) or plugin_entries(project, True)
     configurations = [plugin.find("configuration") for plugin in plugins]
     configurations += [
@@ -341,14 +353,15 @@ def parse(path: str) -> ET.Element:
 
 
 def stands_for(written: str, name: str) -> bool:
-    """Whether a groupId or artifactId as written can be the name: each ${...} stands for any text, the rest is literal."""
+    """Whether a groupId or artifactId as written can be the name: each ${...} stands for any text, the rest is
+    literal."""
     return re.fullmatch("(?s:.*)".join(map(re.escape, re.split(r"\$\{[^}]*\}", written))), name) is not None
 
 
 def group_of(location: Path, element: ET.Element) -> str:
     """The pom's groupId as written, an absent one its parent's, as that pom writes it: the <parent> names the
-    coordinates a repository serves the parent under, and the parent's own pom can hold another groupId, which is the one
-    Maven inherits. ${}, which stands for any text, where the parent is not read in the project."""
+    coordinates a repository serves the parent under, and the parent's own pom can hold another groupId, which is the
+    one Maven inherits. ${}, which stands for any text, where the parent is not read in the project."""
     if (own := parent_check.raw(element, "groupId")) is not None:
         return own
     parent = parent_check.parent_pom(location, element)
@@ -356,7 +369,8 @@ def group_of(location: Path, element: ET.Element) -> str:
 
 
 def holds(location: Path, element: ET.Element, project: Module) -> bool:
-    """Whether the pom, by its names as written, can be the project of the effective POM: never false for the project's own."""
+    """Whether the pom, by its names as written, can be the project of the effective POM: never false for the project's
+    own."""
     group, artifact = project.name.split(":", 1)
     return stands_for(parent_check.raw(element, "artifactId") or "", artifact) and stands_for(
         group_of(location, element), group
@@ -366,10 +380,10 @@ def holds(location: Path, element: ET.Element, project: Module) -> bool:
 def place(projects: list[Module]) -> tuple[Module, list[Module]]:
     """The projects with their directories, and the root. A project's directory is its pom's, from the poms
     parent_check.project_poms finds from the project root (parent_check.REPO_ROOT, which audit.sh sets as the working
-    directory), at the lexical location Maven reaches it at: a value in the effective POM can be set by the build, so none
-    is read. Each project must match exactly one pom, and no pom two projects: as a project's own pom is among the poms and
-    always matches it (holds), a single match is that pom. The root is the project matched to ./pom.xml itself; a second pom
-    file in its directory is a module like another."""
+    directory), at the lexical location Maven reaches it at: a value in the effective POM can be set by the build, so
+    none is read. Each project must match exactly one pom, and no pom two projects: as a project's own pom is among the
+    poms and always matches it (holds), a single match is that pom. The root is the project matched to ./pom.xml itself;
+    a second pom file in its directory is a module like another."""
     try:
         poms, _ = parent_check.project_poms(parent_check.REPO_ROOT / "pom.xml")
     except parent_check.Failure as exc:
@@ -377,7 +391,8 @@ def place(projects: list[Module]) -> tuple[Module, list[Module]]:
             f"devkit cannot read the poms of the build to match the effective POM to them ({printable(str(exc))})."
         ) from exc
     fix = (
-        "write the groupId and artifactId literally in each pom itself, give the poms different ones, and reach a pom by one path only "
+        "write the groupId and artifactId literally in each pom itself, give the poms different ones, and reach a pom "
+        "by one path only "
         "(the poms of profiles that are not active count too)"
     )
     placed: list[Module] = []
@@ -386,8 +401,8 @@ def place(projects: list[Module]) -> tuple[Module, list[Module]]:
         found = [location for location, element in poms if holds(location, element, project)]
         if not found:
             raise Failure(
-                f"module {printable(project.name)} matches no pom of the project by its groupId and artifactId, so make "
-                "audit cannot tell which directory it is."
+                f"module {printable(project.name)} matches no pom of the project by its groupId and artifactId, so "
+                "make audit cannot tell which directory it is."
             )
         if len(found) > 1:
             raise Failure(
@@ -396,20 +411,23 @@ def place(projects: list[Module]) -> tuple[Module, list[Module]]:
             )
         if (other := owner.setdefault(found[0], project.name)) != project.name:
             raise Failure(
-                f"modules {printable(other)} and {printable(project.name)} both match {printable(parent_check.shown(found[0]))}; {fix}."
+                f"modules {printable(other)} and {printable(project.name)} both match "
+                f"{printable(parent_check.shown(found[0]))}; {fix}."
             )
         placed.append(project._replace(directory=str(found[0].parent)))
     root = next((p for p in placed if p.name == owner.get(poms[0][0])), None)
     if root is None:
         raise Failure(
-            "no project of the effective POM is ./pom.xml (its names written there), so it does not describe this build as its root."
+            "no project of the effective POM is ./pom.xml (its names written there),"
+            " so it does not describe this build as its root."
         )
     return root, placed
 
 
 def lists(lister: Module, member: Module) -> bool:
-    """Whether AggregateMojo compares an entry of lister's <modules> equal to member's directory: the canonical path of the entry
-    below the lister's directory, as a string, against the member's basedir. A symbolic link, or a path to a pom file, differs."""
+    """Whether AggregateMojo compares an entry of lister's <modules> equal to member's directory: the canonical path of
+    the entry below the lister's directory, as a string, against the member's basedir. A symbolic link, or a path to a
+    pom file, differs."""
     return any(os.path.realpath(f"{lister.directory}/{entry}") == member.directory for entry in lister.modules)
 
 
@@ -419,34 +437,37 @@ def root_failures(root: Module) -> list[str]:
     name = printable(root.name)
     at = "in the configuration of dependency-check-maven"
     lines = [
-        f"ERROR: the root module {name} sets {setting.name} to {shown(element)} {at}, which {setting.effect}; make audit sets the "
-        f"property {setting.prop}, and this element can override it: remove it"
+        f"ERROR: the root module {name} sets {setting.name} to {shown(element)} {at}, which {setting.effect}; "
+        f"make audit sets the property {setting.prop}, and this element can override it: remove it"
         for setting in SETTINGS
         for element in elements
         if element.tag == setting.name and deviates(element, setting.default)
     ]
     lines += [
-        f"ERROR: the root module {name} sets skip to {shown(element)} {at}, which leaves the whole build unaudited; remove it"
+        f"ERROR: the root module {name} sets skip to {shown(element)} {at}, which leaves the whole build unaudited;"
+        " remove it"
         for element in elements
         if element.tag == "skip" and deviates(element, "false")
     ]
     lines += [
-        f"ERROR: the root module {name} sets {element.tag} {at}, a parameter the plugin reads from the build, so it would audit what "
-        "this names instead; remove it"
+        f"ERROR: the root module {name} sets {element.tag} {at}, a parameter the plugin reads from the build, "
+        "so it would audit what this names instead; remove it"
         for element in elements
         if element.tag in READ_ONLY
     ]
     if is_true(text(root.element.find("properties/" + PROPERTY))):
         lines.append(
-            f"ERROR: the root module {name} sets the property {PROPERTY}, which makes the goal itself skip the whole build; remove it"
+            f"ERROR: the root module {name} sets the property {PROPERTY}, which makes the goal itself skip the "
+            "whole build; remove it"
         )
     return lines
 
 
 def collected(root: Module, projects: list[Module]) -> set[str]:
-    """The modules AggregateMojo.getDescendants collects, mirrored: the modules that do not skip and the root lists by directory;
-    then passes in the order of the effective POM, which is the reactor's, each adding a module that does not skip when its
-    parent is the root or collected (its version counts: a repository can hold another one), or a collected module lists it, as the pass goes along; another pass only while the
+    """The modules AggregateMojo.getDescendants collects, mirrored: the modules that do not skip and the root lists by
+    directory; then passes in the order of the effective POM, which is the reactor's, each adding a module that does not
+    skip when its parent is the root or collected (its version counts: a repository can hold another one), or a
+    collected module lists it, as the pass goes along; another pass only while the
     previous one added something to a set that was not empty when it began. (The plugin also matches a module's <name>
     against an entry of <modules>: left out, as it can only add modules, so refusing more.)"""
     found = {p.identity for p in projects if p.name != root.name and not p.skips and lists(root, p)}
@@ -488,12 +509,13 @@ def judge(path: str) -> None:
     }
     unaccepted = sorted(skipped - accepted.keys())
     lines = root_lines + [
-        f"ERROR: module {printable(name)} skips dependency-check (dependency-check.skip or <skip>), so make audit leaves "
-        f"it out, and no {ENTRY} entry in devkit.toml accepts it"
+        f"ERROR: module {printable(name)} skips dependency-check (dependency-check.skip or <skip>), so "
+        f"make audit leaves it out, and no {ENTRY} entry in devkit.toml accepts it"
         for name in unaccepted
     ]
     lines += [
-        f"ERROR: module {printable(name)} does not skip dependency-check, but make audit leaves it out: {why}; no entry accepts it"
+        f"ERROR: module {printable(name)} does not skip dependency-check, but make audit leaves it out: {why};"
+        " no entry accepts it"
         for name, why in sorted(left.items())
     ]
     stale = [name for name in accepted if name not in skipped]
@@ -512,8 +534,8 @@ def judge(path: str) -> None:
         )
     if left:
         remedies.append(
-            "move the skip into the modules that need it, or list the modules left out by their directory in <modules> of the "
-            "root or of an audited module (no entry accepts a module left out)"
+            "move the skip into the modules that need it, or list the modules left out by their directory "
+            "in <modules> of the root or of an audited module (no entry accepts a module left out)"
         )
     if stale:
         remedies.append("remove the stale entries from devkit.toml")
@@ -547,13 +569,15 @@ class Finding(NamedTuple):
         shown = ", ".join(map(printable, self.ids))
         others = [printable(a) for a in self.aliases if a not in self.ids]
         return (
-            f"{printable(self.package)} {printable(self.version)}: {shown} ({'aliases ' + ', '.join(others) + '; ' if others else ''}"
+            f"{printable(self.package)} {printable(self.version)}: {shown} ("
+            f"{'aliases ' + ', '.join(others) + '; ' if others else ''}"
             f"{'no score' if self.score is None else f'score {self.score:g}'})"
         )
 
 
 def f32(value: float) -> float:
-    """value as a Java float: the plugin's threshold and dependency-check's scores are floats, so the comparison is one."""
+    """value as a Java float: the plugin's threshold and dependency-check's scores are floats, so the comparison is
+    one."""
     try:
         return struct.unpack("f", struct.pack("f", value))[0]
     except OverflowError:
@@ -565,9 +589,9 @@ def number(value: str) -> float | None:
 
 
 def threshold(root: Module) -> float:
-    """dependency-check's failBuildOnCVSS for the root, as the effective POM gives it: a make audit run is the plugin's goal
-    called from the command line, so the execution default-cli's value beats the plugin-level one. Where the project sets
-    none, or an empty one, audit.sh's -DfailBuildOnCVSS=0 applies."""
+    """dependency-check's failBuildOnCVSS for the root, as the effective POM gives it: a make audit run is the plugin's
+    goal called from the command line, so the execution default-cli's value beats the plugin-level one. Where the
+    project sets none, or an empty one, audit.sh's -DfailBuildOnCVSS=0 applies."""
     plugins = plugin_entries(root.element, False) or plugin_entries(root.element, True)
     elements = [
         element
@@ -582,7 +606,8 @@ def threshold(root: Module) -> float:
     values = {element_text(element) for element in elements}
     if len(values) > 1 or any(len(element) or element.attrib for element in elements):
         raise Unjudged(
-            "the effective POM of the root sets failBuildOnCVSS in more than one way (several values, an attribute or a child element), "
+            "the effective POM of the root sets failBuildOnCVSS in more than one way (several values,"
+            " an attribute or a child element), "
             "so devkit cannot tell which one dependency-check applies."
         )
     value = next(iter(values), "")
@@ -596,8 +621,8 @@ def threshold(root: Module) -> float:
 
 
 def fails(score: float | None, limit: float) -> bool:
-    """Whether a finding fails the audit: a score at or above the threshold, as dependency-check compares it, and no score always,
-    unless the threshold is above 10, which the contract says fails on none."""
+    """Whether a finding fails the audit: a score at or above the threshold, as dependency-check compares it, and no
+    score always, unless the threshold is above 10, which the contract says fails on none."""
     return limit <= 10 and (score is None or score >= limit)
 
 
@@ -627,7 +652,8 @@ def component_of(item: object) -> Component:
         or not re.fullmatch(r"[!-~]+", path)
     ):
         raise Unjudged(
-            f"the SBOM holds the component {label} without a version, a version its purl does not give, or a purl of more than printable ASCII, which osv-scanner would not match."
+            f"the SBOM holds the component {label} without a version, a version its purl does not give,"
+            " or a purl of more than printable ASCII, which osv-scanner would not match."
         )
     return Component(":".join(parts), version, MAVEN_PURL + path)
 
@@ -654,8 +680,8 @@ def named(ref: object) -> str:
 
 
 def sbom_of(path: str) -> tuple[list[Component], set[str], dict[str, set[str]]]:
-    """The SBOM's components, the groupId:artifactId of the project it describes (metadata.component: the root, which the
-    aggregate lists there and not among the components; the other modules are components with no scope) and, per
+    """The SBOM's components, the groupId:artifactId of the project it describes (metadata.component: the root, which
+    the aggregate lists there and not among the components; the other modules are components with no scope) and, per
     groupId:artifactId, those of what it depends on."""
     sbom = read_json(path, "the SBOM Maven wrote")
     if not isinstance(sbom, dict) or sbom.get("bomFormat") != "CycloneDX":
@@ -674,10 +700,11 @@ def sbom_of(path: str) -> tuple[list[Component], set[str], dict[str, set[str]]]:
 
 
 def unresolved(project: Module, graph: dict[str, set[str]]) -> bool:
-    """Whether the SBOM holds fewer dependencies of the module than it declares: when Maven cannot resolve them (a repository
-    out of reach), cyclonedx-maven-plugin only warns, which -q hides, and writes the SBOM without them. Counted, not
-    compared by name, as a relocated dependency has another one; so a relocated one declared beside its new coordinates
-    counts once in the SBOM and fails too, which the message names. A scope that is not Maven's is never in the SBOM."""
+    """Whether the SBOM holds fewer dependencies of the module than it declares: when Maven cannot resolve them (a
+    repository out of reach), cyclonedx-maven-plugin only warns, which -q hides, and writes the SBOM without them.
+    Counted, not compared by name, as a relocated dependency has another one; so a relocated one declared beside its new
+    coordinates counts once in the SBOM and fails too, which the message names. A scope that is not Maven's is never in
+    the SBOM."""
     declared = {
         coordinates(d)
         for d in project.element.findall("dependencies/dependency")
@@ -688,7 +715,8 @@ def unresolved(project: Module, graph: dict[str, set[str]]) -> bool:
 
 
 def report_of(path: str) -> tuple[list[Finding], set[tuple[str, str]]]:
-    """osv-scanner's findings and the (package, version) pairs it lists (--all-packages lists the packages without one too)."""
+    """osv-scanner's findings and the (package, version) pairs it lists (--all-packages lists the packages without one
+    too)."""
     report = read_json(path, "osv-scanner's report")
     results = report.get("results") if isinstance(report, dict) else None
     if not isinstance(results, list) or not all(
@@ -723,7 +751,8 @@ def report_of(path: str) -> tuple[list[Finding], set[tuple[str, str]]]:
                 score = number(severity) if isinstance(severity, str) and severity else None
                 if not isinstance(severity, str) or (severity and score is None):
                     raise Unjudged(
-                        f"osv-scanner's report gives {printable(name)} {printable(version)} a max_severity that is no number; its format changed under devkit."
+                        f"osv-scanner's report gives {printable(name)} {printable(version)} a max_severity that is no "
+                        "number; its format changed under devkit."
                     )
                 grouped |= {*ids, *aliases}
                 found[(name, version, frozenset(ids))] = Finding(name, version, ids, aliases, score)
@@ -738,8 +767,8 @@ def report_of(path: str) -> tuple[list[Finding], set[tuple[str, str]]]:
 
 
 def locate(data: bytes) -> tuple[str, str | None, int, int, int]:
-    """The root of a suppression file: its tag name, its namespace (None for none), where its start tag begins and ends, and where
-    its end tag begins."""
+    """The root of a suppression file: its tag name, its namespace (None for none), where its start tag begins and ends,
+    and where its end tag begins."""
     if data[:2] in {b"\xff\xfe", b"\xfe\xff"} or b"\x00" in data[:4]:
         raise Unjudged(
             "the project's suppression file is not in an ASCII-compatible encoding, which devkit cannot add rules to."
@@ -782,14 +811,17 @@ def locate(data: bytes) -> tuple[str, str | None, int, int, int]:
 
 def rule(mark: str, purl: str, element: str, value: str) -> str:
     """One rule. base: dependency-check does not report it as unused, as it would each rule for an id only OSV knows."""
-    return f'\n  <{mark}suppress base="true"><{mark}packageUrl>{escape(purl)}</{mark}packageUrl><{mark}{element}>{escape(value)}</{mark}{element}></{mark}suppress>'
+    return (
+        f'\n  <{mark}suppress base="true"><{mark}packageUrl>{escape(purl)}</{mark}packageUrl>'
+        f"<{mark}{element}>{escape(value)}</{mark}{element}></{mark}suppress>"
+    )
 
 
 def suppressions(project: bytes | None, rules: list[tuple[str, str, str]]) -> bytes:
-    """The dependency-check suppression file: the project's own, as written, plus one rule per (packageUrl, element, value) in
-    its namespace when that is 1.3 or later, else in 1.3 (the older namespaces' rules are valid in it, and packageUrl needs
-    it). Without a project file, or with a prefix-less one with no namespace, the namespace is 1.3. The project's file is
-    copied unchanged when there is no rule."""
+    """The dependency-check suppression file: the project's own, as written, plus one rule per (packageUrl, element,
+    value) in its namespace when that is 1.3 or later, else in 1.3 (the older namespaces' rules are valid in it, and
+    packageUrl needs it). Without a project file, or with a prefix-less one with no namespace, the namespace is 1.3. The
+    project's file is copied unchanged when there is no rule."""
     current = SUPPRESSION_NS.format(1, 3)
     if project is None:
         body = "".join(rule("", *entry) for entry in rules)
@@ -809,7 +841,8 @@ def suppressions(project: bytes | None, rules: list[tuple[str, str, str]]) -> by
         tag = tag.replace(name.encode(), f'{name} xmlns="{current}"'.encode(), 1)
     elif (found := SUPPRESSION_NS_RE.fullmatch(namespace)) is None:
         raise Unjudged(
-            f"the project's suppression file is in the namespace {printable(namespace)}, which dependency-check does not read."
+            f"the project's suppression file is in the namespace {printable(namespace)},"
+            " which dependency-check does not read."
         )
     elif (int(found[1]), int(found[2])) < (1, 3):
         tag = tag.replace(namespace.encode(), current.encode())
@@ -822,14 +855,15 @@ def suppressions(project: bytes | None, rules: list[tuple[str, str, str]]) -> by
 
 
 def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project_file: str, out: str) -> None:
-    """Judge osv-scanner's run: see the module docstring. OUT is written whatever the outcome (a copy of the project's file, else an
-    empty one, until the judgement reaches the rules), as the next dependency-check run reads it."""
+    """Judge osv-scanner's run: see the module docstring. OUT is written whatever the outcome (a copy of the project's
+    file, else an empty one, until the judgement reaches the rules), as the next dependency-check run reads it."""
     try:
         project = Path(project_file).read_bytes() if project_file and Path(project_file).exists() else None
         Path(out).write_bytes(suppressions(None, []) if project is None else project)
     except OSError as exc:
         raise Unjudged(
-            f"devkit cannot read the project's suppression file or write the one dependency-check reads ({printable(str(exc))})."
+            "devkit cannot read the project's suppression file or write the one dependency-check reads"
+            f" ({printable(str(exc))})."
         ) from exc
     try:
         entries_, skipped, config_error = accepted_entries(), set(entries()), None
@@ -837,7 +871,8 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
         entries_, skipped, config_error = [], set(), exc
     if rc not in {"0", "1", "128"}:
         raise Unjudged(
-            f"osv-scanner failed (exit {printable(rc)}; 0 and 1 are its results, 128 an SBOM with no package); see its output above."
+            f"osv-scanner failed (exit {printable(rc)}; 0 and 1 are its results, 128 an SBOM with no package);"
+            " see its output above."
         )
     try:
         root, projects = place(modules_of(parse(effective)))
@@ -853,17 +888,18 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
     missing = sorted(names - skipped - {*shared} - described - {c.package for c in components})
     if missing:
         raise Unjudged(
-            f"the SBOM lacks the module{'' if len(missing) == 1 else 's'} {', '.join(map(printable, missing))} of the build, so what it depends on "
-            "was not checked."
+            f"the SBOM lacks the module{'' if len(missing) == 1 else 's'} {', '.join(map(printable, missing))}"
+            " of the build, so what it depends on was not checked."
         )
     if lost_deps := sorted(
         m.name for m in projects if m.name not in skipped and m.name not in shared and unresolved(m, graph)
     ):
         raise Unjudged(
-            f"the SBOM holds fewer dependencies than {', '.join(map(printable, lost_deps))} declare{'s' if len(lost_deps) == 1 else ''}, "
-            "and either Maven could not resolve some, most likely because a repository was out of reach, so OSV would not "
-            "check them all: rerun make audit; or two declared dependencies resolve to one artifact, as a relocated one "
-            "beside its new coordinates does: remove the redundant declaration."
+            f"the SBOM holds fewer dependencies than {', '.join(map(printable, lost_deps))}"
+            f" declare{'s' if len(lost_deps) == 1 else ''}, "
+            "and either Maven could not resolve some, most likely because a repository was out of reach, "
+            "so OSV would not check them all: rerun make audit; or two declared dependencies resolve to one artifact, "
+            "as a relocated one beside its new coordinates does: remove the redundant declaration."
         )
     purls = {(c.package, c.version): c.purl for c in components}
     third_party = {key for key in purls if key[0] not in names}
@@ -871,7 +907,8 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
     if rc == "128":
         if components:
             raise Unjudged(
-                f"osv-scanner found no package (exit 128), but the SBOM holds {len(components)} component{'' if len(components) == 1 else 's'}."
+                "osv-scanner found no package (exit 128),"
+                f" but the SBOM holds {len(components)} component{'' if len(components) == 1 else 's'}."
             )
     else:
         findings, listed = report_of(report_path)
@@ -884,11 +921,13 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
             )
         if unknown := sorted({(f.package, f.version) for f in findings} - purls.keys()):
             raise Unjudged(
-                f"osv-scanner's report holds findings on {printable(unknown[0][0])} {printable(unknown[0][1])}, which the SBOM does not list."
+                f"osv-scanner's report holds findings on {printable(unknown[0][0])} {printable(unknown[0][1])},"
+                " which the SBOM does not list."
             )
         if (rc == "1") != bool(findings):
             raise Unjudged(
-                f"osv-scanner exited {rc}, but its report holds {'no finding' if rc == '1' else 'findings'}; see its output above."
+                f"osv-scanner exited {rc}, but its report holds {'no finding' if rc == '1' else 'findings'};"
+                " see its output above."
             )
     if config_error is not None:
         raise config_error
@@ -922,7 +961,8 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
         ) from exc
 
     lines = [
-        f"ERROR: {f.text()}: OSV finding {'without a score' if f.score is None else f'at or above failBuildOnCVSS {limit:g}'}, not accepted "
+        f"ERROR: {f.text()}: OSV finding "
+        f"{'without a score' if f.score is None else f'at or above failBuildOnCVSS {limit:g}'}, not accepted "
         "in devkit.toml"
         for f in unaccepted
     ]
@@ -931,11 +971,13 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
         for f, a in ambiguous
     ]
     lines += [
-        f"ERROR: stale {ACCEPTED} entry, no OSV finding of the build matches: {printable(e.id)} on {printable(e.package)}"
+        f"ERROR: stale {ACCEPTED} entry, no OSV finding of the build matches:"
+        f" {printable(e.id)} on {printable(e.package)}"
         for e in stale
     ]
     lines += [
-        f"ERROR: module {printable(name)} shares its artifactId with a module {ENTRY} accepts, and the plugin that writes the SBOM leaves out every "
+        f"ERROR: module {printable(name)} shares its artifactId with a module {ENTRY} accepts,"
+        " and the plugin that writes the SBOM leaves out every "
         "module of that artifactId, so its dependencies go unchecked"
         for name in shared
     ]
@@ -943,7 +985,8 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
         remedies = []
         if unaccepted:
             remedies.append(
-                f"upgrade the package, or accept the advisory with an {ACCEPTED} entry in devkit.toml (package, id and a reason)"
+                f"upgrade the package, or accept the advisory with an {ACCEPTED} entry in devkit.toml"
+                " (package, id and a reason)"
             )
         if ambiguous:
             remedies.append(f"keep one {ACCEPTED} entry per finding")
@@ -959,7 +1002,8 @@ def judge_osv(effective: str, sbom_path: str, rc: str, report_path: str, project
         print("\n".join(f"  {f.text()}: {printable(e.reason)}" for f, e in accepted))
     below = sum(1 for f, accepters in rows if not accepters) - len(unaccepted)
     print(
-        f"OSV: {len(third_party)} package{'' if len(third_party) == 1 else 's'} matched, no finding at or above failBuildOnCVSS {limit:g} beyond the "
+        f"OSV: {len(third_party)} package{'' if len(third_party) == 1 else 's'} matched, no finding at or above "
+        f"failBuildOnCVSS {limit:g} beyond the "
         f"{len(accepted)} accepted ({below} below it)."
     )
 

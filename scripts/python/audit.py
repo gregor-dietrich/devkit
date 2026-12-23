@@ -82,7 +82,8 @@ def accepted_entries(entries: Any) -> list[Accepted]:
     for number, entry in enumerate(entries, 1):
         if stray := sorted(set(entry) - ENTRY_KEYS):
             raise Failure(
-                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only package, id and reason."
+                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)};"
+                " it reads only package, id and reason."
             )
         if missing := sorted(ENTRY_KEYS - set(entry)):
             raise Failure(f"{ACCEPTED} entry {number} sets no {', '.join(missing)}; it needs package, id and reason.")
@@ -91,11 +92,13 @@ def accepted_entries(entries: Any) -> list[Accepted]:
             raise Failure(f"{ACCEPTED} entry {number}: package must be a Python package name, not {package!r}.")
         if not isinstance(advisory, str) or not ID_RE.fullmatch(advisory):
             raise Failure(
-                f"{ACCEPTED} entry {number} ({package}): id must be an advisory id such as GHSA-xxxx-xxxx-xxxx, PYSEC-2026-1 or CVE-2026-1, not {advisory!r}."
+                f"{ACCEPTED} entry {number} ({package}): id must be an advisory id such as GHSA-xxxx-xxxx-xxxx, "
+                f"PYSEC-2026-1 or CVE-2026-1, not {advisory!r}."
             )
         if not isinstance(reason, str) or not reason.strip():
             raise Failure(
-                f"{ACCEPTED} entry {number} ({advisory} on {package}) needs a reason saying why the advisory is accepted."
+                f"{ACCEPTED} entry {number} ({advisory} on {package}) needs a reason saying why"
+                " the advisory is accepted."
             )
         key = (normalize(package), advisory.casefold())
         if key in found:
@@ -126,14 +129,16 @@ def inventory(path: str) -> dict[str, set[str]]:
     declared = lock.get("lock-version")
     if not isinstance(declared, str) or declared.split(".")[0] != "1":
         raise Failure(
-            f"the pylock.toml export of uv.lock has lock-version {declared!r}, not 1.x; its format changed under devkit."
+            f"the pylock.toml export of uv.lock has lock-version {declared!r}, not 1.x;"
+            " its format changed under devkit."
         )
     packages = lock.get("packages")
     if packages is None:
         raise Failure("the pylock.toml export of uv.lock has no packages array; its format changed under devkit.")
     if not isinstance(packages, list) or not all(isinstance(package, dict) for package in packages):
         raise Failure(
-            "the pylock.toml export of uv.lock holds packages that are not an array of tables; its format changed under devkit."
+            "the pylock.toml export of uv.lock holds packages that are not an array of tables;"
+            " its format changed under devkit."
         )
     found: dict[str, set[str]] = {}
     for package in packages:
@@ -151,7 +156,8 @@ def inventory(path: str) -> dict[str, set[str]]:
                     kind = table["type"]
                 local = key == "directory" or kind == "local file"
                 raise Failure(
-                    f"the pylock.toml export of uv.lock pins {name}{(LOCAL if local else REMOTE).format(kind)}; make audit cannot audit it."
+                    f"the pylock.toml export of uv.lock pins {name}{(LOCAL if local else REMOTE).format(kind)};"
+                    " make audit cannot audit it."
                 )
         if not isinstance(version, str):
             raise Failure(
@@ -162,7 +168,8 @@ def inventory(path: str) -> dict[str, set[str]]:
 
 
 def parse(service: str, rc: str, path: str) -> tuple[list[Finding], dict[str, set[str]]]:
-    """The findings in one service's report and the versions it lists per normalized name; a Failure when the report cannot be judged."""
+    """The findings in one service's report and the versions it lists per normalized name; a Failure when the report
+    cannot be judged."""
     where = f"pip-audit against {service}"
     if rc not in {"0", "1"}:
         raise Failure(f"{where} failed (exit {rc}); see its output above.")
@@ -270,7 +277,8 @@ def judge(lock: str, reports: list[tuple[str, str, str]]) -> str:
         text = f"{finding.package} {finding.version}: {finding.id} ({alias_text}{fixed})"
         if len(accepters) > 1:
             ambiguous.append(
-                f"ERROR: {text} is accepted by {len(accepters)} entries ({', '.join(e.id for e in accepters)}); keep one"
+                f"ERROR: {text} is accepted by {len(accepters)} entries ({', '.join(e.id for e in accepters)});"
+                " keep one"
             )
         elif accepters:
             accepted.append(f"  {text}: {accepters[0].reason}")
@@ -295,17 +303,20 @@ def judge(lock: str, reports: list[tuple[str, str, str]]) -> str:
         remedies = []
         if left:
             remedies.append(
-                "pin a pip-audit that audits every package of a pylock.toml, such as 2.10.1, the one devkit's fixtures pin: uv add --dev pip-audit==2.10.1, then make install"
+                "pin a pip-audit that audits every package of a pylock.toml, such as 2.10.1, the "
+                "one devkit's fixtures pin: uv add --dev pip-audit==2.10.1, then make install"
             )
         if unjudged > left:
             remedies.append("rerun make audit once pip-audit and the network work")
         if old:
             remedies.append(
-                "if pip-audit is too old for --aliases, --locked or --format json (it then exits 2), upgrade it with uv lock --upgrade-package pip-audit, then make install"
+                "if pip-audit is too old for --aliases, --locked or --format json (it then exits 2), "
+                "upgrade it with uv lock --upgrade-package pip-audit, then make install"
             )
         if unaccepted:
             remedies.append(
-                f"upgrade the package, or accept the advisory with an {ENTRY} entry in devkit.toml (package, id and a reason)"
+                f"upgrade the package, or accept the advisory with an {ENTRY} entry in devkit.toml"
+                " (package, id and a reason)"
             )
         if ambiguous:
             remedies.append(f"keep one {ENTRY} entry per finding")
@@ -333,7 +344,7 @@ def main() -> None:
             case ["check-lock", lock]:
                 print(sum(map(len, inventory(lock).values())))
             case ["judge", lock, *rest] if len(rest) % 3 == 0:
-                print(judge(lock, list(zip(rest[0::3], rest[1::3], rest[2::3]))))
+                print(judge(lock, list(zip(rest[0::3], rest[1::3], rest[2::3], strict=True))))
             case _:
                 print(
                     "usage: audit.py {check-config|check-lock LOCK|judge LOCK [SERVICE RC REPORT]...}", file=sys.stderr

@@ -346,7 +346,8 @@ def accepted_keys(entries: Any) -> set[Key]:
     for number, entry in enumerate(entries, 1):
         if stray := sorted(set(entry) - ENTRY_KEYS):
             raise Failure(
-                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only file, function and reason."
+                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)};"
+                " it reads only file, function and reason."
             )
         for name, example in (("file", '"src/app/names.py"'), ("function", '"check_name", or "<module>"')):
             value = entry.get(name)
@@ -356,7 +357,8 @@ def accepted_keys(entries: Any) -> set[Key]:
         reason = entry.get("reason")
         if not isinstance(reason, str) or not reason.strip():
             raise Failure(
-                f"{ACCEPTED} entry {number} ({show(key)}) needs a reason saying why the match is safe on a trailing newline."
+                f"{ACCEPTED} entry {number} ({show(key)}) needs a reason saying why the match is safe"
+                " on a trailing newline."
             )
         if key in found:
             raise Failure(f"{ACCEPTED} accepts {show(key)} twice; remove one entry.")
@@ -400,7 +402,8 @@ def config() -> tuple[set[Key], set[str]]:
     accepted, excluded = accepted_keys(table.get("accepted", [])), excluded_files(table.get("excluded", []))
     if both := sorted(key for key in accepted if key[0] in excluded):
         raise Failure(
-            f"{ACCEPTED} accepts {show(both[0])}, a file {EXCLUDED} excludes; remove the accepted entry, an excluded file is not scanned."
+            f"{ACCEPTED} accepts {show(both[0])}, a file {EXCLUDED} excludes; remove the accepted entry,"
+            " an excluded file is not scanned."
         )
     return accepted, excluded
 
@@ -408,7 +411,10 @@ def config() -> tuple[set[Key], set[str]]:
 def check_config() -> str:
     accepted, excluded = config()
     scanned = [path for path in python_files(ROOT, [ROOT]) if path.relative_to(ROOT).as_posix() not in excluded]
-    return f"[python.anchored-match]: {len(accepted)} accepted entry(ies), {len(excluded)} excluded file(s); the gate scans the {len(scanned)} Python file(s) git lists."
+    return (
+        f"[python.anchored-match]: {len(accepted)} accepted entry(ies), {len(excluded)} excluded file(s); "
+        f"the gate scans the {len(scanned)} Python file(s) git lists."
+    )
 
 
 def run() -> str:
@@ -429,7 +435,8 @@ def run() -> str:
             errors.append(
                 f"ERROR: cannot read {name}: {said}"
                 if isinstance(exc, OSError)
-                else f"ERROR: cannot parse {name} with Python {platform.python_version()} ({sys.executable}): {type(exc).__name__}: {said}"
+                else f"ERROR: cannot parse {name} with Python {platform.python_version()}"
+                f" ({sys.executable}): {type(exc).__name__}: {said}"
             )
         else:
             found += scan(path, tree)
@@ -437,7 +444,8 @@ def run() -> str:
     new = [hit for hit in found if (hit.path, hit.function) not in accepted]
     stale = sorted(key for key in accepted - hits if key[0] not in unparsed)
     errors += [
-        f"ERROR: anchored .{hit.method}() not accepted in devkit.toml: {hit.path}:{hit.line} in {hit.function}: {hit.pattern}"
+        f"ERROR: anchored .{hit.method}() not accepted in devkit.toml:"
+        f" {hit.path}:{hit.line} in {hit.function}: {hit.pattern}"
         for hit in sorted(new)
     ]
     errors += [f"ERROR: stale {ENTRY} entry, no anchored .match() or .search() in: {show(key)}" for key in stale]
@@ -445,14 +453,16 @@ def run() -> str:
     if errors:
         remedies = (
             [
-                f"fix the file so that the Python .python-version pins parses it, or exclude it with an {EXCLUDED_ENTRY} entry in devkit.toml (file and a reason)"
+                "fix the file so that the Python .python-version pins parses it, "
+                f"or exclude it with an {EXCLUDED_ENTRY} entry in devkit.toml (file and a reason)"
             ]
             if unparsed
             else []
         )
         remedies += (
             [
-                f"use re.fullmatch (or \\A...\\Z), or accept the function with an {ENTRY} entry in devkit.toml (file, function and a reason)"
+                "use re.fullmatch (or \\A...\\Z), "
+                f"or accept the function with an {ENTRY} entry in devkit.toml (file, function and a reason)"
             ]
             if new
             else []

@@ -28,8 +28,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I drops the script's directory
 sys.path.insert(0, str(HERE.parent / "scripts" / "java"))
-from jboss_logging_sinks import generate
-from vaadin_node_version import fail, lines, listed, verified
+from jboss_logging_sinks import generate  # noqa: E402 (needs the sys.path lines above)
+from vaadin_node_version import fail, lines, listed, verified  # noqa: E402 (needs the sys.path lines above)
 
 # OWNERS in the generator is a set; this list keeps the order of the command java/parent/pom.xml documents.
 CLASSES = ["org.jboss.logging.Logger", "org.jboss.logging.BasicLogger", "io.quarkus.logging.Log"]
@@ -88,7 +88,8 @@ def main(argv: list[str]) -> int:
                     f"{sinks} is not what jboss-logging {logging_v} and quarkus-core {core_v} generate",
                     *(detail or ["its lines are the generated ones in another order or with duplicates"]),
                     "regenerate it with: python3 -I scripts/java/jboss_logging_sinks.py "
-                    f"{repo / logging_rel}:{repo / core_rel} {' '.join(CLASSES)} > java/config/findsecbugs-crlf-jboss-logging.txt",
+                    f"{repo / logging_rel}:{repo / core_rel} {' '.join(CLASSES)}"
+                    " > java/config/findsecbugs-crlf-jboss-logging.txt",
                 ]
             )
         )

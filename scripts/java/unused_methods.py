@@ -43,7 +43,8 @@ def accepted_methods() -> set[str]:
     table = java_config.java_table("unused-methods")
     if stray := sorted(table.keys() - {"accepted"}):
         raise Failure(
-            f"[java.unused-methods] in devkit.toml sets unknown key(s) {', '.join(map(java_program.printable, stray))}; it reads only accepted."
+            f"[java.unused-methods] in devkit.toml sets unknown key(s) {', '.join(map(java_program.printable, stray))};"
+            " it reads only accepted."
         )
     entries = table.get("accepted", [])
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
@@ -52,7 +53,8 @@ def accepted_methods() -> set[str]:
     for number, entry in enumerate(entries, 1):
         if stray := sorted(entry.keys() - {"method", "reason"}):
             raise Failure(
-                f"{ENTRY} entry {number} sets unknown key(s) {', '.join(map(java_program.printable, stray))}; it reads only method and reason."
+                f"{ENTRY} entry {number} sets unknown key(s) {', '.join(map(java_program.printable, stray))};"
+                " it reads only method and reason."
             )
         method, reason = entry.get("method"), entry.get("reason")
         if not isinstance(method, str) or not METHOD.fullmatch(method):
@@ -118,8 +120,9 @@ def main() -> None:
     if new or stale:
         remedies = (
             [
-                f"delete each method with the tests that only call it, or accept it with a {ENTRY} entry (method, reason) "
-                'in devkit.toml; a method only listed methods call is listed too (.devkit/docs/contract.md, "Unused methods")'
+                f"delete each method with the tests that only call it, or accept it with a {ENTRY} entry "
+                "(method, reason) in devkit.toml; a method only listed methods call is listed too "
+                '(.devkit/docs/contract.md, "Unused methods")'
             ]
             if new
             else []

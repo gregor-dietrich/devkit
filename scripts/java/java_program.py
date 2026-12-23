@@ -117,7 +117,8 @@ def compiled_modules(modules: list[str], what: str, not_this: tuple[str, ...]) -
 
 
 def java_command(java: str) -> str:
-    """The absolute java command: the programs run elsewhere, so a path relative to the project root must be made absolute here."""
+    """The absolute java command: the programs run elsewhere, so a path relative to the project root must be made
+    absolute here."""
     if (found := shutil.which(java)) is None:
         raise Failure(f"cannot find the java command {java!r}.")
     return os.path.abspath(found)

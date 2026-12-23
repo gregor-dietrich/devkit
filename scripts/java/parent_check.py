@@ -21,6 +21,7 @@ parent. What else it refuses is listed in docs/contract.md ("Parent POM").
 import contextlib
 import functools
 import html.entities
+import itertools
 import os
 import re
 import stat
@@ -581,20 +582,20 @@ def holds(pom: ET.Element, group: str | None, artifact: str | None) -> bool:
 
 def stands_for(wanted: tuple[str, str], found: tuple[str, str]) -> bool:
     """Whether the found (groupId, artifactId) is the wanted one; one written with ${ may stand for it, and counts."""
-    return all(expected == got or "${" in got for expected, got in zip(wanted, found))
+    return all(expected == got or "${" in got for expected, got in zip(wanted, found, strict=True))
 
 
 def is_plugin(plugin: ET.Element, wanted: tuple[str, str]) -> bool:
-    """Whether the <plugin> is the wanted (groupId, artifactId) as Maven reads it: its groupId, org.apache.maven.plugins when
-    absent, and its artifactId, trimmed; stands_for says what a coordinate written with ${ counts as."""
+    """Whether the <plugin> is the wanted (groupId, artifactId) as Maven reads it: its groupId, org.apache.maven.plugins
+    when absent, and its artifactId, trimmed; stands_for says what a coordinate written with ${ counts as."""
     group = raw(plugin, "groupId")
     group = "org.apache.maven.plugins" if group is None else group
     return stands_for(wanted, (group, raw(plugin, "artifactId") or ""))
 
 
 def if_another(kind: str, *coordinate: str | None) -> str:
-    """What a refusal adds, inside its closing parenthesis, for a coordinate written with ${: stands_for counts it as the
-    refused one, and it may be another plugin or BOM (kind)."""
+    """What a refusal adds, inside its closing parenthesis, for a coordinate written with ${: stands_for counts it as
+    the refused one, and it may be another plugin or BOM (kind)."""
     return (
         f"; if it is another {kind}, write its coordinates literally"
         if any("${" in (c or "") for c in coordinate)
@@ -655,8 +656,8 @@ def check_platform_plugins(path: Path, pom: ET.Element, deepest: int, reached: i
 
 
 def check_imports(path: Path, pom: ET.Element, deepest: int) -> None:
-    """Refuse a BOM import of the project pom that keeps a platform version apart from the devkit release: once a project
-    pom inherits the Quarkus parent, quarkus-bom at any version and another io.quarkus.platform BOM at any but
+    """Refuse a BOM import of the project pom that keeps a platform version apart from the devkit release: once a
+    project pom inherits the Quarkus parent, quarkus-bom at any version and another io.quarkus.platform BOM at any but
     ${quarkus.platform.version}; once one inherits the Vaadin parent, any com.vaadin BOM. The two rules on a groupId
     alone take it as written: a project's own ${project.groupId} BOM is none of theirs."""
     for dependency in elements(pom, MANAGED):
@@ -671,9 +672,9 @@ def check_imports(path: Path, pom: ET.Element, deepest: int) -> None:
             )
         if deepest >= QUARKUS and group == "io.quarkus.platform" and version != "${quarkus.platform.version}":
             raise Failure(
-                f"{shown(path)} imports io.quarkus.platform:{artifact} at {version or 'no version'}: a Quarkus platform "
-                "BOM must move with devkit's Quarkus parent; set its <version> to ${quarkus.platform.version} (a module "
-                "that needs the BOM inherits the Quarkus parent)."
+                f"{shown(path)} imports io.quarkus.platform:{artifact} at {version or 'no version'}: a Quarkus "
+                "platform BOM must move with devkit's Quarkus parent; set its <version> to ${quarkus.platform.version} "
+                "(a module that needs the BOM inherits the Quarkus parent)."
             )
         if deepest >= VAADIN and group == "com.vaadin":
             raise Failure(
@@ -995,7 +996,7 @@ def check() -> str:
                 f"devkit {pin}'s parent POM declares {f'version {found}' if found else 'no <version>'}: the pinned "
                 "tag does not match its parent POM, which makes it a defective devkit release; pin another one."
             )
-        for above, entry in zip(shipped, shipped[1:]):
+        for above, entry in itertools.pairwise(shipped):
             parent = entry.pom.find("parent")
             wanted = os.path.relpath(DEVKIT / above.path, (DEVKIT / entry.path).parent)
             if parent is None or (

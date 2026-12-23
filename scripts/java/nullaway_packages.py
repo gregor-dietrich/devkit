@@ -86,7 +86,8 @@ def below(name: str, packages: list[str]) -> str | None:
 
 
 def excluded_lines(module: str, value: str, excluded: list[str]) -> list[str]:
-    """The ERROR lines of the module's annotated packages that lie below an excluded one and are not excluded themselves."""
+    """The ERROR lines of the module's annotated packages that lie below an excluded one and are not excluded
+    themselves."""
     lines = []
     for package in value.split(","):
         if package not in excluded and (found := below(package, excluded)) is not None:

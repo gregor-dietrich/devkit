@@ -83,7 +83,8 @@ def accepted_pairs(entries: Any) -> dict[Pair, int | None]:
     for number, entry in enumerate(entries, 1):
         if stray := sorted(set(entry) - ENTRY_KEYS):
             raise Failure(
-                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)}; it reads only files, max-tokens and reason."
+                f"{ACCEPTED} entry {number} sets unknown key(s) {', '.join(stray)};"
+                " it reads only files, max-tokens and reason."
             )
         files = entry.get("files")
         if not is_strings(files) or len(files) != 2:
@@ -298,7 +299,8 @@ def run(jscpd: str) -> str:
         if (ceiling := settings.accepted[key]) and found[key][0] < ceiling:
             total = found[key][0]
             print(
-                f"NOTE: {show(key)} measures {total} tokens, below its max-tokens of {ceiling}; lower max-tokens to {total}."
+                f"NOTE: {show(key)} measures {total} tokens, below its max-tokens of {ceiling};"
+                f" lower max-tokens to {total}."
             )
     return f"jscpd: no duplicated code beyond the {len(settings.accepted)} accepted file pair(s)."
 

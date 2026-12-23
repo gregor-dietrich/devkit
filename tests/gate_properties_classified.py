@@ -38,7 +38,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))  # -I drops the script's directory
-from vaadin_node_version import fail, lines
+from vaadin_node_version import fail, lines  # noqa: E402 (needs the sys.path line above)
 
 CLASSES = {"pin", "force", "tuning", "accepted", "closed", "inert"}
 BASES = {"case", "measured", "read", "while"}
@@ -92,7 +92,7 @@ def main(argv: list[str]) -> int:
             [row.replace("\t", " | ") for row in side]
             for side in ([r for r in snap if r not in rows], [r for r in rows if r not in snap])
         ]
-        first = next((i for i, (a, b) in enumerate(zip(rows, snap)) if a != b), min(len(rows), len(snap)))
+        first = next((i for i, (a, b) in enumerate(zip(rows, snap, strict=False)) if a != b), min(len(rows), len(snap)))
         where = f"table line {entries[first][0]}" if first < len(entries) else "the end of the table"
         problems += [
             f"the table's rows differ from {snapshot} line for line: first difference at row {first + 1} ({where})",
@@ -113,7 +113,7 @@ def main(argv: list[str]) -> int:
         word, _, text = basis.partition(" ")
         text = text.strip()
 
-        def bad(message: str) -> None:
+        def bad(message: str, number: int = number, row: str = row) -> None:
             problems.append(f"table line {number} ({row}): {message}")
 
         if cls not in CLASSES:

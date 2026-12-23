@@ -87,7 +87,7 @@ def render_table(headers: list[str], alignments: list[str], data_rows: list[list
                 row_parts.append(val.ljust(widths[i]))
         data_lines.append("| " + " | ".join(row_parts) + " |")
 
-    return "\n".join([header_line, sep_line] + data_lines) + "\n"
+    return "\n".join([header_line, sep_line, *data_lines]) + "\n"
 
 
 def main() -> None:
@@ -238,7 +238,7 @@ def main() -> None:
 
     md += render_table(file_headers, file_alignments, file_table_data)
 
-    with open(report_path, "w") as file:
+    with open(report_path, "w", encoding="utf-8") as file:
         file.write(md)
 
     print(f"Written to {report_path}")

@@ -22,6 +22,7 @@ Check (offline):  jboss_logging_sinks.py --check FILE
   validates every line against the same rule; one ERROR line per bad line, exit 1.
 """
 
+import itertools
 import re
 import subprocess
 import sys
@@ -69,7 +70,7 @@ def generate(classpath: str, classes: list[str]) -> list[str]:
             check=True,
             timeout=JAVAP_TIMEOUT_SECONDS,
         ).stdout.splitlines()
-        for signature, descriptor in zip(javap, javap[1:]):
+        for signature, descriptor in itertools.pairwise(javap):
             name = re.match(r"\s+public .*?(\w+)\(", signature)
             desc = re.fullmatch(r"\s+descriptor: (\(.*\)V)", descriptor)
             if name and desc and name[1] in NAMES:
