@@ -2188,6 +2188,17 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   failsafe run without relying on user-property promotion. A project that
   wants any of them back sets it to `true` in its own
   `<systemPropertyVariables>`.
+- Surefire and failsafe also hand the test JVM the id of their execution, as
+  `devkit.execution`, so that every execution runs, under a bare `mvn` too.
+  Without it they skip one whose settings match an earlier one's, which the
+  targets do not show. They also take two for the same that split the tests: by
+  `<groups>` in one and `<excludedGroups>` in the other, or by a JUnit engine
+  that one includes and the other excludes. Two that differ in nothing but the
+  id run the same tests twice. The id does not reach a module that inherits no
+  devkit parent, or one whose `<systemPropertyVariables
+  combine.self="override">` leaves it out: there, give the second execution a
+  `<reportsDirectory>` of its own, `target/<name>-reports`
+  ([Scripts](#scripts)).
 - It configures the compiler (`-Werror`, `-Xlint:all` minus `classfile`,
   Error Prone with NullAway; `@SuppressWarnings("serial")` or
   `("this-escape")` silences one site, and a module where the construct is
@@ -2822,14 +2833,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   - `make test` and `make coverage`: under `surefire.` and `failsafe.`,
     `excludeJUnit5Engines` and `includeJUnit5Engines`. These are not pinned
     either, so a module's own lists written as nested elements are ignored
-    there, and no engine's tests are left out. Lists written as one string, or
-    with `combine.self="override"`, apply there; under a bare `mvn` every form
-    does. Where they apply, the plugin skips the second of two executions alike
-    but that one includes an engine and the other excludes it, as a repeat of
-    the first, and the targets do not show it. To split the tests by engine,
-    write the lists as one string and give the second execution a
-    `<reportsDirectory>` of its own: `target/<name>-reports`, since
-    `make coverage` reads no other ([Scripts](#scripts)).
+    there, and no engine's tests are left out: two executions split by such
+    lists each run the tests of every engine. Lists written as one string, or
+    with `combine.self="override"`, apply there, so split the tests by engine
+    with those; under a bare `mvn` every form applies.
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it finds
