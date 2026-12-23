@@ -272,7 +272,7 @@ def load_reader(path: Path) -> Any:
     sys.dont_write_bytecode = True
     try:
         spec.loader.exec_module(module)
-    except Exception as error:  # noqa: BLE001 - whatever the file does at import is the file's failure
+    except Exception as error:  # whatever the file does at import is the file's failure
         fail(f"{path} does not load: {error!r}")
     finally:
         sys.dont_write_bytecode = dont_write
@@ -442,7 +442,7 @@ def judge(reader: Any, name: str, text: str, answer: Any) -> tuple[bool, list[st
         result = (reader.read_pnpm_lock if kind == "lockfile" else reader.read_workspace_overrides)(Memory(text))
     except ValueError:
         return False, []
-    except Exception as error:  # noqa: BLE001 - a crash is the reader failing open or closed by accident
+    except Exception as error:  # a crash is the reader failing open or closed by accident
         return True, [f"the reader raised {error!r}"]
     findings = [f"pnpm sees the {where} {what!r}, which the reader must refuse" for where, what in answer["refused"]]
     if kind == "lockfile":  # (what the findings call it, recorded, judged, pnpm's facts)

@@ -45,13 +45,13 @@ import os
 import re
 import struct
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote
 from xml.parsers import expat
 from xml.sax.saxutils import escape
-import xml.etree.ElementTree as ET
-from pathlib import Path
-from typing import NamedTuple
 
 # The sibling is found under -I, -P and PYTHONSAFEPATH too, which keep the script directory off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -453,13 +453,16 @@ def collected(root: Module, projects: list[Module]) -> set[str]:
     while True:
         size = len(found)
         for p in projects:
-            if p.name != root.name and not p.skips:
-                if (
+            if (
+                p.name != root.name
+                and not p.skips
+                and (
                     p.parent == root.identity
                     or p.parent in found
                     or any(lists(d, p) for d in projects if d.identity in found)
-                ):
-                    found.add(p.identity)
+                )
+            ):
+                found.add(p.identity)
         if size == 0 or size == len(found):
             return found
 

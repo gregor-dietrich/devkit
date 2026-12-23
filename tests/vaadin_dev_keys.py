@@ -24,7 +24,6 @@ vaadin.; it never passes without comparing a key to a constant.
 
 import re
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script's directory
