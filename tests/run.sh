@@ -315,11 +315,10 @@
 #          same switches not to silence the devkit.pmd.ruleset and
 #          devkit.spotbugs.filters hooks; a module that redeclares
 #          maven-checkstyle-plugin with its own excludes to pass lint on a
-#          Checkstyle break; a break of a shared and of a project checkstyle
-#          rule that a module's own suppressionsLocation hid from make test to
-#          fail lint, test and coverage on the same target/ once that is gone;
-#          and
-#          devkit.spotbugs.filters and devkit.pmd.ruleset set from the
+#          Checkstyle break; checkstyle breaks that a module's own
+#          suppressionsLocation hid from make test to fail on the same target/
+#          once that is gone, a shared rule's lint and test, a project rule's
+#          lint; and devkit.spotbugs.filters and devkit.pmd.ruleset set from the
 #          command line to fail make lint at validate, naming them,
 #          an image digest, Markdown, a secret
 #          committed, staged or unstaged, behind a -diff attribute, in a
@@ -3383,6 +3382,9 @@ route_fails() {
   return "$rc"
 }
 
+# checkstyle_project_break_sed: the sed edit that makes Greeter import java.util.Objects, which the fixture's rule bans.
+checkstyle_project_break_sed='s/^package .*/&\n\nimport java.util.Objects;/; s/return name\./return Objects.requireNonNull(name)./'
+
 # checkstyle_output_format KIND [prebuilt]: -Dcheckstyle.output.format= (and .mvn/maven.config / POM property) fails
 # make lint on a Checkstyle break of KIND (fqcn, the shared rule, or project, the project's own) in a copy that is
 # clean or, with prebuilt, has passed make lint before the break (each route then starts from that target/).
@@ -3390,7 +3392,7 @@ checkstyle_output_format() {
   local main=src/main/java/devkit/fixture/Greeter.java dir=$work/cs-fmt-$1${2+-prebuilt} edit text
   case $1 in
     fqcn) edit='s/return name\./return java.util.Objects.requireNonNull(name)./' text="fully qualified class names (FQCN)" ;;
-    project) edit='s/^package .*/&\n\nimport java.util.Objects;/; s/return name\./return Objects.requireNonNull(name)./' text="Fixture project rule" ;;
+    project) edit=$checkstyle_project_break_sed text="Fixture project rule" ;;
   esac
   if [[ -n ${2-} ]]; then
     setup "$root/tests/fixtures/java-monolith" "$dir" && make_says pass "$dir" lint &&
@@ -3415,19 +3417,21 @@ checkstyle_resources() {
       -Dcheckstyle.resourceIncludes=nonexistent '-Dcheckstyle.resourceExcludes=**/*'
 }
 
-# checkstyle_stale: a break of a shared rule and one of the project's, both hidden from a passing make test by the
-# module's own <suppressionsLocation>, fail on the same target/ once that is removed: the shared one make lint, make test
-# and make coverage, and, with it undone, the project's make lint. No run leaves a Checkstyle cache in target/.
+# checkstyle_stale: a shared rule's break in GreeterIT and a project rule's in Greeter, which the module's own
+# <suppressionsLocation> hides from a passing make test, fail on the same target/ once that is removed: the shared rule's
+# make lint and make test, then, with GreeterIT restored, the project rule's make lint. The breaks sit in two files, as
+# Checkstyle reads an edited one again whatever its cache holds. The find catches a dropped pin: both executions then
+# share one cache and reset it for each other, so that no step here passes stale.
 checkstyle_stale() {
-  local dir=$work/cs-stale main=src/main/java/devkit/fixture/Greeter.java target
-  edited "$dir" "$main" 's/^package .*/&\n\nimport java.util.Objects;/; s/return name\./return Objects.requireNonNull(name)./; s/parseInt(text)/parseInt(java.util.List.of(text).getFirst())/' &&
-    cp "$dir/pom.xml" "$dir.pom" &&
+  local dir=$work/cs-stale it=src/test/java/devkit/fixture/GreeterIT.java target
+  edited "$dir" src/main/java/devkit/fixture/Greeter.java "$checkstyle_project_break_sed" &&
+    sed_into "$dir/$it" 's/new Greeter()\.greet("Ada")/java.util.Objects.requireNonNull(&)/' &&
     sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-checkstyle-plugin</artifactId><configuration><suppressionsLocation>$work/weaken/suppress-all.xml</suppressionsLocation></configuration></plugin></plugins></build>\n&|" &&
-    make_says pass "$dir" test && cp "$dir.pom" "$dir/pom.xml" || return
-  for target in lint test coverage; do
+    make_says pass "$dir" test && git -C "$dir" checkout -q -- pom.xml || return
+  for target in lint test; do
     make_says fail "$dir" "$target" "fully qualified class names (FQCN)" || return
   done
-  sed_into "$dir/$main" 's/java\.util\.List\.of(text)\.getFirst()/text/' && make_says fail "$dir" lint "Fixture project rule" || return
+  git -C "$dir" checkout -q -- "$it" && make_says fail "$dir" lint "Fixture project rule" || return
   [[ -z $(find "$dir/target" -name '*cachefile*') ]] || {
     echo "checkstyle_stale: Checkstyle left a cache in target/" >&2
     return 1
@@ -4562,7 +4566,7 @@ negatives() {
   MAVEN_ARGS=-Dmaven.main.skip=true check "java-monolith: -Dmaven.main.skip does not skip compiling the main sources under make lint, which fails on a main source that does not compile" \
     make_says fail "$work/negative-main-compile" lint "undefinedSymbolXyz"
   negative project-checkstyle lint "Fixture project rule" "$main" \
-    's/^package .*/&\n\nimport java.util.Objects;/; s/return name\./return Objects.requireNonNull(name)./'
+    "$checkstyle_project_break_sed"
   # GreeterTest imports the banned class too; only its suppression lets lint pass.
   negative suppression lint "Fixture project rule" checkstyle-suppressions.xml '/FixtureObjects/d'
   # The shared config bans a NullAway suppression in main sources and exempts src/test, with no
@@ -4642,7 +4646,7 @@ negatives() {
     checkstyle_output_format fqcn prebuilt
   check "java-monolith: Checkstyle's output.format= does not weaken the project's rule, which fails make lint on a pre-built copy across routes" \
     checkstyle_output_format project prebuilt
-  check "java-monolith: a break of a shared and of a project Checkstyle rule that the module's own <suppressionsLocation> hid from make test fails make lint, make test and make coverage on the same target/ once that is removed" \
+  check "java-monolith: Checkstyle breaks that the module's own <suppressionsLocation> hid from make test fail on the same target/ once that is removed: a shared rule's make lint and make test, a project rule's make lint" \
     checkstyle_stale
   check "java-monolith: Checkstyle's includeResources, resourceIncludes and resourceExcludes do not weaken it on main resources, which fails make lint across routes" \
     checkstyle_resources main

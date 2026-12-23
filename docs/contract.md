@@ -1519,11 +1519,6 @@ project root, a complete Checkstyle configuration (a `Checker` root). The parent
 runs it as the checkstyle plugin's execution `project`, with its own
 `configLocation` and `outputFile`, and the shared config at plugin level.
 
-Checkstyle reads every file on each run, in both executions: the parent sets
-the plugin's `cacheFile` to `/dev/null`. A cache would skip a file that passed
-under a `suppressionsLocation` even after that is removed. A module that sets
-its own `<cacheFile>` has that gap until its `target/` is removed.
-
 `make lint` runs `checkstyle:check` and `checkstyle:check@project`. The
 execution's `check` goal binds to `verify` by default, so `make test`,
 `make coverage` and `make install` run the project's rules too. The
@@ -1535,6 +1530,11 @@ optional `SuppressionXpathFilter` likewise reads
 file exists. A project with no rules
 of its own commits an empty `<module name="Checker"/>`; `make check` fails
 when the file is missing.
+
+Neither execution keeps a cache: the parent sets the plugin's `cacheFile` to
+`/dev/null`, since a file that passed under a `suppressionsLocation` could keep
+passing after its removal. A module's own `<cacheFile>`, or a `cacheFile`
+property in `checkstyle-project.xml`, can bring that back.
 
 ### Unused methods
 

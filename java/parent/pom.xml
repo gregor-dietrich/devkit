@@ -1169,10 +1169,9 @@
             <propertyExpansion>
               org.checkstyle.google.suppressionfilter.config=${project.basedir}/checkstyle-suppressions.xml
               org.checkstyle.google.suppressionxpathfilter.config=${project.basedir}/checkstyle-xpath-suppressions.xml</propertyExpansion>
-            <!-- No cache, in both executions: Checkstyle records each file that passed and skips it
-                 until the file or the rules change, and a suppressionsLocation is not among what it
-                 compares, so a file passed under one since removed would pass on. The plugin has no
-                 switch for it, and an empty element brings back its default, a file in target/. -->
+            <!-- No cache, for both executions: a file that passed under a module's
+                 suppressionsLocation could keep passing after that is removed. An empty element
+                 brings back the plugin's default, a file in target/. -->
             <cacheFile>/dev/null</cacheFile>
             <consoleOutput>true</consoleOutput>
             <!-- No failsOnError: it stops Checkstyle before the plugin logs the violation, so
