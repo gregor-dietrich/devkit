@@ -1551,8 +1551,7 @@ in full (`Final` alone also matches `NoFinalizer`):
 A project's own Checkstyle rules live in `checkstyle-project.xml` at the
 project root, a complete Checkstyle configuration (a `Checker` root). The parent
 runs it as the checkstyle plugin's execution `project`, with its own
-`configLocation`, `cacheFile` and `outputFile`, and the shared config at plugin
-level.
+`configLocation` and `outputFile`, and the shared config at plugin level.
 
 `make lint` runs `checkstyle:check` and `checkstyle:check@project`. The
 execution's `check` goal binds to `verify` by default, so `make test`,
@@ -1565,6 +1564,11 @@ optional `SuppressionXpathFilter` likewise reads
 file exists. A project with no rules
 of its own commits an empty `<module name="Checker"/>`; `make check` fails
 when the file is missing.
+
+Neither execution keeps a cache: the parent sets the plugin's `cacheFile` to
+`/dev/null`, since a file that passed under a `suppressionsLocation` could keep
+passing after that is removed. A module's own `<cacheFile>`, or a `cacheFile`
+property in `checkstyle-project.xml`, can bring that back.
 
 ### Unused methods
 

@@ -1160,7 +1160,6 @@
               </goals>
               <configuration>
                 <configLocation>${maven.multiModuleProjectDirectory}/checkstyle-project.xml</configLocation>
-                <cacheFile>${project.build.directory}/checkstyle-project-cachefile</cacheFile>
                 <outputFile>${project.build.directory}/checkstyle-project-result.xml</outputFile>
               </configuration>
             </execution>
@@ -1175,6 +1174,10 @@
             <propertyExpansion>
               org.checkstyle.google.suppressionfilter.config=${project.basedir}/checkstyle-suppressions.xml
               org.checkstyle.google.suppressionxpathfilter.config=${project.basedir}/checkstyle-xpath-suppressions.xml</propertyExpansion>
+            <!-- No cache, for both executions: a file that passed under a module's
+                 suppressionsLocation could keep passing after that is removed. An empty element
+                 brings back the plugin's default, a file in target/. -->
+            <cacheFile>/dev/null</cacheFile>
             <consoleOutput>true</consoleOutput>
             <!-- No failsOnError: it stops Checkstyle before the plugin logs the violation, so
                  under make lint's -q only "There is 1 error reported" would show. failOnViolation

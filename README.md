@@ -790,6 +790,11 @@ PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set
 `<skipPmdError>true</skipPmdError>` in that module's own maven-pmd-plugin
 `<configuration>` ([contract](docs/contract.md#parent-pom)).
 
+Checkstyle no longer keeps a cache in `target/`. A file that had passed under a
+module's `<suppressionsLocation>` kept passing on that `target/` after the
+setting was removed; `make lint`, `make test` and `make coverage` now report it,
+as a CI job on a fresh checkout did.
+
 `make lint` and `make test` now fail on every main class NullAway does not
 check: one outside the packages `nullaway.annotated.packages` names (by default
 the groupId) that is not `@NullMarked`, generated classes and classes of an
