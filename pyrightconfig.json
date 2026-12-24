@@ -1,5 +1,5 @@
 {
-  // Type-checks devkit's own Python (README, "Gating devkit itself"). No consumer uses this file.
+  // Type-checks devkit's own Python (docs/gating-devkit.md). No consumer uses this file.
   "exclude": ["tests/fixtures", "jscpd/controls"], // as in ruff.toml
   "pythonVersion": "3.11", // the floor scripts/lib/python.sh checks
   "pythonPlatform": "All",

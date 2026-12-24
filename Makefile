@@ -1,6 +1,6 @@
 # devkit gates itself with the targets it ships: GATES=tree (the default) runs
 # the working tree's scripts, GATES=release those of the release devkit.toml
-# pins (README, "Gating devkit itself"). The tree branch is devkit's own: a
+# pins (docs/gating-devkit.md). The tree branch is devkit's own: a
 # consumer's Makefile has the shape docs/contract.md shows. `make check` or
 # `make check-devkit` on its own defaults to GATES=release, the only mode they
 # apply to; a bare `make` counts as its default goal, help, so stays in tree.

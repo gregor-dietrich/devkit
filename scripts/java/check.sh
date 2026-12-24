@@ -7,7 +7,7 @@ cd "$PROJECT_ROOT"
 
 if [[ ! -f checkstyle-project.xml ]]; then
     echo "ERROR: checkstyle-project.xml not found at the project root. Exiting."
-    echo "Please add checkstyle-project.xml with the project's own Checkstyle rules (an empty <module name=\"Checker\"/> for a project without rules of its own), which devkit's parent POM runs as checkstyle execution 'project'; see .devkit/docs/contract.md, and .devkit/README.md when upgrading from v0.1.x."
+    echo "Please add checkstyle-project.xml with the project's own Checkstyle rules (an empty <module name=\"Checker\"/> for a project without rules of its own), which devkit's parent POM runs as checkstyle execution 'project'; see .devkit/docs/contract.md, and .devkit/docs/upgrade/from-v0.1.x.md when upgrading from v0.1.x."
     exit 12
 fi
 

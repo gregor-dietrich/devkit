@@ -173,7 +173,7 @@ else
 fi
 
 # The fixtures pin uv exactly at UV_FLOOR and allow uv_build from UV_FLOOR up
-# to the next minor (README, "Gating devkit itself"): one off it fails here.
+# to the next minor (docs/gating-devkit.md): one off it fails here.
 read -r floor below certifi_floor <<<"$(python3 -I -c 'import runpy, sys
 major, minor, *_ = floor = (module := runpy.run_path(sys.argv[1]))["UV_FLOOR"]
 print(".".join(map(str, floor)), f"{major}.{minor + 1}", ".".join(map(str, module["CERTIFI_FLOOR"])))' "$script")"

@@ -1,4 +1,4 @@
-# Lints and formats devkit's own Python (README, "Gating devkit itself"). No
+# Lints and formats devkit's own Python (docs/gating-devkit.md). No
 # consumer uses this file: a project's ruff reads the project's own settings.
 target-version = "py311" # the floor scripts/lib/python.sh checks
 line-length = 120

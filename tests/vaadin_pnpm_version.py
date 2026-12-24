@@ -10,8 +10,7 @@ Vaadin runs the pnpm that FrontendTools.DEFAULT_PNPM_VERSION names, read from th
 tests/vaadin_node_version.py reads DEFAULT_NODE_VERSION. The check fails unless that is devkit.vaadinPnpm, so that a
 Vaadin bump moving the pnpm is noticed. A missing or unreadable PACKAGE, a missing devkit.vaadinPnpm, jar or constant
 fails it; it never passes without comparing the two values. It does not look into that pnpm: which parser version
-it bundles, and whether tests/pnpm_readers_truth.js still describes it, is checked by hand (README, "Gating devkit
-itself").
+it bundles, and whether tests/pnpm_readers_truth.js still describes it, is checked by hand (docs/gating-devkit.md).
 """
 
 import json
@@ -45,8 +44,8 @@ def main(argv: list[str]) -> int:
     if default != pnpm:
         fail(
             f"devkit.vaadinPnpm in {package} is {pnpm}, but flow-build-tools {flow} (Vaadin {vaadin}) "
-            f"defaults to pnpm {default}; check the parser pin and the model of pnpm against {default} as the "
-            f'README\'s "Gating devkit itself" describes, then set devkit.vaadinPnpm to {default}'
+            f"defaults to pnpm {default}; check the parser pin and the model of pnpm against {default} as "
+            f"docs/gating-devkit.md describes, then set devkit.vaadinPnpm to {default}"
         )
     print(f"devkit.vaadinPnpm {pnpm} is the default pnpm of flow-build-tools {flow} (Vaadin {vaadin})")
     return 0

@@ -43,7 +43,7 @@ QUARKUS, VAADIN = 1, 2  # their places in PARENTS
 DEVKIT_GROUP = "de.vptr.devkit"
 # Properties of the base parent that its derived parents own: a consumer sets neither.
 HOOKS = {"devkit.spotbugs.filters", "devkit.pmd.ruleset"}
-UPGRADE_HINT = 'see "Upgrading from v0.1.x" in .devkit/README.md'
+UPGRADE_HINT = "see .devkit/docs/upgrade/from-v0.1.x.md"
 # Maven merges these lists with the parent's by position unless the consumer appends; what a
 # merge drops is the message's tail.
 APPEND_LISTS = {

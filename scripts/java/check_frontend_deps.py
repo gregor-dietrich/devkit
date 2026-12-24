@@ -173,7 +173,7 @@ def load_min_pins(toml_path: Path) -> dict[str, str]:
     table = f"[frontend.min-pins] in {toml_path}"
     remedy = (
         "List the project's npm minimums there (an empty table declares none); "
-        "when upgrading from v0.1.x, see .devkit/README.md."
+        "when upgrading from v0.1.x, see .devkit/docs/upgrade/from-v0.1.x.md."
     )
     if not toml_path.is_file():
         raise ValueError(f"Missing {table}: no such file. {remedy}")

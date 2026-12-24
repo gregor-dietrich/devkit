@@ -29,7 +29,9 @@
 #          globs and EREs match files and labels, that every function of run.sh
 #          is named by other code of it, that run.sh runs make only through
 #          make_out and logged (and that the check rejects a run elsewhere), run
-#          every script through shellcheck, that every tests/*_test.sh setting
+#          every script through shellcheck, that the README links every file
+#          of docs/upgrade/ and no other (and that the check rejects a missing
+#          and a dead link), that every tests/*_test.sh setting
 #          GIT_CONFIG_GLOBAL points it at its own $work/gitconfig, keeps the
 #          caller's git template, XDG git files and system attributes out and
 #          git's automatic gc and maintenance off (and that the check rejects
@@ -991,6 +993,18 @@ git_isolated_rejects() {
   return $status
 }
 
+# upgrade_notes_linked [README]: README's lines linking into docs/upgrade/ are one list item per file there, so a
+# consumer's bump finds each.
+upgrade_notes_linked() {
+  diff <(for f in "$root"/docs/upgrade/*; do f=${f##*/from-}; echo "- [Upgrading from ${f%.md}](docs/upgrade/from-$f)"; done | sort) \
+    <(grep -F '](docs/upgrade/' "${1:-$root/README.md}" | sort)
+}
+# upgrade_notes_linked_rejects SED LINE: upgrade_notes_linked fails on a README run through SED, its diff holding LINE.
+upgrade_notes_linked_rejects() {
+  local out
+  ! out=$(upgrade_notes_linked <(sed "$1" "$root/README.md")) && grep -qxF -e "$2" <<<"$out"
+}
+
 shellcheck_all() {
   (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh scripts/lib/git_status/git tests/*.sh)
 }
@@ -1596,6 +1610,11 @@ shell_part() {
   check "run.sh: make runs only in make_out and logged, where a timed-out check's output is kept or already printed" make_direct "$root/tests/run.sh"
   check "run.sh: the make_out check rejects a make run elsewhere, naming its function" make_direct_rejects
   check "shellcheck" shellcheck_all
+  check "the README links every file of docs/upgrade/, and no other" upgrade_notes_linked
+  check "the upgrade link check rejects a README that misses a file" \
+    upgrade_notes_linked_rejects '/^- .*from-v0\.14\.x/d' '< - [Upgrading from v0.14.x](docs/upgrade/from-v0.14.x.md)'
+  check "the upgrade link check rejects a link to no file" \
+    upgrade_notes_linked_rejects 's/^\(- .*\)from-v0\.14\.x\.md/\1from-v0.14.md/' '> - [Upgrading from v0.14.x](docs/upgrade/from-v0.14.md)'
   check "tests: every test that sets GIT_CONFIG_GLOBAL points it at its own \$work/gitconfig and keeps the caller's git template, XDG git files and system attributes out and git's automatic gc and maintenance off" git_isolated
   check "tests: the git isolation check rejects a test that keeps GIT_TEMPLATE_DIR" \
     git_isolated_rejects 's/ GIT_TEMPLATE_DIR / /' "unset GIT_TEMPLATE_DIR"
@@ -8552,7 +8571,7 @@ installed() { # installed DIR: make install in DIR, its output shown only when i
 }
 
 relocked() { # relocked DIR: uv lock in DIR with the pinned uv, then installed
-  # Under the cutoff a fixture's committed uv.lock was made with (README, "Gating devkit itself"):
+  # Under the cutoff a fixture's committed uv.lock was made with (docs/gating-devkit.md):
   # what a test adds resolves no release younger than 24 hours, and the plain lock after it keeps
   # the versions and drops the recorded cutoff (uv sync --locked rejects a lock that records one).
   (cd "$1" && "$uv" lock -q --exclude-newer "24 hours" && "$uv" lock -q) && installed "$1"
@@ -8606,7 +8625,7 @@ py_uninstalled() { # a dev tool removed from .venv behind uv's back is drift
 py_drifted() { # py_drifted NAME [TARGET]: a package installed behind uv's back (extra), or a uv.lock changed without make install (lock), fails make TARGET (default test)
   local dir=$work/py-drift-$1${2:+-$2}
   py_copy single "drift-$1${2:+-$2}" installed || return
-  # Under devkit's 24-hour pin cutoff (README, Gating devkit itself), and the lock change drops a dependency, so nothing resolves anew.
+  # Under devkit's 24-hour pin cutoff (docs/gating-devkit.md), and the lock change drops a dependency, so nothing resolves anew.
   if [[ $1 == extra ]]; then
     "$uv" pip install -q --exclude-newer "24 hours" --python "$dir/.venv/bin/python" six
   else
@@ -9178,7 +9197,7 @@ select_shard() {
 # at every |, so none holds a group.
 java_map() {
   cat <<'EOF'
--	README.md AGENTS.md CLAUDE.md GEMINI.md LICENSE Makefile devkit.toml renovate.json ruff.toml pyrightconfig.json .gitea/* .markdownlintignore .git-blame-ignore-revs
+-	README.md docs/gating-devkit.md docs/upgrade/* AGENTS.md CLAUDE.md GEMINI.md LICENSE Makefile devkit.toml renovate.json ruff.toml pyrightconfig.json .gitea/* .markdownlintignore .git-blame-ignore-revs
 -	jscpd/* tests/pyright/* tests/pnpm-yaml/package-lock.json markdown/audit-ignore make/python-uv.mk scripts/python/* tests/fixtures/python-uv-*
 -	scripts/branch.sh scripts/rebase.sh scripts/tag.sh scripts/untag.sh scripts/check_versions.sh scripts/closure_audit.* scripts/lint_python.sh scripts/maven_checksums.sh
 -	scripts/lib/get_uv.sh scripts/lib/get_venv.sh scripts/lib/inert.sh scripts/lib/release_tag.sh scripts/lib/resolve_rev.sh

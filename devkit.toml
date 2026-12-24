@@ -1,5 +1,5 @@
 # The release whose gates make lint-repo GATES=release runs on devkit itself
-# (README, "Gating devkit itself").
+# (docs/gating-devkit.md).
 [devkit]
 url = "ssh://git@git.vptr.de:222/gregor/devkit.git"
 version = "v0.16.0"

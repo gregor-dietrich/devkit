@@ -10,7 +10,10 @@ break a gate silently.
 
 | Path | What it is |
 | ---- | ---------- |
+| `README.md` | What devkit is and why, how a project adopts and bumps it, and the release procedure |
 | `docs/contract.md` | The consumer contract: what a consumer commits, `devkitw`, the Make targets, scripts, repository gates, git hooks, Maven and uv configuration. Every other file is written against it |
+| `docs/upgrade/` | The upgrade steps, one file per release line a bump starts from (`from-vX.Y.x.md`), each linked in the README's "Upgrading" |
+| `docs/gating-devkit.md` | How devkit gates itself, and what each bump of a pin takes |
 | `devkitw` | The wrapper a consumer copies verbatim: fetches the pinned commit once per machine, fails closed |
 | `make/` | `common.mk` and the language files `java-maven.mk` and `python-uv.mk` a consumer's `Makefile` includes |
 | `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh`, `check_versions.sh` and `lint_python.sh`, devkit's own `make audit`, `make maven-checksums`, `make check-versions` and `make lint-python`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
@@ -28,12 +31,14 @@ break a gate silently.
   release, and reaches the consumer through a bump.
 - `docs/contract.md` is the interface. A change to what a consumer
   commits, runs or may override updates the contract in the same change;
-  one that makes a consumer act also adds upgrade steps to the README for
-  the next release (`### Upgrading from vX.Y.x`). Where a gate can tell
-  that a step was skipped, the same change makes that gate (`make check`,
-  `make lint` or the target the step concerns) fail until it is done, so
-  whoever fixes a bump's pull request is led to every step; a step no gate
-  can detect, such as the `make clean` below, stays prose only.
+  one that makes a consumer act also adds upgrade steps to
+  `docs/upgrade/from-vX.Y.x.md`, named after the newest release tag (v0.16.0:
+  `from-v0.16.x.md`), not after the version the tree declares. A change that
+  finds no such file creates it and links it in the README's "Upgrading". Where
+  a gate can tell that a step was skipped, the same change makes that gate
+  (`make check`, `make lint` or the target the step concerns) fail until it is
+  done, so whoever fixes a bump's pull request is led to every step; a step no
+  gate can detect, such as the `make clean` below, stays prose only.
 - A change to the parent's compiler arguments tells consumers in its
   upgrade note to run `make clean` once after the bump:
   maven-compiler-plugin does not recompile up-to-date classes for a changed
@@ -41,8 +46,8 @@ break a gate silently.
 - Name no consumer repository or person in shipped files; describe a
   consumer by its shape (a Maven monolith, a uv workspace).
 - A dependency pin bump takes only a release published at least 24 hours
-  before the bump's commit (README, "Gating devkit itself", lists the pins
-  it covers). `devkit.toml`'s pin of devkit's own release is not one.
+  before the bump's commit (`docs/gating-devkit.md` lists the pins it
+  covers). `devkit.toml`'s pin of devkit's own release is not one.
 - Shell scripts pass shellcheck; Python helpers pass ruff and pyright
   (`make lint-python`) and run on python3 3.11 or later (`scripts/lib/python.sh`
   checks the floor before any helper, and `tests/run.sh floor` runs the shell
@@ -149,7 +154,7 @@ break a gate silently.
   and what in `tests/run.sh` decides which java checks CI's shards run, and
   fails where one is in none (a change to the rest of it takes one reviewer).
 - A closure bump that changes nothing but its `package-lock.json`,
-  regenerated as the README's "Gating devkit itself" prescribes, takes a
+  regenerated as `docs/gating-devkit.md` prescribes, takes a
   `quick` `/agent-kit:ai-review` instead. Its one reviewer reads, from the
   npm tarballs whose sha512 matches the lockfile, the diff of every package
   whose version moves and the whole of any package it adds: the 24-hour
@@ -161,16 +166,16 @@ break a gate silently.
 - `make lint-repo` runs devkit's repository gates over its own tree: pins,
   decisions, gitleaks and markdownlint. `GATES=tree` (the default) runs the
   working tree's scripts, `GATES=release` those of the release
-  `devkit.toml` pins; CI runs both (README, "Gating devkit itself").
+  `devkit.toml` pins; CI runs both (`docs/gating-devkit.md`).
   `make lint-repo` also runs `make lint-python`, ruff and pyright over devkit's
   own Python (`ruff.toml`, `pyrightconfig.json`), with the working tree's script
   either way.
 - `make test` runs the shell, python and floor parts of `tests/run.sh`, and
   `make test-all` the java part too. The java part is left to CI, whose
   checks `main` requires, except on a release's tree, where `make test` adds
-  it (README, "Gating devkit itself"). `tests/run.sh shell`, `floor`, `java`
-  or `python` runs one part; its header lists what each part needs. The
-  shell part needs the npm registry and GitHub on first use; the floor part
+  it (`docs/gating-devkit.md`). `tests/run.sh shell`, `floor`, `java` or
+  `python` runs one part; its header lists what each part needs. The shell
+  part needs the npm registry and GitHub on first use; the floor part
   runs the shell part's tests and inline Python checks under a CPython 3.11 and
   the newest stable one, which the pinned uv finds installed or downloads, and
   it and the java and python parts need the network on every run (the java and
@@ -183,7 +188,7 @@ break a gate silently.
   weekly, and a release is tagged only after it passes. A new closure joins its
   list in the `Makefile`.
 - `make maven-checksums` regenerates `java/checksums/checksums.sha256`
-  (network); README, "Gating devkit itself", lists the changes that need it.
+  (network); `docs/gating-devkit.md` lists the changes that need it.
 - `make hooks` once per clone; `make gate` runs `make lint-repo test` and
   records a passing clean HEAD, so `pre-push` skips it. Commit first, then
   run `make gate`, then push.
