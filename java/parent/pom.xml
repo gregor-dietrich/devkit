@@ -548,8 +548,7 @@
                  they do not). test, groups, excludedGroups and debugForkedProcess are forced only:
                  a developer passes them to a bare mvn. So are excludeJUnit5Engines and
                  includeJUnit5Engines: pinned, a module's own nested lists would apply under the
-                 targets too, and of two executions split by them the plugin skips the second, as a
-                 repeat of the first. -->
+                 targets too, and could leave an engine's tests out. -->
             <jvm combine.self="override" />
             <additionalClasspathElements combine.self="override" />
             <excludes combine.self="override" />
@@ -575,6 +574,12 @@
               <quarkus.log.console.enabled>false</quarkus.log.console.enabled>
               <quarkus.log.file.enabled>false</quarkus.log.file.enabled>
               <maven.home>${maven.home}</maven.home>
+              <!-- Gives each execution a checksum of its own: the plugin skips one whose settings have
+                   the checksum of an earlier one, and joins them without a separator. So
+                   <groups>slow</groups> beside an empty excludedGroups counts as the reverse, as
+                   does a JUnit engine included as one excluded, and the tests of the second
+                   execution of such a split would not run (#501). -->
+              <devkit.execution>${mojo.executionId}</devkit.execution>
             </systemPropertyVariables>
           </configuration>
         </plugin>
@@ -630,6 +635,8 @@
               <quarkus.log.console.enabled>false</quarkus.log.console.enabled>
               <quarkus.log.file.enabled>false</quarkus.log.file.enabled>
               <maven.home>${maven.home}</maven.home>
+              <!-- As surefire's. -->
+              <devkit.execution>${mojo.executionId}</devkit.execution>
             </systemPropertyVariables>
           </configuration>
         </plugin>

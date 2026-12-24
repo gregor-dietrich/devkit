@@ -2205,6 +2205,20 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   failsafe run without relying on user-property promotion. A project that
   wants any of them back sets it to `true` in its own
   `<systemPropertyVariables>`.
+- Surefire and failsafe also hand the test JVM the id of their execution, as
+  `devkit.execution`. They skip an execution whose settings match an earlier
+  one's, and the id makes them differ, so every execution runs, under a bare
+  `mvn` too; two that differ in nothing else run the same tests twice, also
+  where one is failsafe's `default`, which the parent brings, or surefire's
+  `default-test`, which Maven does. Without the id, the second of two otherwise
+  alike is also skipped where one includes a JUnit engine that the other
+  excludes or, under the targets, where the `<groups>` of one are the
+  `<excludedGroups>` of the other. The targets do not show it. The id does not
+  reach a module that inherits no devkit parent, or one whose own
+  `combine.self="override"` drops it: there, give the second execution a
+  `<reportsDirectory>` of its own, `target/<name>-reports`
+  ([Scripts](#scripts)). Accepted: the parent check does not refuse such an
+  override, which skips no execution where the module has one per plugin.
 - It configures the compiler (`-Werror`, `-Xlint:all` minus `classfile`,
   Error Prone with NullAway; `@SuppressWarnings("serial")` or
   `("this-escape")` silences one site, and a module where the construct is
@@ -2841,12 +2855,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     either, so a module's own lists written as nested elements are ignored
     there, and no engine's tests are left out. Lists written as one string, or
     with `combine.self="override"`, apply there; under a bare `mvn` every form
-    does. Where they apply, the plugin skips the second of two executions alike
-    but that one includes an engine and the other excludes it, as a repeat of
-    the first, and the targets do not show it. To split the tests by engine,
-    write the lists as one string and give the second execution a
-    `<reportsDirectory>` of its own: `target/<name>-reports`, since
-    `make coverage` reads no other ([Scripts](#scripts)).
+    does.
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it finds

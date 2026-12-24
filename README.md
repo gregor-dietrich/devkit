@@ -730,6 +730,22 @@ contract's [Scripts](docs/contract.md#scripts) section has the details.
   `<redirectTestOutputToFile>true</redirectTestOutputToFile>` in the module's
   own surefire or failsafe configuration.
 
+In a module that inherits a devkit parent, surefire and failsafe now run every
+execution its pom gives them, with the exception the
+[contract](docs/contract.md#parent-pom) names. They could skip the second of
+two, and `make test` and `make coverage` did not say so: one that repeats the
+first, or one that runs the tests the first leaves out, split by group or by
+JUnit engine. With the bump:
+
+- Tests that never ran may now fail: fix them.
+- Remove an execution that only repeats another, such as a failsafe one of your
+  own beside the parent's `default`, or a surefire one beside Maven's
+  `default-test`: its tests now run twice. The log of a bare `mvn verify` names
+  each execution by its id, such as `(default-test)`.
+- Two executions split by JUnit engine lists in nested elements also run every
+  test twice under the targets, which ignore those lists. Lists written as one
+  comma-separated string apply there.
+
 `make lint-md` now also fails on a line that only its last word takes past
 column 80, which devkit's default profile let through: MD013 runs in
 markdownlint's stern mode. With the bump:
