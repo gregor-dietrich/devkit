@@ -674,7 +674,7 @@
 #          start, and help:effective-pom with a key set must name the key's
 #          variable and the threshold 0, and hold no key, key element or
 #          suppression file; kill runs here only to stop dev
-#          mode (the shell part tests it). Needs procps (pgrep, pkill, ps), JDK 25, python3, git >= 2.36 (SSH signing; lint-secrets' remerge)
+#          mode (the shell part tests it). Needs bash >= 4, make, procps (pgrep, pkill, ps), JDK 25, python3 >= 3.11, git >= 2.36 (SSH signing; lint-secrets' remerge)
 #          and ssh-keygen (OpenSSH 8.1 or later), to sign and verify the tag,
 #          curl, tar, sha256sum or shasum, node with npm and the network (the
 #          default DEVKIT_MAVEN_MIRROR list, of which Maven Central alone

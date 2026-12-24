@@ -17,6 +17,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    container: node:22.24.0-trixie@sha256:797b650165d4bcb42a5b09cf1322cd75269a46d9aa4c7dcfae4442f30b0380ea
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,4 +28,4 @@ jobs:
           check-latest: true # not an older 22.x the runner has cached
       - run: .gitea/apt_install.sh make
       - run: make audit
-        timeout-minutes: 10 # a step's, which act_runner enforces; a job's it only logs
+        timeout-minutes: 10

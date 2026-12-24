@@ -2,6 +2,11 @@
 # lint-repo jobs run make lint-repo on devkit's own tree, once with the working
 # tree's gates and once with the previous release's, which devkit.toml pins
 # (lint-python runs the working tree's in both).
+# Every job here and in audit.yml names the image it runs in, Debian 13; a bump
+# changes all of them together. runs-on only picks a runner: the image its
+# configuration maps that label to, which can differ between runners, is not
+# used. The java jobs install no package, so the image has to bring what
+# tests/run.sh's header lists for the java part, the JDK and node aside.
 # Actions are pinned by commit SHA; the comment names the tag it resolved from.
 # The lint-repo, java and python jobs download gitleaks for lint-secrets,
 # verifying the linux_x64 pin, and the lint-repo and shell jobs ruff for
@@ -23,19 +28,14 @@
 # much higher: the runner ends a job after 3 hours (its job containers run
 # sleep 10800). Each is a backstop behind tests/run.sh's per-check limit for
 # the test steps, and the only bound for make lint-repo and make audit (#266).
-# It is on the step because act_runner enforces a step's timeout-minutes and
-# only logs a job's; .gitea/apt_install.sh bounds its own apt-get calls, and
-# the other setup steps without one stay bounded by the runner's own timeout
-# alone. No job needs the checkout's token (lint-repo's release fetch sets its
-# own header, and every test remote is local), so no checkout leaves it for
-# later steps.
-# Accepted risk: the runner may share one tool cache across jobs, as
-# act_runner's container mode does by default (not checked on this runner). If
-# it does, root in a pull request's job can replace the node or the JDK the
-# setup actions cached, and other jobs, a push to main and audit.yml's weekly
-# run among them, run it: check-latest downloads node again only once a newer
-# 22.x is out, and a cached JDK 25 is never downloaded again. Closing it is the
-# runner's configuration, not this file's.
+# .gitea/apt_install.sh bounds its own apt-get calls, and the other setup steps
+# without one stay bounded by the runner's own timeout alone. No job needs the
+# checkout's token (lint-repo's release fetch sets its own header, and every
+# test remote is local), so no checkout leaves it for later steps.
+# Accepted risk: the runner gives every job the socket of its Docker daemon by
+# default (not checked on these runners), so a pull request's job can reach the
+# runner's images and its other jobs' containers, a push to main's among them.
+# Closing it is the runner's configuration, not this file's.
 name: ci
 
 on:
@@ -49,6 +49,7 @@ permissions:
 jobs:
   lint-repo:
     runs-on: ubuntu-latest
+    container: node:22.24.0-trixie@sha256:797b650165d4bcb42a5b09cf1322cd75269a46d9aa4c7dcfae4442f30b0380ea
     strategy:
       fail-fast: false # a failing leg must not cancel the other's verdict
       matrix:
@@ -82,6 +83,7 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    container: node:22.24.0-trixie@sha256:797b650165d4bcb42a5b09cf1322cd75269a46d9aa4c7dcfae4442f30b0380ea
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,6 +98,7 @@ jobs:
 
   shell:
     runs-on: ubuntu-latest
+    container: node:22.24.0-trixie@sha256:797b650165d4bcb42a5b09cf1322cd75269a46d9aa4c7dcfae4442f30b0380ea
     strategy:
       fail-fast: false # a failing leg must not cancel the other's verdict
       matrix:
@@ -124,6 +127,7 @@ jobs:
 
   java:
     runs-on: ubuntu-latest
+    container: node:22.24.0-trixie@sha256:797b650165d4bcb42a5b09cf1322cd75269a46d9aa4c7dcfae4442f30b0380ea
     strategy:
       fail-fast: false # a failing leg must not cancel the others' verdicts
       matrix:
@@ -146,6 +150,7 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
+    container: node:22.24.0-trixie@sha256:797b650165d4bcb42a5b09cf1322cd75269a46d9aa4c7dcfae4442f30b0380ea
     strategy:
       fail-fast: false # a failing leg must not cancel the other's verdict
       matrix:

@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Installs the given packages in a CI job, as root: .gitea/apt_install.sh PACKAGE...
-# When all of them are installed, as in most jobs, it uses no network.
-# Ubuntu's servers can disagree for hours while they sync, which fails apt-get
-# update with "File has unexpected size", and apt's own Acquire::Retries does
-# not retry that. So update and the download are tried up to four times, 15 s
-# apart, alternating between the network's package cache (apt-cacher-ng, which
-# can hold an older, consistent index) and Ubuntu's servers. An unreachable
-# cache only makes update warn; the download then fails, and the next attempt
-# goes direct. Each apt-get call is ended after 180 s: one that hangs would
-# otherwise hold the job until the runner's own timeout. At worst that adds up
-# to about 30 minutes. The install runs once, from the downloaded files: ending
-# apt-get leaves its dpkg running and holding the lock, so a retry would fail.
+# When all of them are installed, it uses no network.
+# A distribution's servers can disagree for hours while they sync (seen on
+# Ubuntu's), which fails apt-get update with "File has unexpected size", and
+# apt's own Acquire::Retries does not retry that. So update and the download are
+# tried up to four times, 15 s apart, alternating between the network's package
+# cache (apt-cacher-ng, which can hold an older, consistent index) and the
+# distribution's servers. An unreachable cache only makes update warn; the
+# download then fails, and the next attempt goes direct. Each apt-get call is
+# ended after 180 s: one that hangs would otherwise hold the job until the
+# runner's own timeout. At worst that adds up to about 30 minutes. The install
+# runs once, from the downloaded files: ending apt-get leaves its dpkg running
+# and holding the lock, so a retry would fail.
 # A stale or hostile cache can keep a job on an old index, whose signature stays
-# valid (Ubuntu's InRelease files name no expiry), but cannot forge a package.
+# valid (Debian's main suite names no expiry), but cannot forge a package.
 set -euo pipefail
 
 apt() { # ARGUMENT...: apt-get under the time limit

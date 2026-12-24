@@ -25,7 +25,7 @@
   ],
   "packageRules": [
     {
-      "description": "The runner forces its own manager list over enabledManagers, so the other managers are switched off here: the actions, and the images in tests/fixtures/, are not this file's to bump.",
+      "description": "The runner forces its own manager list over enabledManagers, so the other managers are switched off here: the actions and the images are not this file's to bump.",
       "matchManagers": [
         "dockerfile",
         "docker-compose",
