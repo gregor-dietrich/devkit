@@ -1285,6 +1285,11 @@
                  it redeclares the plugin with its own <skip> (docs/contract.md, Parent POM). -->
             <skip>false</skip>
             <checkSkip>false</checkSkip>
+            <!-- No index of the files that passed: it does not notice a changed
+                 eclipse-formatter.xml, so check and apply would skip them after a bump. -->
+            <upToDateChecking>
+              <enabled>false</enabled>
+            </upToDateChecking>
             <java>
               <eclipse>
                 <file>${maven.multiModuleProjectDirectory}/.devkit/java/config/eclipse-formatter.xml</file>
