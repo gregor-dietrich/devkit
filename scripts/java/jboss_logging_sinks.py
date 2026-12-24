@@ -22,6 +22,7 @@ Check (offline):  jboss_logging_sinks.py --check FILE
   validates every line against the same rule; one ERROR line per bad line, exit 1.
 """
 
+import itertools
 import re
 import subprocess
 import sys
@@ -64,13 +65,16 @@ def generate(classpath: str, classes: list[str]) -> list[str]:
     for cls in classes:
         javap = subprocess.run(
             ["javap", "-s", "-public", "-cp", classpath, cls],
-            capture_output=True, text=True, check=True, timeout=JAVAP_TIMEOUT_SECONDS,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=JAVAP_TIMEOUT_SECONDS,
         ).stdout.splitlines()
-        for signature, descriptor in zip(javap, javap[1:]):
+        for signature, descriptor in itertools.pairwise(javap):
             name = re.match(r"\s+public .*?(\w+)\(", signature)
             desc = re.fullmatch(r"\s+descriptor: (\(.*\)V)", descriptor)
             if name and desc and name[1] in NAMES:
-                params = re.findall(PARAM, desc[1][1:desc[1].index(")")])
+                params = re.findall(PARAM, desc[1][1 : desc[1].index(")")])
                 slots = ",".join(map(str, sink_slots(name[1], params)))
                 lines.add(f"{cls.replace('.', '/')}.{name[1]}{desc[1]}:{slots}")
     return sorted(lines)
@@ -82,7 +86,7 @@ def check(path: str) -> list[str]:
     with open(path, encoding="utf-8") as handle:
         for number, line in enumerate(handle.read().splitlines(), 1):
             match = LINE.fullmatch(line)
-            owner, name, params = (match[1], match[2], re.findall(PARAM, match[3])) if match else (None,) * 3
+            owner, name, params = (match[1], match[2], re.findall(PARAM, match[3])) if match else ("", "", [])
             if not match or owner not in OWNERS or name not in NAMES:
                 problem = "not owner.method(descriptor)V:indices of a known owner and log method"
             elif match[4] != ",".join(map(str, sink_slots(name, params))):

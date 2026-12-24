@@ -25,9 +25,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))  # -I drops the script's directory
-sys.path.insert(0, str(HERE.parent / "scripts" / "java"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script's directory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "java"))
 from jboss_logging_sinks import generate
 from vaadin_node_version import fail, lines, listed, verified
 
@@ -43,10 +42,12 @@ def jar(paths: dict[str, str], checksums: Path, artifact: str) -> tuple[str, str
     """The one listed jar of ARTIFACT as (version, path); any other count fails naming what was found."""
     found = sorted(path for path in paths if JARS[artifact].fullmatch(path))
     if len(found) != 1:
-        fail(f"{checksums} must list exactly one {artifact} jar, found: {', '.join(found) or 'none'}; two "
-             "mean two of the closures it records resolve different versions, so the check cannot tell which "
-             "one Quarkus logs through")
-    return JARS[artifact].fullmatch(found[0])[1], found[0]
+        fail(
+            f"{checksums} must list exactly one {artifact} jar, found: {', '.join(found) or 'none'}; two "
+            "mean two of the closures it records resolve different versions, so the check cannot tell which "
+            "one Quarkus logs through"
+        )
+    return Path(found[0]).parent.name, found[0]
 
 
 def main(argv: list[str]) -> int:
@@ -71,19 +72,26 @@ def main(argv: list[str]) -> int:
         except (subprocess.TimeoutExpired, OSError) as error:
             fail(f"javap failed on {jars}: {error}")
         except ValueError as error:
-            fail(f"jboss_logging_sinks.py cannot classify a log method of {jars} ({error}); "
-                 "classify the parameter in its sink_slots before regenerating the file")
+            fail(
+                f"jboss_logging_sinks.py cannot classify a log method of {jars} ({error}); "
+                "classify the parameter in its sink_slots before regenerating the file"
+            )
     current = sinks.read_text(encoding="utf-8").splitlines()
     if current != generated:
         extra = sorted(set(generated) - set(current))
         missing = sorted(set(current) - set(generated))
         detail = [*lines("only the generated set has:", "+", extra), *lines("only the file has:", "-", missing)]
-        fail("\n".join([
-            f"{sinks} is not what jboss-logging {logging_v} and quarkus-core {core_v} generate",
-            *(detail or ["its lines are the generated ones in another order or with duplicates"]),
-            "regenerate it with: python3 -I scripts/java/jboss_logging_sinks.py "
-            f"{repo / logging_rel}:{repo / core_rel} {' '.join(CLASSES)} > java/config/findsecbugs-crlf-jboss-logging.txt",
-        ]))
+        fail(
+            "\n".join(
+                [
+                    f"{sinks} is not what jboss-logging {logging_v} and quarkus-core {core_v} generate",
+                    *(detail or ["its lines are the generated ones in another order or with duplicates"]),
+                    "regenerate it with: python3 -I scripts/java/jboss_logging_sinks.py "
+                    f"{repo / logging_rel}:{repo / core_rel} {' '.join(CLASSES)}"
+                    " > java/config/findsecbugs-crlf-jboss-logging.txt",
+                ]
+            )
+        )
     print(f"{sinks} is what jboss-logging {logging_v} and quarkus-core {core_v} generate")
     return 0
 

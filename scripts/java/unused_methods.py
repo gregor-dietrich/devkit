@@ -42,14 +42,20 @@ def accepted_methods() -> set[str]:
     """The methods devkit.toml accepts; none when it has no [java.unused-methods] accepted entries."""
     table = java_config.java_table("unused-methods")
     if stray := sorted(table.keys() - {"accepted"}):
-        raise Failure(f"[java.unused-methods] in devkit.toml sets unknown key(s) {', '.join(map(java_program.printable, stray))}; it reads only accepted.")
+        raise Failure(
+            f"[java.unused-methods] in devkit.toml sets unknown key(s) {', '.join(map(java_program.printable, stray))};"
+            " it reads only accepted."
+        )
     entries = table.get("accepted", [])
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise Failure(f"{ENTRY} in devkit.toml must be an array of tables, each with a method and a reason.")
     accepted: set[str] = set()
     for number, entry in enumerate(entries, 1):
         if stray := sorted(entry.keys() - {"method", "reason"}):
-            raise Failure(f"{ENTRY} entry {number} sets unknown key(s) {', '.join(map(java_program.printable, stray))}; it reads only method and reason.")
+            raise Failure(
+                f"{ENTRY} entry {number} sets unknown key(s) {', '.join(map(java_program.printable, stray))};"
+                " it reads only method and reason."
+            )
         method, reason = entry.get("method"), entry.get("reason")
         if not isinstance(method, str) or not METHOD.fullmatch(method):
             raise Failure(f"{ENTRY} entry {number} needs a method in the form {FORM}, not {method!r}.")
@@ -112,15 +118,30 @@ def main() -> None:
         sys.exit(1)
     new, stale = sorted(found - accepted), sorted(accepted - found)
     if new or stale:
-        remedies = [f"delete each method with the tests that only call it, or accept it with a {ENTRY} entry (method, reason) "
-                    'in devkit.toml; a method only listed methods call is listed too (.devkit/docs/contract.md, "Unused methods")'] if new else []
+        remedies = (
+            [
+                f"delete each method with the tests that only call it, or accept it with a {ENTRY} entry "
+                "(method, reason) in devkit.toml; a method only listed methods call is listed too "
+                '(.devkit/docs/contract.md, "Unused methods")'
+            ]
+            if new
+            else []
+        )
         remedies += ["remove the stale entries from devkit.toml"] if stale else []
-        print("\n".join([f"ERROR: no production code calls {java_program.printable(method)}" for method in new]
-                        + [f"ERROR: stale {ENTRY} entry, not an unused method: {method}" for method in stale]), file=sys.stderr)
+        print(
+            "\n".join(
+                [f"ERROR: no production code calls {java_program.printable(method)}" for method in new]
+                + [f"ERROR: stale {ENTRY} entry, not an unused method: {method}" for method in stale]
+            ),
+            file=sys.stderr,
+        )
         print(f"To fix: {'; '.join(remedies)}.", file=sys.stderr)
         sys.exit(1)
-    print(f"Unused methods: none beyond the {len(accepted)} accepted in devkit.toml. Modules read: {', '.join(compiled)}."
-          if compiled else "Unused methods: no module has a compiled class, so nothing was checked.")
+    print(
+        f"Unused methods: none beyond the {len(accepted)} accepted in devkit.toml. Modules read: {', '.join(compiled)}."
+        if compiled
+        else "Unused methods: no module has a compiled class, so nothing was checked."
+    )
 
 
 if __name__ == "__main__":

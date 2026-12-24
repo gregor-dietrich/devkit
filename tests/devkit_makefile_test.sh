@@ -13,6 +13,7 @@
 # met before visiting any, and does so even with rc=0 in the environment. It
 # then visits a POM holding the plugins the real check_frontend_deps.py pins,
 # and fails when that visit fails or the script does not pin both.
+# lint-repo runs scripts/lint_python.sh in tree and in release mode.
 # check-hooks runs the working tree's scripts/hooks.sh, which `make hooks`
 # installs from, with DEVKIT set to the tree in its environment, in release
 # mode too, while check-devkit still compares against the stub. make test runs
@@ -93,6 +94,9 @@ ok_mode() { # ok_mode DESCRIPTION EXPECTED_MODE: rc 0 and that mode
 fails_with() { # fails_with DESCRIPTION MESSAGE: rc != 0, message, stub unused
   verdict "$1" "$( ((rc != 0)) && [[ $out == *"$2"* ]] && [[ $(mode) == tree ]] && echo ok || echo no)"
 }
+runs_lint_python() { # runs_lint_python DESCRIPTION: rc 0 and the tree's own script run, by its relative path
+  verdict "$1" "$( ((rc == 0)) && [[ $'\n'$out$'\n' == *$'\n'scripts/lint_python.sh$'\n'* ]] && echo ok || echo no)"
+}
 msg='make check applies to GATES=release only'
 
 run -- check
@@ -103,6 +107,7 @@ run -- check check-devkit
 ok_mode "make check check-devkit selects release" release
 run -- lint-repo
 ok_mode "make lint-repo selects tree" tree
+runs_lint_python "make lint-repo runs lint-python"
 run --
 ok_mode "a bare make selects tree" tree
 run -- check-versions
@@ -115,6 +120,7 @@ run GATES=tree -- check
 fails_with "GATES=tree in the environment with check fails likewise" "$msg"
 run -- GATES=release lint-repo
 ok_mode "make GATES=release lint-repo selects release" release
+runs_lint_python "make GATES=release lint-repo runs the tree's lint-python"
 run -- GATES=bogus lint-repo
 fails_with "GATES=bogus fails naming the choices" "GATES must be tree or release"
 

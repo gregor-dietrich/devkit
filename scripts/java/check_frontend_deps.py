@@ -30,8 +30,9 @@ import sys
 import tomllib
 import zipfile
 import zlib
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, NoReturn, Optional, Set, Tuple, cast
+from typing import Any, NamedTuple, NoReturn, cast
 
 # Repo root is the consuming project: $PROJECT_ROOT, which devkit's make includes
 # export to every recipe, else the current working directory.
@@ -69,24 +70,51 @@ BLOCK_HEADER = re.compile(r"[|>][1-9]?[+-]?")
 COMMENT = re.compile(r" +#.*")
 # Fields pnpm writes at four spaces below an entry or importer, by section (packages: also "version" on
 # an entry whose key's version holds a colon: a URL, git or file one), and those that hold dependencies.
-LOCK_FIELDS: Dict[str, FrozenSet[str]] = {
+LOCK_FIELDS: dict[str, frozenset[str]] = {
     "packages": frozenset(
-        "resolution engines cpu os libc hasBin deprecated peerDependencies peerDependenciesMeta "
-        "bundledDependencies".split()
+        [
+            "resolution",
+            "engines",
+            "cpu",
+            "os",
+            "libc",
+            "hasBin",
+            "deprecated",
+            "peerDependencies",
+            "peerDependenciesMeta",
+            "bundledDependencies",
+        ]
     ),
-    "snapshots": frozenset("dependencies optionalDependencies transitivePeerDependencies optional".split()),
+    "snapshots": frozenset(["dependencies", "optionalDependencies", "transitivePeerDependencies", "optional"]),
     "importers": frozenset(
-        "dependencies devDependencies optionalDependencies dependenciesMeta publishDirectory linkDirectory "
-        "configDependencies packageManagerDependencies".split()
+        [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "dependenciesMeta",
+            "publishDirectory",
+            "linkDirectory",
+            "configDependencies",
+            "packageManagerDependencies",
+        ]
     ),
 }
 DEPENDENCY_FIELDS = frozenset(
-    "dependencies devDependencies optionalDependencies configDependencies packageManagerDependencies".split()
+    ["dependencies", "devDependencies", "optionalDependencies", "configDependencies", "packageManagerDependencies"]
 )
 # Settings of pnpm-workspace.yaml that make pnpm use another lockfile or skip its checks.
 REFUSED_SETTINGS = frozenset(
-    "gitBranchLockfile mergeGitBranchLockfiles lockfileDir trustLockfile excludeLinksFromLockfile "
-    "cacheDir storeDir configDependencies pnpmfile".split()
+    [
+        "gitBranchLockfile",
+        "mergeGitBranchLockfiles",
+        "lockfileDir",
+        "trustLockfile",
+        "excludeLinksFromLockfile",
+        "cacheDir",
+        "storeDir",
+        "configDependencies",
+        "pnpmfile",
+    ]
 )
 # pnpm's separator between a selector's parent and child: a ">" not preceded by a space, "|" or "@".
 OVERRIDE_SEPARATOR = re.compile(r"(?<=[^ |@])>")
@@ -97,14 +125,14 @@ RANGE = re.compile(r"(?![0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$)[\^~<>=v
 
 # Location of the core versions manifest inside vaadin-core-internal, newest layout first:
 # Vaadin 25.3 moved it from the jar root into META-INF/VAADIN/versions/.
-CORE_MANIFEST_MEMBERS: Tuple[str, ...] = (
+CORE_MANIFEST_MEMBERS: tuple[str, ...] = (
     "META-INF/VAADIN/versions/vaadin-core-versions.json",
     "vaadin-core-versions.json",
 )
 
 # The bundle jar whose package-lock.json carries the versions vaadin-core-versions.json omits.
 # Vaadin's dev mode resolves it, but no gate's build does, so the check resolves it itself. The
-# prod bundle, which a build does resolve, carries no package-lock.json (Vaadin 25.0–25.3: only
+# prod bundle, which a build does resolve, carries no package-lock.json (Vaadin 25.0-25.3: only
 # config/stats.json).
 BUNDLE_ARTIFACT = "vaadin-dev-bundle"
 
@@ -135,7 +163,7 @@ REGEN_HINT = (
 )
 
 
-def load_min_pins(toml_path: Path) -> Dict[str, str]:
+def load_min_pins(toml_path: Path) -> dict[str, str]:
     """Read the project's npm minimums, "<npm-package>" = "<min>", from [frontend.min-pins].
 
     The project names the security-sensitive packages that Vaadin's frontend generator can
@@ -156,7 +184,7 @@ def load_min_pins(toml_path: Path) -> Dict[str, str]:
         raise ValueError(f"{toml_path} is not valid TOML: {exc}") from exc
     if not isinstance(frontend, dict) or "min-pins" not in frontend:
         raise ValueError(f"Missing {table}. {remedy}")
-    frontend_map = cast(Dict[str, Any], frontend)
+    frontend_map = cast(dict[str, Any], frontend)
     stray = sorted(key for key in frontend_map if key != "min-pins")
     if stray:
         raise ValueError(
@@ -165,14 +193,14 @@ def load_min_pins(toml_path: Path) -> Dict[str, str]:
     pins = frontend_map["min-pins"]
     if not isinstance(pins, dict):
         raise ValueError(f"{table} must be a table.")
-    pins_map = cast(Dict[str, Any], pins)
+    pins_map = cast(dict[str, Any], pins)
     for pkg, minimum in pins_map.items():
         # An unquoted dotted name (chart.js = "1.2.3") parses as a TOML dotted key: a nested table.
         if isinstance(minimum, dict):
             raise ValueError(f'{pkg}.* in {table} is a table: quote package names that contain ".", "@" or "/".')
         if not isinstance(minimum, str) or not STABLE.fullmatch(minimum):
             raise ValueError(f"{pkg} = {json.dumps(minimum, default=str)} in {table} is not a stable x.y.z version.")
-    return cast(Dict[str, str], pins_map)
+    return cast(dict[str, str], pins_map)
 
 
 def maven_cmd() -> str:
@@ -233,7 +261,7 @@ def load_json(path: Path) -> Any:
         raise ValueError(f"{path} is not valid JSON: {exc}") from exc
 
 
-def read_lines(path: Path) -> List[str]:
+def read_lines(path: Path) -> list[str]:
     """Read a YAML file as UTF-8 text, split on "\\n" and "\\r\\n" only.
 
     str.splitlines() also splits at U+2028, U+0085 and others, where a YAML parser would not. A lone
@@ -262,9 +290,9 @@ class YamlLine(NamedTuple):
 
     indent: int
     dashes: int  # the "- " prefixes
-    key: Optional[str]
+    key: str | None
     value: str
-    block: Optional[int]  # the column a block scalar's text must be deeper than, when the value opens one
+    block: int | None  # the column a block scalar's text must be deeper than, when the value opens one
 
 
 def quoted_end(text: str, start: int = 0) -> int:
@@ -281,7 +309,7 @@ def flow_end(text: str) -> int:
     A quote may open only where it cannot be part of a plain scalar for one reader and not the other:
     directly after "{", "[", "," or ": ". A "#" may stand only inside a word, where it opens no comment.
     """
-    closers: List[str] = []
+    closers: list[str] = []
     opener = True
     i = 0
     while i < len(text):
@@ -334,7 +362,7 @@ def parse_line(line: str) -> YamlLine:
     rest = line[column:].rstrip(" ")
     if not rest:
         raise LineError("expected a key or a value")
-    key: Optional[str] = None
+    key: str | None = None
     if rest[0] in "'\"":
         end = quoted_end(rest)
         if rest.startswith(":", end) and rest[end + 1 : end + 2] in ("", " "):
@@ -347,15 +375,15 @@ def parse_line(line: str) -> YamlLine:
     rest = rest.lstrip(" ")
     if key is not None and (not rest or rest[0] == "#"):
         return YamlLine(indent, dashes, key, "", None)
-    block: Optional[int] = None
+    block: int | None = None
     if rest[0] in "'\"":
         end = quoted_end(rest)
     elif rest[0] in "[{":
         end = flow_end(rest)
-    elif rest[0] in "|>":
+    elif header := BLOCK_HEADER.match(rest):
         if key is None and not dashes:
             raise LineError("expected a block scalar below a key or a list item")
-        end, block = BLOCK_HEADER.match(rest).end(), column if key is not None else dash  # type: ignore[union-attr]
+        end, block = header.end(), column if key is not None else dash
     else:
         text = rest.partition(" #")[0].rstrip(" ")
         check_plain(text)
@@ -411,10 +439,10 @@ class LockDocument:
     """What read_pnpm_lock has seen of one document: versions found, and where in a section it is."""
 
     def __init__(self) -> None:
-        self.found: Dict[str, Set[str]] = {}
+        self.found: dict[str, set[str]] = {}
         self.versions = 0  # lockfileVersion lines
-        self.seen: Set[str] = set()  # packages:, importers: and snapshots: keys
-        self.section: Optional[str] = None
+        self.seen: set[str] = set()  # packages:, importers: and snapshots: keys
+        self.section: str | None = None
         self.closed = False  # the section is written {}
         self.prev = 0  # indentation of the section's last line
         self.entry = self.empty = self.colon = self.fields = self.holds = False
@@ -471,9 +499,9 @@ class LockReader:
     """Takes the lines of a pnpm-lock.yaml one by one, as one document or a config document and the project's."""
 
     def __init__(self) -> None:
-        self.docs: List[LockDocument] = []
+        self.docs: list[LockDocument] = []
         self.leading = False  # the first line is ---: pnpm reads a config document, then the project's
-        self.block: Optional[int] = None
+        self.block: int | None = None
 
     def feed(self, number: int, line: str) -> None:
         """Take one line; fail with LineError when it is not one the reader accepts."""
@@ -539,7 +567,7 @@ class LockReader:
         self.block = parsed.block
 
 
-def read_pnpm_lock(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+def read_pnpm_lock(path: Path) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """Return package name -> versions of pnpm-lock.yaml, in all its documents and in the project's alone.
 
     What a dependency in importers: or snapshots: resolves to, its peer suffix left out, is a version of
@@ -570,7 +598,7 @@ def read_pnpm_lock(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]
             )
     if not docs or "importers" not in docs[-1].seen:
         raise ValueError(f"{path} has no importers: section in its project document (expected {LOCK_VERSION_LINE}).")
-    found: Dict[str, Set[str]] = {}
+    found: dict[str, set[str]] = {}
     for doc in docs:
         for name, versions in doc.found.items():
             found.setdefault(name, set()).update(versions)
@@ -584,7 +612,7 @@ def override_package(key: str) -> str:
     return target if at < 0 else target[:at]
 
 
-def read_workspace_overrides(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+def read_workspace_overrides(path: Path) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """Return package name -> versions of pnpm-workspace.yaml's overrides:, and package name -> ranges.
 
     A strict reader: it refuses the settings that make pnpm use another lockfile or skip its checks,
@@ -593,12 +621,12 @@ def read_workspace_overrides(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str,
     apart, the lockfile holding what it resolves to. Other sections are not interpreted, but every line
     must close its quotes and brackets.
     """
-    exact: Dict[str, Set[str]] = {}
-    ranges: Dict[str, Set[str]] = {}
+    exact: dict[str, set[str]] = {}
+    ranges: dict[str, set[str]] = {}
     started = seen = flow = False  # a --- or key; an overrides: key; overrides: {}
-    section: Optional[str] = None
-    indent: Optional[int] = None
-    block: Optional[int] = None
+    section: str | None = None
+    indent: int | None = None
+    block: int | None = None
     for number, line in enumerate(read_lines(path), 1):
         try:
             if block is not None:
@@ -639,8 +667,14 @@ def read_workspace_overrides(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str,
                 except LineError:
                     raise LineError(OVERRIDE_ENTRY) from None
                 if (
-                    flow or parsed.dashes or not parsed.key or not parsed.value or parsed.block is not None
-                    or parsed.value[0] in "[{" or indent not in (None, parsed.indent) or name == "<<"
+                    flow
+                    or parsed.dashes
+                    or not parsed.key
+                    or not parsed.value
+                    or parsed.block is not None
+                    or parsed.value[0] in "[{"
+                    or indent not in (None, parsed.indent)
+                    or name == "<<"
                     or not name.isascii()  # pnpm trims more than spaces
                 ):
                     raise LineError(OVERRIDE_ENTRY)
@@ -652,10 +686,10 @@ def read_workspace_overrides(path: Path) -> Tuple[Dict[str, Set[str]], Dict[str,
     return exact, ranges
 
 
-def collect_manifest_versions(obj: Any, out: Dict[str, str]) -> None:
+def collect_manifest_versions(obj: Any, out: dict[str, str]) -> None:
     """Recursively record npmName -> jsVersion pairs from a Vaadin versions manifest."""
     if isinstance(obj, dict):
-        mapping = cast(Dict[str, Any], obj)
+        mapping = cast(dict[str, Any], obj)
         npm = mapping.get("npmName")
         js = mapping.get("jsVersion")
         if isinstance(npm, str) and isinstance(js, str):
@@ -663,13 +697,13 @@ def collect_manifest_versions(obj: Any, out: Dict[str, str]) -> None:
         for value in mapping.values():
             collect_manifest_versions(value, out)
     elif isinstance(obj, list):
-        for value in cast(List[Any], obj):
+        for value in cast(list[Any], obj):
             collect_manifest_versions(value, out)
 
 
-def read_listing() -> Dict[str, str]:
+def read_listing() -> dict[str, str]:
     """Return the trusted listing as repository path -> SHA-256, without its blank or half lines."""
-    listed: Dict[str, str] = {}
+    listed: dict[str, str] = {}
     for line in CHECKSUMS.read_text(encoding="utf-8").splitlines():
         digest, _, path = line.partition("  ")
         if digest.strip() and path.strip():
@@ -679,7 +713,7 @@ def read_listing() -> Dict[str, str]:
     return listed
 
 
-def require_listed(repo: Path, listed: Dict[str, str], jars: List[Path]) -> None:
+def require_listed(repo: Path, listed: dict[str, str], jars: list[Path]) -> None:
     """Fail naming the first of these jars the listing has no line for, and the version it does carry."""
     for jar_path in jars:
         rel = jar_path.relative_to(repo).as_posix()
@@ -692,7 +726,7 @@ def require_listed(repo: Path, listed: Dict[str, str], jars: List[Path]) -> None
             )
 
 
-def read_verified_jar(repo: Path, listed: Dict[str, str], jar_path: Path) -> bytes:
+def read_verified_jar(repo: Path, listed: dict[str, str], jar_path: Path) -> bytes:
     """Return the jar's bytes once they have the SHA-256 the trusted listing holds for it.
 
     The caller parses these bytes, never the path again, so what was hashed is what is read.
@@ -711,7 +745,7 @@ def read_verified_jar(repo: Path, listed: Dict[str, str], jar_path: Path) -> byt
     return data
 
 
-def load_bundle_versions(repo: Path, listed: Dict[str, str], jar_path: Path, out: Dict[str, str]) -> None:
+def load_bundle_versions(repo: Path, listed: dict[str, str], jar_path: Path, out: dict[str, str]) -> None:
     """Fill in @vaadin/* versions from a Vaadin bundle jar's package-lock.json (gaps only)."""
     with zipfile.ZipFile(io.BytesIO(read_verified_jar(repo, listed, jar_path))) as jar:
         members = [n for n in jar.namelist() if n.endswith("/package-lock.json") and "node_modules" not in n]
@@ -721,10 +755,10 @@ def load_bundle_versions(repo: Path, listed: Dict[str, str], jar_path: Path, out
     packages = lock.get("packages") if isinstance(lock, dict) else None
     seen = 0
     if isinstance(packages, dict):
-        for key, raw_entry in cast(Dict[str, Any], packages).items():
+        for key, raw_entry in cast(dict[str, Any], packages).items():
             name = key.split("node_modules/")[-1]
             if name.startswith("@vaadin/") and isinstance(raw_entry, dict):
-                version = cast(Dict[str, Any], raw_entry).get("version")
+                version = cast(dict[str, Any], raw_entry).get("version")
                 if isinstance(version, str):
                     out.setdefault(name, version)
                     seen += 1
@@ -738,7 +772,7 @@ def vaadin_jar(repo: Path, artifact: str, version: str) -> Path:
     return repo / "com" / "vaadin" / artifact / version / f"{artifact}-{version}.jar"
 
 
-def load_expected_versions(repo: Path, version: str) -> Dict[str, str]:
+def load_expected_versions(repo: Path, version: str) -> dict[str, str]:
     """Build the authoritative npmName -> version map from resolved Vaadin jars."""
     core_jar = vaadin_jar(repo, "vaadin-core-internal", version)
     listed = read_listing()
@@ -748,7 +782,7 @@ def load_expected_versions(repo: Path, version: str) -> Dict[str, str]:
             f"Vaadin manifest jar not found: {core_jar}\n"
             "Run 'make install' first so the Vaadin jars are resolved locally."
         )
-    expected: Dict[str, str] = {}
+    expected: dict[str, str] = {}
     with zipfile.ZipFile(io.BytesIO(read_verified_jar(repo, listed, core_jar))) as jar:
         names = set(jar.namelist())
         member = next((m for m in CORE_MANIFEST_MEMBERS if m in names), None)
@@ -779,36 +813,36 @@ def find_bundle_jar(repo: Path, version: str) -> Path:
     return jar
 
 
-def collect_pkg_json(obj: Any, wanted: Callable[[str], bool], out: Dict[str, Set[str]]) -> Dict[str, Set[str]]:
+def collect_pkg_json(obj: Any, wanted: Callable[[str], bool], out: dict[str, set[str]]) -> dict[str, set[str]]:
     """Recursively collect the concrete version declarations of the wanted packages from package.json."""
     if isinstance(obj, dict):
-        for key, value in cast(Dict[str, Any], obj).items():
+        for key, value in cast(dict[str, Any], obj).items():
             if isinstance(value, str) and wanted(key) and SEMVER.match(value):
                 out.setdefault(key, set()).add(value)
             else:
                 collect_pkg_json(value, wanted, out)
     elif isinstance(obj, list):
-        for value in cast(List[Any], obj):
+        for value in cast(list[Any], obj):
             collect_pkg_json(value, wanted, out)
     return out
 
 
-def collect_lock_versions(lock: Dict[str, Any]) -> Dict[str, Set[str]]:
+def collect_lock_versions(lock: dict[str, Any]) -> dict[str, set[str]]:
     """Collect resolved versions of every package from package-lock.json."""
-    out: Dict[str, Set[str]] = {}
+    out: dict[str, set[str]] = {}
     packages = lock.get("packages", {})
     if isinstance(packages, dict):
-        for key, raw_entry in cast(Dict[str, Any], packages).items():
+        for key, raw_entry in cast(dict[str, Any], packages).items():
             if isinstance(raw_entry, dict):
-                version = cast(Dict[str, Any], raw_entry).get("version")
+                version = cast(dict[str, Any], raw_entry).get("version")
                 if isinstance(version, str):
                     out.setdefault(key.split("node_modules/")[-1], set()).add(version)
     return out
 
 
-def parse_version(value: str) -> Tuple[int, ...]:
+def parse_version(value: str) -> tuple[int, ...]:
     """Parse a dotted version string into a tuple of integers for ordered comparison."""
-    parts: List[int] = []
+    parts: list[int] = []
     for chunk in value.split("."):
         digits = re.match(r"[0-9]+", chunk)
         parts.append(int(digits.group(0)) if digits else 0)
@@ -816,18 +850,18 @@ def parse_version(value: str) -> Tuple[int, ...]:
 
 
 def check_min_pins(
-    min_pins: Dict[str, str],
-    files: Dict[str, Dict[str, Set[str]]],
-    lock: Optional[str],
-    project_locked: Dict[str, Set[str]],
-) -> List[str]:
+    min_pins: dict[str, str],
+    files: dict[str, dict[str, set[str]]],
+    lock: str | None,
+    project_locked: dict[str, set[str]],
+) -> list[str]:
     """Check that the project's pinned packages meet their minimum version in every file.
 
     files maps each file that holds versions (package.json, pnpm-workspace.yaml's overrides, and the
     lockfile named lock) to its package -> versions; a pin one of the others declares is declared. The
     lockfile must hold the pin, in project_locked: the versions of the document that is the project's.
     """
-    errors: List[str] = []
+    errors: list[str] = []
     declaring = " and ".join(name for name in files if name != lock)
     for pkg, minimum in min_pins.items():
         if not any(found.get(pkg) for name, found in files.items() if name != lock):
@@ -841,14 +875,12 @@ def check_min_pins(
     return errors
 
 
-def check_vaadin_versions(
-    label: str, found: Dict[str, Set[str]], expected: Dict[str, str]
-) -> Tuple[List[str], bool]:
+def check_vaadin_versions(label: str, found: dict[str, set[str]], expected: dict[str, str]) -> tuple[list[str], bool]:
     """Check that every @vaadin/* version matches Vaadin's manifest; returns (errors, drift).
 
     Drift is a wrong version, which the regeneration remedy helps with; not an alias, a link or a patch.
     """
-    errors: List[str] = []
+    errors: list[str] = []
     drift = False
     for pkg in sorted(name for name in found if name.startswith("@vaadin/")):
         for version in sorted(found[pkg]):
@@ -860,7 +892,7 @@ def check_vaadin_versions(
     return errors, drift
 
 
-def fail(errors: List[str], drift: bool = False) -> NoReturn:
+def fail(errors: list[str], drift: bool = False) -> NoReturn:
     """Print each error (and the regeneration remedy on drift), then exit 1."""
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
@@ -870,7 +902,7 @@ def fail(errors: List[str], drift: bool = False) -> NoReturn:
     sys.exit(1)
 
 
-def workspace_above() -> Optional[Path]:
+def workspace_above() -> Path | None:
     """Return the nearest pnpm-workspace.yaml above FRONTEND_DIR, up to the repo root, which pnpm uses instead."""
     for directory in FRONTEND_DIR.parents:
         if not directory.is_relative_to(REPO_ROOT):
@@ -918,10 +950,10 @@ def main() -> None:
     def guarded(name: str) -> bool:
         return name in min_pins or name.startswith("@vaadin/")
 
-    errors: List[str] = []
-    files: Dict[str, Dict[str, Set[str]]] = {}  # file name -> package -> versions
-    lock: Optional[str] = None
-    project_locked: Dict[str, Set[str]] = {}
+    errors: list[str] = []
+    files: dict[str, dict[str, set[str]]] = {}  # file name -> package -> versions
+    lock: str | None = None
+    project_locked: dict[str, set[str]] = {}
     try:
         pkg_json = load_json(pkg_json_path)
         if not isinstance(pkg_json, dict):
@@ -929,7 +961,9 @@ def main() -> None:
         files["package.json"] = collect_pkg_json(pkg_json, guarded, {})
         if pnpm:
             fields = {"packageManager": pkg_json, "devEngines.packageManager": pkg_json.get("devEngines")}
-            present = [name for name, holder in fields.items() if isinstance(holder, dict) and "packageManager" in holder]
+            present = [
+                name for name, holder in fields.items() if isinstance(holder, dict) and "packageManager" in holder
+            ]
             if present:
                 raise ValueError(
                     f"{pkg_json_path} sets {' and '.join(present)}, which can make pnpm run another version than the "
@@ -942,7 +976,7 @@ def main() -> None:
                     "pnpm-lock.yaml and settings, which this check does not read. Add a pnpm-workspace.yaml "
                     "to the frontend directory, or remove that one."
                 )
-            ranges: Dict[str, Set[str]] = {}
+            ranges: dict[str, set[str]] = {}
             if workspace_path.is_file():
                 files["pnpm-workspace.yaml"], ranges = read_workspace_overrides(workspace_path)
             if pnpm_lock_path.is_file():
@@ -960,7 +994,7 @@ def main() -> None:
             if not isinstance(pkg_lock, dict):
                 raise ValueError(f"{npm_lock_path} is not a JSON object.")
             lock = "package-lock.json"
-            files[lock] = project_locked = collect_lock_versions(cast(Dict[str, Any], pkg_lock))
+            files[lock] = project_locked = collect_lock_versions(cast(dict[str, Any], pkg_lock))
     except (OSError, ValueError) as exc:
         fail([str(exc)])
 

@@ -106,7 +106,7 @@ def read_ignores(path: Path) -> tuple[dict[tuple[str, str], int], list[str]]:
         text = line.strip()
         if not text or text.startswith("#"):
             continue
-        ghsa, package, why = (text.split(None, 2) + ["", ""])[:3]
+        ghsa, package, why = [*text.split(None, 2), "", ""][:3]
         where = f"{path}:{number}"
         if not _IGNORE_ID_RE.fullmatch(ghsa):
             problems.append(f"{where}: '{ghsa}' is not a GHSA id (GHSA-xxxx-xxxx-xxxx)")

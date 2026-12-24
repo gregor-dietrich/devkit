@@ -10,18 +10,19 @@
 # install must bootstrap uv. floor, java and python share one temp dir (TMPDIR
 # is honoured); java and python also share the tree under test, published once
 # by whichever runs first. A check still running after check_limit seconds ends
-# as a timed-out FAIL that prints the output its make runs (make_out) had
-# captured and a thread dump of each JVM it was running, or why there is none
-# (thread_dumps), and ends the run.
+# as a timed-out FAIL that prints what its make runs (make_out) and the Maven
+# calls whose output it holds back (kept) had written, and a thread dump of
+# each JVM it was running, or why there is none (thread_dumps), and ends the
+# run.
 #   shell  that PARENTS (scripts/java/parent_check.py) lists two or more
 #          existing files, that a check outliving check_limit ends the run as
-#          timed out, prints what make printed, says why there is no thread dump
-#          (also where jcmd hangs) and leaves no process behind
-#          (check_times_out), that each other reason for no thread dump is named
-#          (thread_dump_reasons), that --only runs the matching and the exempt
-#          checks alone, fails when none matches and is refused with another
-#          part or a bad REGEX, that run.sh runs make only through make_out
-#          and logged (and that the check rejects a run elsewhere), run
+#          timed out, prints the output it held back, in order, says why there
+#          is no thread dump (also where jcmd hangs) and leaves no process
+#          behind (check_times_out), that each other reason for no thread dump
+#          is named (thread_dump_reasons), that --only runs the matching and
+#          the exempt checks alone, fails when none matches and is refused with
+#          another part or a bad REGEX, that run.sh runs make only through
+#          make_out and logged (and that the check rejects a run elsewhere), run
 #          every script through shellcheck, that every
 #          tests/*_test.sh setting GIT_CONFIG_GLOBAL points it at its own
 #          $work/gitconfig, keeps the caller's git template, XDG git files and
@@ -49,6 +50,7 @@
 #          tests/fetch_test.sh,
 #          tests/coverage_floor_test.sh, tests/coverage_test.sh,
 #          tests/version_check_test.sh, tests/python_invocations_test.sh,
+#          tests/lint_python_test.sh,
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
 #          tests/python_audit_judge_test.sh,
 #          tests/java_clean_test.sh, tests/java_audit_test.sh,
@@ -133,28 +135,31 @@
 #          bump without make maven-checksums fails here), and that
 #          MVN_LAUNCHER and pinned_maven.sh are used only where they may be,
 #          and that tests/gate_properties_classified.txt classifies every row
-#          of tests/gate_properties.txt (tests/gate_properties_classified.py);
-#          make lint-repo, not this, gates devkit's own tree. Needs git
+#          of tests/gate_properties.txt (tests/gate_properties_classified.py).
+#          Needs git
 #          >= 2.36 (make tag refuses an older git, so tests/tag_test.sh fails
 #          there; 2.34.1's %(contents:subject) keeps the signature block, so
 #          tests/release_snippet_test.sh fails there too), make, shellcheck,
 #          ssh-keygen (OpenSSH 8.1
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
-#          (pgrep, pkill, ps), tar, sha256sum or shasum,
+#          (pgrep, pkill, ps), curl, tar, sha256sum or shasum,
 #          python3 >= 3.11, and node (at or above engines.node in
-#          markdown/package.json, jscpd/package.json and
-#          tests/pnpm-yaml/package.json) with npm, which installs
-#          markdownlint-cli, jscpd and @zkochan/js-yaml from the npm
-#          registry on first use. zsh is optional: with it,
-#          tests/release_snippet_test.sh runs its cases under zsh as well.
+#          markdown/package.json, jscpd/package.json,
+#          tests/pnpm-yaml/package.json and tests/pyright/package.json)
+#          with npm, which installs markdownlint-cli, jscpd,
+#          @zkochan/js-yaml and pyright from the npm registry on first use;
+#          tests/lint_python_test.sh downloads ruff from github.com into the
+#          tools cache where it is missing. zsh is
+#          optional: with it, tests/release_snippet_test.sh runs its cases under
+#          zsh as well.
 #   floor  install the uv the python-uv-single fixture's uv.lock pins (the
 #          python part's copy, when it ran first), have it create venvs of
 #          CPython 3.11 (the helpers' floor) and 3.15 (newest_python, the
 #          newest stable, for the anchored-match gate that runs on the
 #          project's Python; a check run under the 3.11 venv fails when the
 #          pinned uv lists a newer stable minor), check each version, compile
-#          every scripts/**/*.py and tests/*.py under each, and run every
-#          shell-part test (the shell_tests files) and the shell part's
+#          every scripts/**/*.py and tests/*.py under each, and run the
+#          shell_tests files and the shell part's
 #          checks after shell_tests (config_checks, which hold its inline
 #          Python programs) under each; the java part's inline programs run
 #          under the python3 on PATH only (#354). uv uses an installed
@@ -770,8 +775,8 @@ descendants() {
     }'
 }
 
-# make_logs DIR: the files make_out wrote into DIR, one per make run, in order.
-make_logs() { compgen -G "$1/make.*" || :; }
+# kept_logs DIR: the files kept wrote into DIR, one per run, in order (compgen -G does not sort).
+kept_logs() { compgen -G "$1/kept.*" | sort || :; }
 
 # jcmd_ends PID END FILE: wait for the jcmd job PID until SECONDS reaches END, then KILL it. When it did not succeed,
 # append why to FILE and fail.
@@ -867,10 +872,10 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
   elif [[ $rc == timeout ]]; then
     echo "FAIL ${label_prefix-}$label (timed out after ${check_limit}s)"
     fails=$((fails + 1))
-    # What the check's make runs (make_out) had captured by then, one run after the other.
-    mapfile -t files < <(make_logs "$dir")
+    # What the check's make and Maven runs (kept) had written by then, one run after the other.
+    mapfile -t files < <(kept_logs "$dir")
     for i in "${!files[@]}"; do
-      printf '    -- make run %d\n' "$((i + 1))"
+      printf '    -- make or Maven run %d\n' "$((i + 1))"
       sed 's/^/    /' "${files[i]}"
     done
     for i in "$dir"/threads.*; do
@@ -953,7 +958,9 @@ shellcheck_all() {
   (cd "$root" && shellcheck -x devkitw .gitea/*.sh scripts/**/*.sh scripts/lib/git_status/git tests/*.sh)
 }
 
-shell_tests() { # every test file of the shell part, run again by the floor part
+# shell_tests: every test file of the shell part, run again by the floor part; but not lint_python_test.sh, whose tools
+# the floor part's fresh cache would download each time.
+shell_tests() {
   check "devkitw tests" "$root/tests/devkitw_test.sh"
   check "select_modules tests" "$root/tests/select_modules_test.sh"
   check "make tests" "$root/tests/make_test.sh"
@@ -1009,11 +1016,14 @@ shell_tests() { # every test file of the shell part, run again by the floor part
   check "apt_install tests" "$root/tests/apt_install_test.sh"
 }
 
+# kept_then_stuck DIR: check_times_out's check, a kept run whose output is discarded, then DIR's make run, which hangs.
+kept_then_stuck() { kept echo kept-line >/dev/null && make_says pass "$1" all; }
+
 # check_times_out [wedged|jvm]: a check that outlives check_limit ends the run with a timed-out FAIL that prints what
-# the check's make_out had captured and then its thread dumps, or why there are none, and leaves no process of the
-# check, jcmd or watchdog behind. The check hangs in a JVM stand-in (built as in kill_test.sh, which ignores TERM so
-# that the KILL pass is what ends it), with no jcmd; wedged: a stub jcmd lists the stand-in and then hangs, ignoring
-# TERM; jvm: it hangs in a real JVM, whose dump must show where.
+# the check's kept runs (one discarded, then make_out's) had written and then its thread dumps, or why there are none,
+# and leaves no process of the check, jcmd or watchdog behind. The check hangs in a JVM stand-in (built as in
+# kill_test.sh, which ignores TERM so that the KILL pass is what ends it), with no jcmd; wedged: a stub jcmd lists the
+# stand-in and then hangs, ignoring TERM; jvm: it hangs in a real JVM, whose dump must show where.
 check_times_out() {
   (
     # shellcheck disable=SC2030 # the subshell counts its own fails, which the checks inside it add to
@@ -1048,10 +1058,11 @@ check_times_out() {
         ;;
       *) echo "check_times_out: no mode '$mode'"; exit 1 ;;
     esac
-    out=$(JAVA_HOME=$home check "stuck" make_says pass "$dir" all) || rc=$?
+    out=$(JAVA_HOME=$home check "stuck" kept_then_stuck "$dir") || rc=$?
     after=${out#*"    marker-line"}
     for text in "${says[@]}"; do [[ $after == *"$text"* ]] || rc="$rc, without '$text' after the make log"; done
-    [[ $rc == 1 && $out == *"FAIL stuck (timed out after ${check_limit}s)"* && $out == *"-- make run 1"* && $out == *"    marker-line"* &&
+    [[ $rc == 1 && $out == *"FAIL stuck (timed out after ${check_limit}s)"* &&
+      $out == *$'    -- make or Maven run 1\n    kept-line\n    -- make or Maven run 2\n'*"    marker-line"* &&
       $out == *"stops at the first timed-out check (1 failed so far)"* ]] || {
       printf '%s\n(status %s)\n' "$out" "$rc"
       exit 1
@@ -1173,7 +1184,7 @@ forced_reject() { # forced_reject SED TEXT: pins_forced fails on a copy of force
 shell_part() {
   check "parent: PARENTS in parent_check.py parses to two or more existing parent POMs" parent_poms_parse
   check "parent: java/config/empty-list.txt exists and is empty, so the parent's pinned selector files name no entry" empty_list_empty
-  check "run.sh: a check that outlives its limit ends the run as timed out, prints what make printed, says why there is no thread dump, and leaves no process behind" check_times_out
+  check "run.sh: a check that outlives its limit ends the run as timed out, prints the output it held back, in order, says why there is no thread dump, and leaves no process behind" check_times_out
   check "run.sh: a timed-out check whose jcmd hangs says no dump was taken, within dump_limit, and leaves no process behind" check_times_out wedged
   check "run.sh: thread_dumps asks only the check's own JVMs, and says why there is no dump where jcmd fails or none is among its processes" thread_dump_reasons
   check "run.sh: --only runs the matching and the exempt checks alone, counts the matching ones, and fails when there are none" only_selects
@@ -1203,6 +1214,7 @@ shell_part() {
   # shellcheck disable=SC2016 # literal $work and $HOME in the test file
   check "tests: the git isolation check rejects a test whose GIT_CONFIG_GLOBAL is not its own \$work/gitconfig" \
     git_isolated_rejects 's|GIT_CONFIG_GLOBAL=\$work/gitconfig|GIT_CONFIG_GLOBAL=$HOME/.gitconfig|' "export GIT_CONFIG_GLOBAL=\$work/gitconfig"
+  check "lint_python tests" "$root/tests/lint_python_test.sh"
   shell_tests
   config_checks
 }
@@ -1496,9 +1508,8 @@ sys.exit("java/checksums/checksums.sha256 lacks " + ", ".join(missing) + ": run 
 }
 
 # make_direct FILE: FILE (run.sh, or a copy of it) runs make itself (make followed by a flag, a quote or a line
-# continuation) only in make_out and logged. A make run anywhere else holds its output until make ends, so
-# a check that times out in it prints nothing of it; logged prints as make does. The make runs inside the
-# tests/*_test.sh scripts, each run by one check, are not covered (#281).
+# continuation) only in make_out and logged, whose output a timed-out check still shows: make_out's is kept, and logged
+# prints as make does. The make runs inside the tests/*_test.sh scripts, each run by one check, are not covered (#281).
 make_direct() {
   local found
   found=$(awk '/^[a-z_]+\(\) *\{/ { fn = $1 } /^}/ { fn = "(top level)" }
@@ -1875,22 +1886,26 @@ formatted_same() { # formatted_same COPY DIR DIFF_OPTION...: COPY's make format 
   diff -r "${@:3}" "$2" "$1"
 }
 
-# make_out DIR TARGET: make TARGET in DIR, its output and errors printed once it ends, and its status. Every make
-# run of run.sh's own inside a check goes through here (logged aside, which prints as make does; make_direct checks
-# it): inside check the output is also kept in its check_dir, where a timed-out check's output can still be read.
-make_out() {
+# kept COMMAND...: COMMAND, its output and errors printed once it ends, both to stdout, and its status. Inside check the
+# output is also kept in its check_dir, where a timed-out check's output can still be read. For a make or Maven run
+# whose output the check holds back. Nothing checks that such a Maven call uses it (make_direct checks make runs only).
+kept() {
   local log files=() rc=0
   if [[ -n $check_dir ]]; then
-    mapfile -t files < <(make_logs "$check_dir")
-    printf -v log '%s/make.%04d' "$check_dir" "${#files[@]}"
+    mapfile -t files < <(kept_logs "$check_dir")
+    printf -v log '%s/kept.%04d' "$check_dir" "${#files[@]}"
   else
-    log=$(mktemp "${TMPDIR:-/tmp}/devkit-make.XXXXXX")
+    log=$(mktemp "${TMPDIR:-/tmp}/devkit-kept.XXXXXX")
   fi
-  make --no-print-directory -C "$1" "$2" >"$log" 2>&1 || rc=$?
+  "$@" >"$log" 2>&1 || rc=$?
   cat "$log"
   [[ -n $check_dir ]] || rm -f "$log"
   return "$rc"
 }
+
+# make_out DIR TARGET: make TARGET in DIR, kept. Every make run of run.sh's own inside a check goes through here (logged
+# aside, which prints as make does; make_direct checks it).
+make_out() { kept make --no-print-directory -C "$1" "$2"; }
 
 # mvn_checked_in DIR JAVA_DIR ARG...: JAVA_DIR's mvn_checked.sh (its .devkit link's, the sealed copy a consumer's make
 # runs, so that no call can write into this checkout's java/checksums) run with ARG... in DIR with the pinned Maven and
@@ -2812,11 +2827,10 @@ class OtherRoot extends AbstractProcessor {
 JAVA
   checkstyle_only() {
     rm -rf "$dir/target"
-    mvn_checked_in "$dir" "$dir" -B -q org.apache.maven.plugins:maven-checkstyle-plugin:check@checkstyle \
-      >"$dir.checkstyle.log" 2>&1
     # The check fails the build on the cases; the report is what counts
+    out=$(kept mvn_checked_in "$dir" "$dir" -B -q org.apache.maven.plugins:maven-checkstyle-plugin:check@checkstyle) || :
     [[ -s $dir/target/checkstyle-result.xml ]] || {
-      tail -n 40 "$dir.checkstyle.log"
+      tail -n 40 <<<"$out"
       return 1
     }
   }
@@ -4179,7 +4193,7 @@ engine_split_fails() {
     make_says fail "$dir" test "$test" && rm -r "$dir/target" &&
     make_says fail "$dir" coverage "failing tests: devkit.fixture.${test%.*}" &&
     mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  if ! out=$(cd "$dir" && "$mvn" -B "$phase" 2>&1) ||
+  if ! out=$(cd "$dir" && kept "$mvn" -B "$phase") ||
     [[ $out != *"Skipping execution of "*" because it has already been run for this configuration"* ]]; then
     printf 'engine_split_fails: a bare mvn %s did not pass by skipping the second execution\n%s\n' "$phase" "$out"
     return 1
@@ -4268,7 +4282,7 @@ bare_test_selects() {
   local dir=$work/bare-test mvn out
   red_test_copy "$dir" && make_says fail "$dir" test "RedTest.fails" &&
     mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  if out=$(cd "$dir" && "$mvn" -B -q test '-Dsurefire.excludes=**/RedTest.java' 2>&1) || [[ $out != *RedTest.fails* ]]; then
+  if out=$(cd "$dir" && kept "$mvn" -B -q test '-Dsurefire.excludes=**/RedTest.java') || [[ $out != *RedTest.fails* ]]; then
     printf 'bare_test_selects: -Dsurefire.excludes hid the red test\n%s\n' "$out"
     return 1
   fi
@@ -4284,7 +4298,7 @@ spotless_files_bare() {
   edited "$dir" "$main" 's/^    public/  public/' && sed_into "$dir/$test" 's/^    @Test$/  @Test/' &&
     cp "$dir/$test" "$dir.GreeterTest.java" && make_says fail "$dir" lint "format violations" &&
     mvn=$("$root/scripts/lib/pinned_maven.sh") || return
-  if out=$(cd "$dir" && "$mvn" -B -q spotless:check@spotless-check -DspotlessFiles=nothing-matches 2>&1) ||
+  if out=$(cd "$dir" && kept "$mvn" -B -q spotless:check@spotless-check -DspotlessFiles=nothing-matches) ||
     [[ $out != *"format violations"* ]]; then
     printf 'spotless_files_bare: the bound check did not fail on the format breaks\n%s\n' "$out"
     return 1
@@ -5070,7 +5084,7 @@ tampered_plugin() {
 # with the checksum failure naming HASH; prints the output otherwise.
 caller_key_fails() {
   local out
-  if out=$(mvn_checked_in "$1" "$1" -B -q compile "${@:3}" 2>&1) || [[ $out != *"Checksum validation failed, expected '$2'"* ]]; then
+  if out=$(kept mvn_checked_in "$1" "$1" -B -q compile "${@:3}") || [[ $out != *"Checksum validation failed, expected '$2'"* ]]; then
     printf '%s\n' "$out"
     return 1
   fi
@@ -5142,8 +5156,8 @@ inert_spellings=(
 # input (a hang ends with the check, at check_limit)
 launcher_exit() {
   (cd "$1" && unset MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS "${jvm_vars[@]}" JDK_ALTERNATE_VM MAVEN_BASEDIR && export MAVEN_SKIP_RC=1 &&
-    env ${launcher_args:+"MAVEN_ARGS=$launcher_args"} ${launcher_var:+"$launcher_var=$launcher_value"} \
-      "$2" "${@:3}" validate </dev/null >/dev/null 2>&1)
+    kept env ${launcher_args:+"MAVEN_ARGS=$launcher_args"} ${launcher_var:+"$launcher_var=$launcher_value"} \
+      "$2" "${@:3}" validate </dev/null >/dev/null)
 }
 
 # launcher_conformance: the spellings above through the call's arguments, then through the other two routes, which the
@@ -5654,11 +5668,11 @@ parent_encodings() {
 }
 
 # help_goal DIR OUT GOAL [ARG...]: maven-help-plugin's GOAL (evaluate, effective-pom) with the Maven arguments ARG...,
-# run by the pinned Maven in DIR, its output into the file OUT.
+# run by the pinned Maven in DIR, its output into the file OUT; Maven's own is kept, as some callers hold it back.
 help_goal() {
   local mvn help
   mvn=$("$root/scripts/lib/pinned_maven.sh") && help=$(help_plugin "$root") &&
-    (cd "$1" && "$mvn" -B -q "$help:$3" "${@:4}" -Doutput="$2")
+    (cd "$1" && kept "$mvn" -B -q "$help:$3" "${@:4}" -Doutput="$2")
 }
 
 # nvd_key_by_name DIR: help:effective-pom of DIR, run with a sentinel NVD_API_KEY, names the key's variable and prints
@@ -5698,9 +5712,9 @@ audit_refused() {
 # audit_descriptor: dependency-check-maven's aggregate descriptor binds the settings audit.py judges as it expects. No
 # fixture build resolves that plugin, so its help goal does first, checked against the checksums and without an NVD key.
 audit_descriptor() {
-  local mvn
-  mvn=$("$root/scripts/lib/pinned_maven.sh") && make_out "$work/java-multimodule" help >/dev/null &&
-    (cd "$work/java-multimodule" && "$mvn" -B -q -N org.owasp:dependency-check-maven:help >/dev/null) || return
+  local mvn out
+  mvn=$("$root/scripts/lib/pinned_maven.sh") && make_out "$work/java-multimodule" help >/dev/null || return
+  out=$(cd "$work/java-multimodule" && kept "$mvn" -B -q -N org.owasp:dependency-check-maven:help) || { printf '%s\n' "$out"; return 1; }
   python3 -I -X pycache_prefix="$work/pycache" "$root/tests/gate_properties_current.py" --audit "$root/java/checksums/checksums.sha256" "$HOME/.m2/repository"
 }
 
@@ -6075,7 +6089,7 @@ symlinked_module_parent() {
       >"$dir/pom.xml" || return
     [[ $name == chain ]] || devkit_pom "$rel" mod '' >"$dir/$mod/pom.xml" || return
     printf '[devkit]\nversion = "%s"\n' "$tag" >"$dir/devkit.toml" || return
-    if out=$(cd "$dir" && "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate 2>&1); then
+    if out=$(cd "$dir" && kept "$mvn" -B -o -Dmaven.repo.local="$dir.m2" validate); then
       printf '%s\n%s: Maven passed offline with an empty local repository\n' "$out" "$name $rel"
       return 1
     fi
@@ -6301,8 +6315,8 @@ parent_read_agreement() {
     devkit_pom "${up#../}" root "<packaging>pom</packaging><modules>$modules</modules>" >"$dir/pom.xml" || return
     printf '[devkit]\nversion = "%s"\n' "$tag" >"$dir/devkit.toml" || return
     # Java writes stdout in the locale's charset, so under C or POSIX Maven would print nbsp's U+00A0 as '?'.
-    out=$(cd "$dir" && MAVEN_OPTS="${MAVEN_OPTS:+$MAVEN_OPTS }-Dstdout.encoding=UTF-8" "$mvn" -B -o \
-      ${defs[@]+"${defs[@]}"} -Dmaven.repo.local="$dir.m2" validate 2>&1) || true
+    out=$(cd "$dir" && MAVEN_OPTS="${MAVEN_OPTS:+$MAVEN_OPTS }-Dstdout.encoding=UTF-8" kept "$mvn" -B -o \
+      ${defs[@]+"${defs[@]}"} -Dmaven.repo.local="$dir.m2" validate) || true
     if ((${#wants[@]})); then
       has_all "$out" "${wants[@]}"
     else

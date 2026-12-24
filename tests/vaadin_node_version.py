@@ -46,9 +46,14 @@ def prop(pom: Path, name: str) -> str:
 
 def plugin(pom: Path, artifact_id: str) -> ET.Element:
     """The one plugin ARTIFACT_ID declared in POM's build/plugins; any other count fails naming it."""
-    found = [p for p in ET.parse(pom).getroot().iterfind(f"{NS}build/{NS}plugins/{NS}plugin")
-             if p.findtext(f"{NS}artifactId") == artifact_id]
-    return found[0] if len(found) == 1 else fail(f"{len(found)} {artifact_id} declarations in {pom} where one is expected")
+    found = [
+        p
+        for p in ET.parse(pom).getroot().iterfind(f"{NS}build/{NS}plugins/{NS}plugin")
+        if p.findtext(f"{NS}artifactId") == artifact_id
+    ]
+    return (
+        found[0] if len(found) == 1 else fail(f"{len(found)} {artifact_id} declarations in {pom} where one is expected")
+    )
 
 
 def lines(heading: str, mark: str, items: list[str]) -> list[str]:
@@ -90,8 +95,13 @@ def javap_constants(data: bytes, name: str, cls: str, label: str) -> str:
         copy = Path(scratch, name)
         copy.write_bytes(data)
         try:
-            result = subprocess.run(["javap", "-constants", "-p", "-cp", str(copy), cls],
-                                    capture_output=True, text=True, check=False, timeout=JAVAP_TIMEOUT_SECONDS)
+            result = subprocess.run(
+                ["javap", "-constants", "-p", "-cp", str(copy), cls],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=JAVAP_TIMEOUT_SECONDS,
+            )
         except (OSError, subprocess.TimeoutExpired) as error:
             fail(f"javap could not read {label}: {error}")
     result.returncode == 0 or fail(f"javap found no {cls} in {label}: {result.stderr.strip()}")
@@ -108,11 +118,13 @@ def frontend_tools(vaadin: str, checksums: Path, repo: Path) -> tuple[str, Path,
         fail(f"{checksums} does not cover the pinned Vaadin {vaadin} (no {bom}); run make maven-checksums")
     jars = sorted(path for path in paths if JAR.fullmatch(path))
     if len(jars) != 1:
-        fail(f"{checksums} must list exactly one flow-build-tools shaded jar, found: {', '.join(jars) or 'none'}; "
-             "two lines mean the Quarkus build and the production plugin resolve different flow-build-tools")
+        fail(
+            f"{checksums} must list exactly one flow-build-tools shaded jar, found: {', '.join(jars) or 'none'}; "
+            "two lines mean the Quarkus build and the production plugin resolve different flow-build-tools"
+        )
     jar = repo / jars[0]
     data = verified(paths, jars[0], repo, checksums)
-    return JAR.fullmatch(jars[0])[1], jar, javap_constants(data, jar.name, CLASS, str(jar))
+    return jar.parent.name, jar, javap_constants(data, jar.name, CLASS, str(jar))
 
 
 def constant(listing: str, name: str, jar: Path) -> str:

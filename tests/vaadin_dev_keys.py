@@ -24,7 +24,6 @@ vaadin.; it never passes without comparing a key to a constant.
 
 import re
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I drops the script's directory
@@ -38,8 +37,10 @@ BUILD = "vaadin.build."
 
 def keys(pom: Path) -> list[str]:
     """The tags of the systemProperties of POM's quarkus-maven-plugin configuration."""
-    found = [child.tag.removeprefix(NS)
-             for child in plugin(pom, "quarkus-maven-plugin").iterfind(f"{NS}configuration/{NS}systemProperties/*")]
+    found = [
+        child.tag.removeprefix(NS)
+        for child in plugin(pom, "quarkus-maven-plugin").iterfind(f"{NS}configuration/{NS}systemProperties/*")
+    ]
     return found or fail(f"{pom} sets no systemProperties on quarkus-maven-plugin")
 
 
@@ -61,16 +62,15 @@ def main(argv: list[str]) -> int:
     jars = sorted(path for path in paths if JAR.fullmatch(path))
     if len(jars) != 1:
         fail(f"{checksums} must list exactly one flow-server jar, found: {', '.join(jars) or 'none'}")
-    flow = JAR.fullmatch(jars[0])[1]
-    data = verified(paths, jars[0], repo, checksums)
     jar = repo / jars[0]
+    flow = jar.parent.name
+    data = verified(paths, jars[0], repo, checksums)
     listing = javap_constants(data, jar.name, CLASS, str(jar))
     constants = {"vaadin." + value for value in STRING.findall(listing)}
     constants or fail(f"javap found no String constant in {CLASS} of {jar}")
     for name in runtime:
         name in constants or fail(f"{name} is not vaadin. plus a flow-server {flow} InitParameters constant")
-    print(f"{', '.join(runtime)} checked against flow-server {flow}'s InitParameters "
-          f"({skipped} {BUILD}* keys skipped)")
+    print(f"{', '.join(runtime)} checked against flow-server {flow}'s InitParameters ({skipped} {BUILD}* keys skipped)")
     return 0
 
 

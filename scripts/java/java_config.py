@@ -24,7 +24,10 @@ def java_table(key: str) -> dict[str, Any]:
     if not isinstance(java, dict):
         raise Failure("[java] in devkit.toml must be a table.")
     if stray := sorted(java.keys() - set(KEYS)):
-        raise Failure(f"[java] in devkit.toml sets unknown key(s) {', '.join(map(printable, stray))}; it reads only {' and '.join(KEYS)}.")
+        raise Failure(
+            f"[java] in devkit.toml sets unknown key(s) {', '.join(map(printable, stray))};"
+            f" it reads only {' and '.join(KEYS)}."
+        )
     table = java.get(key)
     if table is None:
         return {}

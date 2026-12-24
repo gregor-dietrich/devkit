@@ -21,6 +21,7 @@ parent. What else it refuses is listed in docs/contract.md ("Parent POM").
 import contextlib
 import functools
 import html.entities
+import itertools
 import os
 import re
 import stat
@@ -73,7 +74,9 @@ XML_SPACE = " \t\n\r"
 # The elements holding a pom's modules and properties: its own and its profiles', not those of a plugin's configuration.
 MODULES = ("modules/module", "profiles/profile/modules/module")
 PROPERTIES = ("properties/*", "profiles/profile/properties/*")
-PLUGIN_LISTS = tuple(f"{p}build/{q}plugins/plugin" for p in ("", "profiles/profile/") for q in ("", "pluginManagement/"))
+PLUGIN_LISTS = tuple(
+    f"{p}build/{q}plugins/plugin" for p in ("", "profiles/profile/") for q in ("", "pluginManagement/")
+)
 
 
 class PluginRule(NamedTuple):
@@ -353,8 +356,8 @@ def in_range(spec: str, version: str) -> bool | None:
         return None
     if not comma:
         return None if opening + closing != "[]" or lower is None else lower == wanted
-    return (not low or wanted > lower or (opening == "[" and wanted == lower)) and (
-        not high or wanted < upper or (closing == "]" and wanted == upper)
+    return (lower is None or wanted > lower or (opening == "[" and wanted == lower)) and (
+        upper is None or wanted < upper or (closing == "]" and wanted == upper)
     )
 
 
@@ -579,21 +582,25 @@ def holds(pom: ET.Element, group: str | None, artifact: str | None) -> bool:
 
 def stands_for(wanted: tuple[str, str], found: tuple[str, str]) -> bool:
     """Whether the found (groupId, artifactId) is the wanted one; one written with ${ may stand for it, and counts."""
-    return all(expected == got or "${" in got for expected, got in zip(wanted, found))
+    return all(expected == got or "${" in got for expected, got in zip(wanted, found, strict=True))
 
 
 def is_plugin(plugin: ET.Element, wanted: tuple[str, str]) -> bool:
-    """Whether the <plugin> is the wanted (groupId, artifactId) as Maven reads it: its groupId, org.apache.maven.plugins when
-    absent, and its artifactId, trimmed; stands_for says what a coordinate written with ${ counts as."""
+    """Whether the <plugin> is the wanted (groupId, artifactId) as Maven reads it: its groupId, org.apache.maven.plugins
+    when absent, and its artifactId, trimmed; stands_for says what a coordinate written with ${ counts as."""
     group = raw(plugin, "groupId")
     group = "org.apache.maven.plugins" if group is None else group
     return stands_for(wanted, (group, raw(plugin, "artifactId") or ""))
 
 
 def if_another(kind: str, *coordinate: str | None) -> str:
-    """What a refusal adds, inside its closing parenthesis, for a coordinate written with ${: stands_for counts it as the
-    refused one, and it may be another plugin or BOM (kind)."""
-    return f"; if it is another {kind}, write its coordinates literally" if any("${" in (c or "") for c in coordinate) else ""
+    """What a refusal adds, inside its closing parenthesis, for a coordinate written with ${: stands_for counts it as
+    the refused one, and it may be another plugin or BOM (kind)."""
+    return (
+        f"; if it is another {kind}, write its coordinates literally"
+        if any("${" in (c or "") for c in coordinate)
+        else ""
+    )
 
 
 def check_plugins(path: Path, pom: ET.Element, inheritor: bool) -> None:
@@ -649,8 +656,8 @@ def check_platform_plugins(path: Path, pom: ET.Element, deepest: int, reached: i
 
 
 def check_imports(path: Path, pom: ET.Element, deepest: int) -> None:
-    """Refuse a BOM import of the project pom that keeps a platform version apart from the devkit release: once a project
-    pom inherits the Quarkus parent, quarkus-bom at any version and another io.quarkus.platform BOM at any but
+    """Refuse a BOM import of the project pom that keeps a platform version apart from the devkit release: once a
+    project pom inherits the Quarkus parent, quarkus-bom at any version and another io.quarkus.platform BOM at any but
     ${quarkus.platform.version}; once one inherits the Vaadin parent, any com.vaadin BOM. The two rules on a groupId
     alone take it as written: a project's own ${project.groupId} BOM is none of theirs."""
     for dependency in elements(pom, MANAGED):
@@ -665,9 +672,9 @@ def check_imports(path: Path, pom: ET.Element, deepest: int) -> None:
             )
         if deepest >= QUARKUS and group == "io.quarkus.platform" and version != "${quarkus.platform.version}":
             raise Failure(
-                f"{shown(path)} imports io.quarkus.platform:{artifact} at {version or 'no version'}: a Quarkus platform "
-                "BOM must move with devkit's Quarkus parent; set its <version> to ${quarkus.platform.version} (a module "
-                "that needs the BOM inherits the Quarkus parent)."
+                f"{shown(path)} imports io.quarkus.platform:{artifact} at {version or 'no version'}: a Quarkus "
+                "platform BOM must move with devkit's Quarkus parent; set its <version> to ${quarkus.platform.version} "
+                "(a module that needs the BOM inherits the Quarkus parent)."
             )
         if deepest >= VAADIN and group == "com.vaadin":
             raise Failure(
@@ -704,7 +711,7 @@ def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -
         candidate, holder = next(((p, e) for p, e in holders if holds(e, *asked[:2])), (None, None))
         if candidate is None or holder is None:
             continue
-        if candidate == file:  # the pom the <relativePath> reaches, in the project, holds the coordinates
+        if candidate == file and skipped is not None:  # the pom the <relativePath> reaches holds the coordinates
             reason = skipped.reason
         elif target is not None:
             reason = (
@@ -715,7 +722,7 @@ def check_parent_reads(poms: list[tuple[Path, ET.Element]], reads: list[Read]) -
         else:
             where = f"'{relative}' reaches no pom" if relative else "is empty"
             reason = f"Maven does not read it there (its <relativePath> {where})"
-        if candidate != file:
+        if candidate != file or skipped is None or reached is None:  # the last two only narrow the types
             point = f"point the <relativePath> at {shown(candidate)}"
             if own_names(holder) != asked[:2]:  # Maven skips that pom too, whatever version it is asked for
                 way_out = f"{point} and write its groupId and artifactId literally."
@@ -778,7 +785,11 @@ def shipped_parents() -> list[Parent]:
         # below: an own <version> that differs from the pin makes Maven skip the local file and look the
         # parent up remotely. Checked here, before any coordinate is matched, so the defect is named.
         if shipped and (text(pom, "version") is not None or text(pom, "groupId") is None):
-            defect = "declares no <groupId> of its own" if text(pom, "groupId") is None else "declares a <version> of its own"
+            defect = (
+                "declares no <groupId> of its own"
+                if text(pom, "groupId") is None
+                else "declares a <version> of its own"
+            )
             raise Failure(f"devkit {pinned_version()}'s {entry} {defect}: a defective devkit release; pin another one.")
         shipped.append(Parent(entry, pom, f"{text(pom, 'groupId') or '?'}:{text(pom, 'artifactId') or '?'}"))
     return shipped
@@ -801,7 +812,7 @@ def check_lists(path: Path, pom: ET.Element, sinks: str, keys: list[str], advice
 
     for plugin in pom.iterfind(".//plugin"):
         artifact = text(plugin, "artifactId")
-        names, dropped = APPEND_LISTS.get(artifact, ((), ""))
+        names, dropped = APPEND_LISTS.get(artifact or "", ((), ""))
         for name in names:
             for element in plugin.iterfind(f".//{name}"):
                 if element.get("combine.self") == "override":
@@ -985,7 +996,7 @@ def check() -> str:
                 f"devkit {pin}'s parent POM declares {f'version {found}' if found else 'no <version>'}: the pinned "
                 "tag does not match its parent POM, which makes it a defective devkit release; pin another one."
             )
-        for above, entry in zip(shipped, shipped[1:]):
+        for above, entry in itertools.pairwise(shipped):
             parent = entry.pom.find("parent")
             wanted = os.path.relpath(DEVKIT / above.path, (DEVKIT / entry.path).parent)
             if parent is None or (
@@ -1043,9 +1054,7 @@ def check() -> str:
                     f"{literal} where a pom refers to it, then remove the property."
                 )
             if prop.tag in owned:
-                raise Failure(
-                    f"partial migration: remove <{prop.tag}> from {shown(path)}; the parent owns it."
-                )
+                raise Failure(f"partial migration: remove <{prop.tag}> from {shown(path)}; the parent owns it.")
             if prop.tag in HOOKS:
                 raise Failure(
                     f"<{prop.tag}> in {shown(path)} is a hook of devkit's derived parents, "

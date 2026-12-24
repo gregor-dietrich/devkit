@@ -24,7 +24,7 @@ else
 $(error GATES must be tree or release, not '$(GATES)')
 endif
 
-.PHONY: audit check-versions maven-checksums test test-all
+.PHONY: audit check-versions lint-python maven-checksums test test-all
 # The working tree's script over its own pins, whichever GATES: the report is advisory, so it gates
 # nothing a release's copy should, and the pins are this change's.
 check: check-versions
@@ -36,7 +36,12 @@ check-versions: ## report newer releases of the version pins of every parent POM
 
 # The working tree's closures, whichever GATES: their lockfiles are this change's.
 audit: ## audit the Node closures devkit pins with npm audit (needs the network)
-	@scripts/closure_audit.sh markdown jscpd tests/pnpm-yaml
+	@scripts/closure_audit.sh markdown jscpd tests/pnpm-yaml tests/pyright
+
+# The working tree's script over the working tree, whichever GATES: the Python is this change's.
+lint-repo: lint-python
+lint-python: ## check devkit's own Python with a pinned ruff and pyright (needs node and npm; the network once)
+	@scripts/lint_python.sh
 
 maven-checksums: ## regenerate java/checksums/checksums.sha256 from a fresh build of the java fixtures (needs the network)
 	@scripts/maven_checksums.sh

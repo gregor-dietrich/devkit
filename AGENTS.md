@@ -13,12 +13,12 @@ break a gate silently.
 | `docs/contract.md` | The consumer contract: what a consumer commits, `devkitw`, the Make targets, scripts, repository gates, git hooks, Maven and uv configuration. Every other file is written against it |
 | `devkitw` | The wrapper a consumer copies verbatim: fetches the pinned commit once per machine, fails closed |
 | `make/` | `common.mk` and the language files `java-maven.mk` and `python-uv.mk` a consumer's `Makefile` includes |
-| `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh` and `check_versions.sh`, devkit's own `make audit`, `make maven-checksums` and `make check-versions`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
+| `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh`, `check_versions.sh` and `lint_python.sh`, devkit's own `make audit`, `make maven-checksums`, `make check-versions` and `make lint-python`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
-| `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, `pmd_rules.txt`, the PMD rules the shared ruleset leaves on, and, in `fixtures/`, the consumer fixtures and the `unused-methods`, `tool-named-annotations` and `unmarked-classes` corpora |
+| `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `pyright/`, that of the type checker `make lint-python` runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, `pmd_rules.txt`, the PMD rules the shared ruleset leaves on, and, in `fixtures/`, the consumer fixtures and the `unused-methods`, `tool-named-annotations` and `unmarked-classes` corpora |
 | `.gitea/` | devkit's own CI: the workflows in `workflows/`, and `apt_install.sh`, which installs the packages their jobs need |
-| `Makefile`, `devkit.toml` | devkit gating itself, and the release pin `GATES=release` uses |
+| `Makefile`, `devkit.toml`, `ruff.toml`, `pyrightconfig.json` | devkit gating itself, the release pin `GATES=release` uses, and the settings of `make lint-python` |
 
 ## Rules
 
@@ -43,11 +43,11 @@ break a gate silently.
 - A dependency pin bump takes only a release published at least 24 hours
   before the bump's commit (README, "Gating devkit itself", lists the pins
   it covers). `devkit.toml`'s pin of devkit's own release is not one.
-- Shell scripts pass shellcheck; Python helpers run on python3 3.11 or
-  later (`scripts/lib/python.sh` checks the floor before any helper, and
-  `tests/run.sh floor` runs the shell part's tests and its inline Python
-  checks under 3.11). The Java programs in `scripts/java/` compile without
-  warnings for JDK 24.
+- Shell scripts pass shellcheck; Python helpers pass ruff and pyright
+  (`make lint-python`) and run on python3 3.11 or later (`scripts/lib/python.sh`
+  checks the floor before any helper, and `tests/run.sh floor` runs the shell
+  part's tests and its inline Python checks under 3.11). The Java programs in
+  `scripts/java/` compile without warnings for JDK 24.
 - Markdown is hard-wrapped at 80 columns (`markdown/markdownlint.jsonc`).
 - Security-relevant paths, which take a full `/agent-kit:ai-review`
   rather than one reviewer: `devkitw` and the gate that delivers it
@@ -56,12 +56,14 @@ break a gate silently.
   `scripts/lib/fetch.sh`, `scripts/lib/pinned_maven.sh`, which pins the
   Maven every Java target runs, `scripts/java/osv.sh`, which pins the
   osv-scanner `make audit` runs and decides whether a scan that did not happen
-  can pass, `scripts/lib/sha256.sh`,
+  can pass, `scripts/lint_python.sh`, which pins the ruff that lints devkit's
+  own Python and decides whether a type check that skipped a file can pass,
+  `scripts/lib/sha256.sh`,
   `scripts/lib/sealed_dir.sh`,
   `scripts/secrets.sh` and `scripts/lib/git_status/git`, the wrapper that
   tells it whether gitleaks' git failed, `scripts/python/uv_project.py`, which
   writes the uv bootstrap's hashes, and the lockfiles in `markdown/`,
-  `jscpd/` and `tests/pnpm-yaml/`);
+  `jscpd/`, `tests/pnpm-yaml/` and `tests/pyright/`);
   what decides whether an advisory against them is silenced
   (`scripts/closure_audit.sh`, `scripts/closure_audit.py` and each
   closure's `audit-ignore`), and against a uv consumer's dependencies
@@ -158,23 +160,26 @@ break a gate silently.
   decisions, gitleaks and markdownlint. `GATES=tree` (the default) runs the
   working tree's scripts, `GATES=release` those of the release
   `devkit.toml` pins; CI runs both (README, "Gating devkit itself").
+  `make lint-repo` also runs `make lint-python`, ruff and pyright over devkit's
+  own Python (`ruff.toml`, `pyrightconfig.json`), with the working tree's script
+  either way.
 - `make test` runs the shell, python and floor parts of `tests/run.sh`, and
   `make test-all` the java part too. The java part is left to CI, whose
   checks `main` requires, except on a release's tree, where `make test` adds
   it (README, "Gating devkit itself"). `tests/run.sh shell`, `floor`, `java`
   or `python` runs one part; its header lists what each part needs. The
-  shell part needs the npm registry on first use; the floor part runs the
-  shell part's tests and inline Python checks under a CPython 3.11 and the
-  newest stable one, which the pinned uv finds installed or downloads, and it
-  and the java and python parts need the network on every run (the java and
+  shell part needs the npm registry and GitHub on first use; the floor part
+  runs the shell part's tests and inline Python checks under a CPython 3.11 and
+  the newest stable one, which the pinned uv finds installed or downloads, and
+  it and the java and python parts need the network on every run (the java and
   python parts build every fixture in a fresh cache). The parts always run in
   the order shell, java, python, floor.
-- `make audit` runs `npm audit` over the `markdown/`, `jscpd/` and
-  `tests/pnpm-yaml/` lockfiles; it needs the network, and neither
-  `lint-repo`, `test` nor `gate` runs it. CI's `audit` job runs it on every
-  pull request and every push to `main`, `.gitea/workflows/audit.yml`
-  weekly, and a release is tagged only after it passes. A new closure joins
-  its list in the `Makefile`.
+- `make audit` runs `npm audit` over the `markdown/`, `jscpd/`,
+  `tests/pnpm-yaml/` and `tests/pyright/` lockfiles; it needs the network, and
+  neither `lint-repo`, `test` nor `gate` runs it. CI's `audit` job runs it on
+  every pull request and every push to `main`, `.gitea/workflows/audit.yml`
+  weekly, and a release is tagged only after it passes. A new closure joins its
+  list in the `Makefile`.
 - `make maven-checksums` regenerates `java/checksums/checksums.sha256`
   (network); README, "Gating devkit itself", lists the changes that need it.
 - `make hooks` once per clone; `make gate` runs `make lint-repo test` and
