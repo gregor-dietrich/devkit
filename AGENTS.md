@@ -146,9 +146,8 @@ break a gate silently.
   pushes the tag every wrapper trusts, and `tests/release_snippet_test.sh`,
   which runs it;
   `.gitea/workflows/` and `.gitea/apt_install.sh`, which its jobs run as root;
-  and what decides in `tests/run.sh` whether CI's shards run every java check
-  (`check`, `java_list`, `select_shard`, `shard_matrix` and the count at the end
-  of the file; a change to the rest of it takes one reviewer).
+  and what in `tests/run.sh` decides which java checks CI's shards run, and
+  fails where one is in none (a change to the rest of it takes one reviewer).
 - A closure bump that changes nothing but its `package-lock.json`,
   regenerated as the README's "Gating devkit itself" prescribes, takes a
   `quick` `/agent-kit:ai-review` instead. Its one reviewer reads, from the
@@ -205,9 +204,10 @@ break a gate silently.
   check whose output it needs, directly or through another check, and that of
   each `java_map` row whose files it is to judge without naming them: no test
   reports a miss. In CI, which runs the part in shards (`tests/run.sh --shard`),
-  a missed pattern can make a check fail or pass on less than its label says,
-  also in a later change, as a check added or removed re-deals the shards. A new
-  file gets a row in `java_map`, with `-` where the java part does not use it.
+  a missed `exempt` pattern can make a check fail or pass on less than its label
+  says, also in a later change, as a check added or removed re-deals the shards.
+  A new file gets a row in `java_map`, with `-` where the java part does not use
+  it.
 - After a push, suggest a monitor of the pull request's CI run in the report;
   start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when

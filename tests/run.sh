@@ -5,8 +5,8 @@
 #   tests/run.sh --shard I/N java     every N-th java check from the I-th on
 #   tests/run.sh --changed BASE java  the java checks a change since BASE needs
 #   tests/run.sh --list java          one line per java check, running none
-# --only, --shard and --changed also run the checks the selected ones build on,
-# and --shard, which CI runs as one job each, the fixtures' own targets. Under
+# --only, --shard and --changed also run the checks the selected ones build on.
+# --shard also runs the fixtures' own targets; CI runs one job per shard. Under
 # --only and --changed, a check that reads what an unselected one leaves in
 # ~/.m2 needs a warm cache.
 # Prints PASS/FAIL per check with its time and status. The parts always run in
@@ -1386,7 +1386,7 @@ shard_matrix() {
 # shards_reject SED: shard_matrix fails on a copy of ci.yml run through SED, which must change it.
 shards_reject() {
   local workflow=$root/.gitea/workflows/ci.yml copy=$check_dir/ci.yml
-  sed "$1" "$workflow" >"$copy" && ! cmp -s "$workflow" "$copy" && ! shard_matrix "$copy"
+  sed "$1" "$workflow" >"$copy" && ! cmp -s "$workflow" "$copy" && ! shard_matrix "$copy" >/dev/null
 }
 
 # edited_tree NAME SED: a copy of the tree in $check_dir/work/NAME, its tests/run.sh run through SED, which must
@@ -8189,6 +8189,7 @@ out_of_reactor() {
   local proj=$work/out-of-reactor m2=$work/m2
   local -x MAVEN_ARGS="-Dmaven.repo.local=$m2 -Dmaven.repo.local.tail=$HOME/.m2/repository"
   setup "$root/tests/fixtures/java-multimodule" "$proj"
+  # exempt: the excludeGeneratedSources check runs install:install-file offline, with the plugin this one downloads
   exempt='ONLY=app|licens|installed poms|excludeGeneratedSources' check "java-multimodule: make install" make_says pass "$proj" install "Install completed."
   setup "$root/tests/fixtures/java-quarkus" "$work/quarkus-install"
   exempt='installed poms' check "java-quarkus: make install" make_says pass "$work/quarkus-install" install "Install completed."
