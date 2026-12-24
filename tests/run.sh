@@ -65,7 +65,7 @@
 #          tests/unused_methods_test.sh,
 #          tests/duplication_test.sh, tests/anchored_match_test.sh,
 #          tests/markdown_isolation_test.sh, tests/closure_audit_test.sh,
-#          tests/tag_test.sh, tests/release_snippet_test.sh,
+#          tests/tag_test.sh, tests/release_test.sh,
 #          tests/git_tooling_test.sh and tests/apt_install_test.sh,
 #          and that no includedLicense of the parent is empty or holds a line
 #          break, a tab, a double space or edge whitespace, that no name is
@@ -146,7 +146,7 @@
 #          Needs git
 #          >= 2.36 (make tag refuses an older git, so tests/tag_test.sh fails
 #          there; 2.34.1's %(contents:subject) keeps the signature block, so
-#          tests/release_snippet_test.sh fails there too), make, shellcheck,
+#          tests/release_test.sh fails there too), make, shellcheck,
 #          ssh-keygen (OpenSSH 8.1
 #          or later), bash >= 4 (shopt globstar; macOS ships 3.2), procps
 #          (pgrep, pkill, ps), curl, tar, sha256sum or shasum,
@@ -156,9 +156,7 @@
 #          with npm, which installs markdownlint-cli, jscpd,
 #          @zkochan/js-yaml and pyright from the npm registry on first use;
 #          tests/lint_python_test.sh downloads ruff from github.com into the
-#          tools cache where it is missing. zsh is
-#          optional: with it, tests/release_snippet_test.sh runs its cases under
-#          zsh as well.
+#          tools cache where it is missing.
 #   floor  install the uv the python-uv-single fixture's uv.lock pins (the
 #          python part's copy, when it ran first), have it create venvs of
 #          CPython 3.11 (the helpers' floor) and 3.15 (newest_python, the
@@ -1062,7 +1060,7 @@ shell_tests() {
   check "markdown isolation tests" "$root/tests/markdown_isolation_test.sh"
   check "closure_audit tests" "$root/tests/closure_audit_test.sh"
   check "tag tests" "$root/tests/tag_test.sh"
-  check "release snippet tests" "$root/tests/release_snippet_test.sh"
+  check "release script tests" "$root/tests/release_test.sh"
   check "git tooling tests" "$root/tests/git_tooling_test.sh"
   check "apt_install tests" "$root/tests/apt_install_test.sh"
 }
@@ -9197,9 +9195,9 @@ select_shard() {
 # at every |, so none holds a group.
 java_map() {
   cat <<'EOF'
--	README.md docs/gating-devkit.md docs/upgrade/* AGENTS.md CLAUDE.md GEMINI.md LICENSE Makefile devkit.toml renovate.json ruff.toml pyrightconfig.json .gitea/* .markdownlintignore .git-blame-ignore-revs
+-	README.md docs/gating-devkit.md docs/releasing.md docs/upgrade/* AGENTS.md CLAUDE.md GEMINI.md LICENSE Makefile devkit.toml renovate.json ruff.toml pyrightconfig.json .gitea/* .markdownlintignore .git-blame-ignore-revs
 -	jscpd/* tests/pyright/* tests/pnpm-yaml/package-lock.json markdown/audit-ignore make/python-uv.mk scripts/python/* tests/fixtures/python-uv-*
--	scripts/branch.sh scripts/rebase.sh scripts/tag.sh scripts/untag.sh scripts/check_versions.sh scripts/closure_audit.* scripts/lint_python.sh scripts/maven_checksums.sh
+-	scripts/branch.sh scripts/rebase.sh scripts/tag.sh scripts/untag.sh scripts/release.sh scripts/pin_release.sh scripts/check_versions.sh scripts/closure_audit.* scripts/lint_python.sh scripts/maven_checksums.sh
 -	scripts/lib/get_uv.sh scripts/lib/get_venv.sh scripts/lib/inert.sh scripts/lib/release_tag.sh scripts/lib/resolve_rev.sh
 ^scripts: the pinned Maven launcher reads	scripts/gate.sh tests/hooks_test.sh
 -	tests/*_test.sh tests/check_pins_corpus.py tests/pnpm_readers.py tests/pnpm_readers_truth.js tests/gate_properties_classified.*

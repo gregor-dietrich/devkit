@@ -10,13 +10,14 @@ break a gate silently.
 
 | Path | What it is |
 | ---- | ---------- |
-| `README.md` | What devkit is and why, how a project adopts and bumps it, and the release procedure |
+| `README.md` | What devkit is and why, and how a project adopts and bumps it |
 | `docs/contract.md` | The consumer contract: what a consumer commits, `devkitw`, the Make targets, scripts, repository gates, git hooks, Maven and uv configuration. Every other file is written against it |
 | `docs/upgrade/` | The upgrade steps, one file per release line a bump starts from (`from-vX.Y.x.md`), each linked in the README's "Upgrading" |
 | `docs/gating-devkit.md` | How devkit gates itself, and what each bump of a pin takes |
+| `docs/releasing.md` | The release procedure |
 | `devkitw` | The wrapper a consumer copies verbatim: fetches the pinned commit once per machine, fails closed |
 | `make/` | `common.mk` and the language files `java-maven.mk` and `python-uv.mk` a consumer's `Makefile` includes |
-| `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh`, `check_versions.sh` and `lint_python.sh`, devkit's own `make audit`, `make maven-checksums`, `make check-versions` and `make lint-python`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
+| `scripts/` | The scripts behind the targets: repository gates and git tooling at the top (and `closure_audit.*`, `maven_checksums.sh`, `check_versions.sh`, `lint_python.sh`, `release.sh` and `pin_release.sh`, devkit's own `make audit`, `make maven-checksums`, `make check-versions`, `make lint-python`, `make release` and `make pin-release`, which no consumer target runs), `java/`, `python/`, shared helpers in `lib/`, the git hook bodies in `hooks/` |
 | `java/` | The shared Maven gate configurations (`config/`) and the parent POM that applies them (`parent/`), the Quarkus parent inheriting it (`quarkus/`), the Vaadin parent inheriting that (`vaadin/`), and the checksums of its plugin closure (`checksums/`) |
 | `markdown/`, `jscpd/` | The pinned Node closures of markdownlint (with devkit's default profile) and jscpd |
 | `tests/` | `run.sh`, the shell tests and the Python and JavaScript helpers it runs, `pnpm-yaml/`, the pinned Node closure of the YAML parser pnpm bundles, which only the tests run, `pyright/`, that of the type checker `make lint-python` runs, `swap_signers.sh`, which the tests that run a key-swapped `devkitw` source, `gate_properties.txt`, the gate properties snapshot, `gate_properties_classified.txt`, each snapshot row's class and evidence, `pmd_rules.txt`, the PMD rules the shared ruleset leaves on, and, in `fixtures/`, the consumer fixtures and the `unused-methods`, `tool-named-annotations` and `unmarked-classes` corpora |
@@ -147,9 +148,9 @@ break a gate silently.
   `make lint`;
   the git hooks and the record that lets `pre-push` skip
   (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
-  the tagging snippet in the README's "Releasing" section, which signs and
-  pushes the tag every wrapper trusts, and `tests/release_snippet_test.sh`,
-  which runs it;
+  `scripts/release.sh`, which signs and pushes the tag every wrapper trusts,
+  `scripts/lib/inert.sh`, which it sources, and `tests/release_test.sh`, which
+  runs it;
   `.gitea/workflows/` and `.gitea/apt_install.sh`, which its jobs run as root;
   and what in `tests/run.sh` decides which java checks CI's shards run, and
   fails where one is in none (a change to the rest of it takes one reviewer).
@@ -227,8 +228,9 @@ break a gate silently.
 
 ## Releasing
 
-The procedure is the README's "Releasing" section, step by step: follow
-it rather than `make tag`. Tags are never moved to another commit or reused.
+The procedure is `docs/releasing.md`, step by step, and tags with
+`make release`, not `make tag`. Tags are never moved to another commit or
+reused.
 
 ## Agent tooling
 

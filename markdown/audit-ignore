@@ -1,6 +1,6 @@
 # Advisories npm audit reports against this closure that its gate never
 # reaches, one per line: the GHSA id, the package npm reports it against,
-# then why (README, "Gating devkit itself"). An entry no advisory matches
+# then why (docs/gating-devkit.md). An entry no advisory matches
 # fails make audit, so a bump that fixes one forces its removal. Each was
 # added when no markdownlint-cli release cleared it. lint.mjs loads
 # markdownlint's library, jsonc-parser and ignore, never the CLI. devkit runs

@@ -31,8 +31,8 @@
 # a byte for a C1 control; outside valid UTF-8, non-ASCII bytes next to it may
 # go too), whatever the locale. devkitw filters the same bytes. Duplicated in
 # scripts/hooks/pin-notice.sh; scripts/gate.sh and scripts/hooks/pre-push.sh
-# hold a variant that replaces with ?, scripts/lib/inert.sh one that also keeps
-# line ends, and the README's tagging snippet one that drops all but line ends.
+# hold a variant that replaces with ?, and scripts/lib/inert.sh one that also
+# keeps line ends.
 # Here it only tests a name: git admits every byte from 0x80 up in a ref name,
 # and the notice prints no name the filter would change. It names such a base
 # origin/HEAD, advising refs/remotes/origin/HEAD, which resolves to the tip it

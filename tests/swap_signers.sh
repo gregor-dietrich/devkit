@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Sourced by tests/devkitw_test.sh, tests/release_snippet_test.sh and
+# Sourced by tests/devkitw_test.sh, tests/release_test.sh and
 # tests/run.sh, so a wrapper they run trusts a key made for the test. The
-# key-rotation release loosens its one-line guards (README, "Releasing").
+# key-rotation release loosens its one-line guards (docs/releasing.md).
 
 # swap_signers SRC DEST KEY.pub: copy SRC to DEST with the key type and blob of
 # its signers= line replaced by KEY.pub's, and fail unless that is the one line

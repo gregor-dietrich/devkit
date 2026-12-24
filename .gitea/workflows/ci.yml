@@ -23,7 +23,7 @@
 # never takes (#95, #203): the floor and python parts are the ones that run the
 # real sealed uv. The java jobs have no such leg, an accepted gap: the java part
 # is by far the longest, and a release's gate runs it as the releaser's own
-# user before any consumer can pin the release (README, "Releasing").
+# user before any consumer can pin the release (docs/releasing.md).
 # The long steps carry a timeout-minutes of their own. The java jobs' cannot go
 # much higher: the runner ends a job after 3 hours (its job containers run
 # sleep 10800). Each is a backstop behind tests/run.sh's per-check limit for

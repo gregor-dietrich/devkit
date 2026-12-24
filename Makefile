@@ -24,7 +24,7 @@ else
 $(error GATES must be tree or release, not '$(GATES)')
 endif
 
-.PHONY: audit check-versions lint-python maven-checksums test test-all
+.PHONY: audit check-versions lint-python maven-checksums pin-release release test test-all
 # The working tree's script over its own pins, whichever GATES: the report is advisory, so it gates
 # nothing a release's copy should, and the pins are this change's.
 check: check-versions
@@ -37,6 +37,13 @@ check-versions: ## report newer releases of the version pins of every parent POM
 # The working tree's closures, whichever GATES: their lockfiles are this change's.
 audit: ## audit the Node closures devkit pins with npm audit (needs the network)
 	@scripts/closure_audit.sh markdown jscpd tests/pnpm-yaml tests/pyright
+
+# The working tree's scripts, whichever GATES.
+release: ## sign, check and push the tag of the release on origin's main (docs/releasing.md)
+	@scripts/release.sh
+
+pin-release: ## point devkit.toml at the newest release on origin (needs the network)
+	@scripts/pin_release.sh
 
 # The working tree's script over the working tree, whichever GATES: the Python is this change's.
 lint-repo: lint-python
@@ -51,7 +58,7 @@ run_tests := env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEFILE
 
 # The java part takes longer than the others together, so the push gate leaves it to CI, whose
 # checks main requires. A release's tree, whose version devkit.toml does not pin yet, adds it: the gate
-# a tag's push runs (README, "Releasing") then tests all that ships. So does a version that cannot be read.
+# a tag's push runs (docs/releasing.md) then tests all that ships. So does a version that cannot be read.
 test: ## run devkit's tests (tests/run.sh), the push gate's second stage: the java part only for a release
 	@version=$$(. scripts/lib/tree.sh && parent_version .); java=; \
 	grep -qxF "version = \"v$$version\"" devkit.toml || { java=java; \

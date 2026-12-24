@@ -13,8 +13,8 @@
 # Bumping ruff: set `version`; fetch that release's ruff-<target>.tar.gz.sha256 for each of the
 # four targets; cross-check each hash against the release API's per-asset `digest`
 # (api.github.com/repos/astral-sh/ruff/releases/tags/<version>); update all four arms in one
-# commit. Bumping pyright: its closure's package.json and lockfile (README, "Gating devkit
-# itself").
+# commit. Bumping pyright: its closure's package.json and lockfile
+# (docs/gating-devkit.md).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

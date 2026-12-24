@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "The forge's weekly Renovate run proposes one thing here: the bump of devkit.toml's pin to devkit's own newest release, version and commit together (README, \"Releasing\").",
+    "The forge's weekly Renovate run proposes one thing here: the bump of devkit.toml's pin to devkit's own newest release, version and commit together (docs/releasing.md).",
     "This file is the opt-in: without it the runner skips the repository."
   ],
   "enabledManagers": [

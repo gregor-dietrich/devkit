@@ -2413,7 +2413,7 @@ case_status_override_copies() { # the status override of strictly_clean is held 
   [[ $override == --no-replace-objects* ]] || return 1 # the extraction found the first status call's overrides
   # Each copy is anchored to the status read itself: a comment or prose naming the flags proves nothing.
   # shellcheck disable=SC2016 # the anchors are literal text
-  for spec in scripts/tag.sh:'STATUS=$(git ' scripts/branch.sh:'STATUS=$(git ' README.md:'st=$(git ' scripts/hooks/pre-push.sh:'tree_status=$(git '; do
+  for spec in scripts/tag.sh:'STATUS=$(git ' scripts/branch.sh:'STATUS=$(git ' scripts/release.sh:'st=$(git ' scripts/hooks/pre-push.sh:'tree_status=$(git '; do
     grep -qF -e "${spec#*:}$override " "$root/${spec%%:*}" || return 1
   done
 }
@@ -3023,7 +3023,7 @@ t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
 t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's and its variable lists are gate.sh's, and forced_args.sh's, the parent POM's and get_maven.sh's copies of them match" case_jvm_screen_parity
 t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
-t "make tag, make branch and the README's tagging snippet hold strictly_clean's status override verbatim" case_status_override_copies
+t "make tag, make branch and make release hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate imports no exported shell function and sources no BASH_ENV in its own shell, so none hides an untracked file, and no stage sees an exported one; it records nothing under BASH_ENV, readonly function or not" case_gate_functions
 t "an exported declare, read, unset, command, exit and git stop neither make gate from screening nor pre-push and pre-commit from gating" case_exported_builtins
 t "an env that ignores -u makes make gate and pre-push refuse, with no record and no stage" case_broken_env
