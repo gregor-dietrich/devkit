@@ -1,37 +1,43 @@
-// Lists the non-private methods of a Maven project's production classes that no production code calls.
+// Lists the non-private methods of a Maven project's production classes that no production code reaches.
 //
-// Usage: java UnusedMethods.java MODULE_DIR...   (absolute module directories; JDK 24 or later)
+// Usage: java UnusedMethods.java MODULE_DIR... <ACCEPTED   (absolute module directories; JDK 24 or later)
 //
-// Per module it reads target/classes, target/devkit/classpath (one line of File.pathSeparator-separated
-// entries, empty for none), target/generated-sources, and src/main/java. It only parses bytes
-// (java.lang.classfile) and never loads a project class. It prints one method per line on stdout, sorted, in
-// UTF-8: pkg.Class$Nested#method(java.lang.String,int[]), the binary class name and the erased parameter
-// types. Exit 0 with or without findings; a module without classes contributes nothing, and no class at all
-// prints nothing. A problem (a missing or unusable classpath file or entry, a class file that cannot be
-// read, a symbolic link to a directory at target/classes or below it, a class (not only module-info) under
-// target/classes/META-INF/versions, an unresolvable supertype, a class in two modules) prints "ERROR: ..." on
+// stdin, UTF-8, holds the accepted methods, one per line in the form printed below; blank lines are ignored, and
+// an empty stdin means none. Not arguments: the JVM decodes those in the locale's charset, which garbles a name
+// such as grüße under LC_ALL=C.
+//
+// Per module it reads target/classes, target/devkit/classpath (one line of File.pathSeparator-separated entries,
+// empty for none), target/generated-sources, and src/main/java. It only parses bytes (java.lang.classfile) and
+// never loads a project class. It prints one method per line on stdout, in UTF-8:
+// pkg.Class$Nested#method(java.lang.String,int[]), the binary class name and the erased parameter types. First the
+// unused methods, sorted, without the accepted ones and what they reach; then "stale METHOD" for each accepted
+// method that is not unused when none is accepted, sorted; then "unneeded METHOD" for accepted methods that the
+// other accepted ones reach, sorted, all removable at once. Unneeded ones are named because an entry for a method
+// that an accepted one calls would keep hiding it after that call is gone. Exit 0 with or without findings; a
+// module without classes contributes nothing. A problem (a missing or unusable classpath file or entry, a class file
+// that cannot be read, a symbolic link to a directory at target/classes or below it, a class (not only module-info)
+// under target/classes/META-INF/versions, an unresolvable supertype, a class in two modules) prints "ERROR: ..." on
 // stderr, nothing on stdout, and exits 1. A classpath entry that does not exist is accepted when it is a listed
 // module's target/classes.
 //
-// A method is unused when it is no entry point and no reachable method calls it. Never reported:
-// private, synthetic and bridge methods, constructors, static initialisers, main, enum values/valueOf,
-// record component accessors, annotation elements, methods of generated classes, overrides (directly or
-// through a bridge; a package-private method only when the overriding class is in its package), a superclass
-// method that a project subclass inherits as the implementation of an interface method. A class is
-// generated when its SourceFile names a .java file under the module's target/generated-sources (any trailing
-// path of it) and the module has no src/main/java/<package path><SourceFile>. Entry points, which start the
-// reachability whatever their visibility: methods with a declaration annotation that counts, with an
-// @Observes, @ObservesAsync or @Disposes parameter (unless the project declares that annotation), and
-// accessors (get, is, set, not static) of a field with an annotation that counts. An annotation counts
-// unless it is in java.lang, is a project annotation, or is named Nullable, Nonnull, NonNull,
-// SuppressFBWarnings, JsonIgnore or Transactional (for a field, also Inject and ConfigProperty). Calls are
-// invoke instructions and method handles, resolved up the hierarchy to the declaring project method; a
-// call also counts for the project methods that method overrides, and for the inherited project
-// declarations of the same name and parameters. Every other non-private method that is never reported
-// (constructors, static initialisers, overrides, bridges, methods of generated classes) starts the
-// reachability too. Private methods and lambda bodies start nothing: they count once something reachable
-// calls them. A type named by a project class resolves in a project class, then the running JDK, then the
-// jars of that class's module, then those of the other modules in argument order.
+// A method is unused when it is no entry point and no reachable method calls it; the accepted methods start the
+// reachability too. Never reported: private, synthetic and bridge methods, constructors, static initialisers,
+// main, enum values/valueOf, record component accessors, annotation elements, methods of generated classes,
+// overrides (directly or through a bridge; a package-private method only when the overriding class is in its
+// package), a superclass method that a project subclass inherits as the implementation of an interface method. A
+// class is generated when its SourceFile names a .java file under the module's target/generated-sources (any
+// trailing path of it) and the module has no src/main/java/<package path><SourceFile>. Entry points, which start
+// the reachability whatever their visibility: methods with a declaration annotation that counts, with an
+// @Observes, @ObservesAsync or @Disposes parameter (unless the project declares that annotation), and accessors
+// (get, is, set, not static) of a field with an annotation that counts. An annotation counts unless it is in
+// java.lang, is a project annotation, or is named Nullable, Nonnull, NonNull, SuppressFBWarnings, JsonIgnore or
+// Transactional (for a field, also Inject and ConfigProperty). Calls are invoke instructions and method handles,
+// resolved up the hierarchy to the declaring project method; a call also counts for the project methods that
+// method overrides, and for the inherited project declarations of the same name and parameters. Every other
+// non-private method that is never reported (constructors, static initialisers, overrides, bridges, methods of
+// generated classes) starts the reachability too. Private methods and lambda bodies start nothing: they count once
+// something reachable calls them. A type named by a project class resolves in a project class, then the running
+// JDK, then the jars of that class's module, then those of the other modules in argument order.
 //
 // Rejected alternatives. ArchUnit: two jars devkit has no way to fetch and verify, and a wait for ArchUnit at
 // each new JDK. A Maven plugin: devkit would have to publish one; a test class per project: a copy of the
@@ -56,6 +62,7 @@ import java.lang.invoke.MethodHandleInfo;
 import java.lang.module.ModuleFinder;
 import java.lang.module.ModuleReference;
 import java.lang.reflect.AccessFlag;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -118,7 +125,8 @@ public final class UnusedMethods implements AutoCloseable {
   public static void main(final String[] args) throws IOException {
     ClassFiles.print(() -> {
       try (var program = new UnusedMethods(Stream.of(args).map(Path::of).toList())) {
-        return program.run();
+        return program.run(new String(System.in.readAllBytes(), StandardCharsets.UTF_8).lines()
+            .filter(line -> !line.isBlank()).collect(Collectors.toSet()));
       } catch (final IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -138,12 +146,12 @@ public final class UnusedMethods implements AutoCloseable {
     }
   }
 
-  private List<String> run() {
+  private List<String> run(final Set<String> accepted) {
     modules.forEach(this::loadClasses);
     modules.forEach(this::loadClasspath);
     project.values().forEach(this::ancestorsOf);
     project.values().forEach(this::readCalls);
-    return unused();
+    return unused(accepted);
   }
 
   // ---- reading the project and its classpath
@@ -420,7 +428,7 @@ public final class UnusedMethods implements AutoCloseable {
 
   // ---- classification
 
-  private List<String> unused() {
+  private List<String> unused(final Set<String> accepted) {
     final var inherited = inheritedImplementations();
     final var candidates = new ArrayList<Ref>();
     final var starts = new ArrayList<Ref>();
@@ -439,13 +447,43 @@ public final class UnusedMethods implements AutoCloseable {
       }
     }
     final var edges = edges();
+    final var reached = reach(edges, starts);
+    // by printed name: two methods that differ in the return type only share one
+    final var unreached = candidates.stream().filter(r -> !reached.contains(r)).collect(Collectors.groupingBy(
+        r -> ClassFiles.format(r.owner(), r.name(), r.desc()), TreeMap::new, Collectors.toList()));
+    // A reached method calls no unreached one, so the searches below do without the reached ones' calls.
+    edges.keySet().removeAll(reached);
+    final var kept = new TreeMap<>(unreached);
+    kept.keySet().retainAll(accepted);
+    final var unneeded = new ArrayList<String>();
+    // One at a time, so that of two that reach each other one stays.
+    for (final var name : List.copyOf(kept.keySet())) {
+      final var refs = kept.remove(name);
+      if (reach(edges, flatten(kept)).containsAll(refs)) {
+        unneeded.add(name);
+      } else {
+        kept.put(name, refs);
+      }
+    }
+    final var covered = reach(edges, flatten(kept));
+    return Stream.of(
+        unreached.entrySet().stream().filter(e -> !covered.containsAll(e.getValue())).map(Map.Entry::getKey),
+        accepted.stream().filter(name -> !unreached.containsKey(name)).sorted().map("stale "::concat),
+        unneeded.stream().map("unneeded "::concat)).flatMap(lines -> lines).toList();
+  }
+
+  private static List<Ref> flatten(final Map<String, List<Ref>> methods) {
+    return methods.values().stream().flatMap(List::stream).toList();
+  }
+
+  /** The starts and every method that calls lead to from them. */
+  private static Set<Ref> reach(final Map<Ref, Set<Ref>> edges, final List<Ref> starts) {
     final var reached = new HashSet<>(starts);
     final var todo = new ArrayDeque<>(starts);
     while (!todo.isEmpty()) {
       edges.getOrDefault(todo.poll(), Set.of()).stream().filter(reached::add).forEach(todo::add);
     }
-    return candidates.stream().filter(r -> !reached.contains(r))
-        .map(r -> ClassFiles.format(r.owner(), r.name(), r.desc())).distinct().sorted().toList();
+    return reached;
   }
 
   /** Each project method to the project methods its calls reach. */

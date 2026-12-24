@@ -42,7 +42,7 @@ commit = "<40-hex commit the tag resolves to>"
 "some-package" = "1.2.3"
 # quote names containing @, / or .: "@scope/name" = "1.2.3"
 
-# Optional, one per unused method a Maven project keeps (Unused methods).
+# Optional, one per unused method a Maven project accepts (Unused methods).
 [[java.unused-methods.accepted]]
 method = "com.example.Clock#fixedForTests(java.time.Instant)"   # as the error line prints it
 reason = "tests set the clock through it"
@@ -1573,14 +1573,14 @@ property in `checkstyle-project.xml`, can bring that back.
 ### Unused methods
 
 `make lint` and `make test`, after its tests, fail on every non-private method
-of the production classes that no production code calls. A call from a test does
-not count, and a method that only unused methods call is listed with them. The
-check reads the compiled classes of every module Maven builds below the project
-root together, whether or not `MODULES` lists it, and names the modules it read
-when it passes; a module in a Git checkout of its own, such as a submodule, is
-read only when `MODULES` lists it. `ONLY` skips the check, saying so. It needs a
-`JAVA_VERSION` of 24 or later; that and the entries below are checked before
-Maven starts.
+of the production classes that no production code reaches. A call from a test
+does not count, and a method that only unused methods call is listed with them.
+The check reads the compiled classes of every module Maven builds below the
+project root together, whether or not `MODULES` lists it, and names the modules
+it read when it passes; a module in a Git checkout of its own, such as a
+submodule, is read only when `MODULES` lists it. `ONLY` skips the check, saying
+so. It needs a `JAVA_VERSION` of 24 or later; that and the entries below are
+checked before Maven starts.
 
 Not reported:
 
@@ -1600,10 +1600,14 @@ Not reported:
 
 A method kept on purpose gets a `[[java.unused-methods.accepted]]` entry in
 `devkit.toml` with `method`, as the error prints it, and a non-blank `reason`.
-An entry that names no unused method fails, and so does another key, a repeated
-method or one not in the printed form. A method only reached by reflection, a
-template or a serializer needs an entry too, and so does one that only an
-accepted method calls.
+An accepted method counts as called: what it calls, directly or further down,
+needs no entry, and an entry whose method another accepted one reaches fails as
+unneeded, since it would go on hiding the method once no accepted one calls it.
+All entries named unneeded can go at once; of two accepted methods that call
+each other, one keeps its entry. An entry that names no unused method fails too,
+and so does another key, a repeated method or one not in the printed form. A
+method only reached by reflection, a template or a serializer needs an entry as
+well.
 
 The check also fails on these, none of which an entry accepts:
 
@@ -1638,6 +1642,9 @@ Accepted limits:
 - A call also counts for the methods the called one overrides and for those of
   the same signature its class inherits, so an interface method is not reported
   when only an implementation is called.
+- An entry fails as unneeded also when a template or reflection reaches its
+  method as well. Note that use at the method: it is reported again once no
+  other code reaches it.
 - A method only called from a module that is not read is reported. Look for
   callers there before deleting it: a build that skips a module's main classes
   does not notice the missing method.

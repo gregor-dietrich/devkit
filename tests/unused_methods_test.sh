@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Tests for scripts/java/unused_methods.py, scripts/java/tool_named_annotations.py
 # and scripts/java/nullaway_packages.py with a stub java (the shell part has no
-# JDK): a shell script that records the arguments, working directory and
-# environment it ran with and prints what the case wants. A temp project with
-# devkit.toml written per case and three modules ("." plus a and b), each with
-# its target/devkit/classpath and a compiled class (fresh rebuilds them).
+# JDK): a shell script that records the arguments, working directory,
+# environment and stdin it ran with and prints what the case wants. A temp
+# project with devkit.toml written per case and three modules ("." plus a and
+# b), each with its target/devkit/classpath and a compiled class (fresh rebuilds
+# them).
 # The tool-named annotations and NullAway packages runners read the same project but not devkit.toml, which the
 # former's section removes.
 # Prints PASS/FAIL per case. No network.
@@ -41,7 +42,7 @@ fresh
 # child, whose pid it writes to $work/child.
 # shellcheck disable=SC2016 # the stubs expand their variables when they run
 {
-  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/args"\npwd -P >"%s/cwd"\nenv >"%s/env"\n' "$rec" "$rec" "$rec"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/args"\npwd -P >"%s/cwd"\nenv >"%s/env"\ncat >"%s/stdin"\n' "$rec" "$rec" "$rec" "$rec"
   printf 'printf "%%s" "$STUB_ERR" >&2\nprintf "%%b" "$STUB_OUT"\nexit "${STUB_RC:-0}"\n'
 } >"$work/bin/java"
 printf '#!/bin/sh\nsleep 60 >/dev/null 2>&1 &\necho $! >"%s/child"\nwait\n' "$work" >"$work/hangs"
@@ -151,8 +152,8 @@ method='com.example.Clock#fixedForTests(java.time.Instant)'
 other='com.example.Repo#unused()'
 entry='[[java.unused-methods.accepted]]'
 accept() { printf '%s\n' "$entry" "method = \"$1\"" 'reason = "tests set the clock through it"'; } # accept METHOD: its entry
-delete_remedy='delete each method with the tests that only call it, or accept it with a [[java.unused-methods.accepted]] entry (method, reason) in devkit.toml; a method only listed methods call is listed too (.devkit/docs/contract.md, "Unused methods")'
-stale_remedy='remove the stale entries from devkit.toml'
+delete_remedy='delete each method with the tests that only call it, or accept it with a [[java.unused-methods.accepted]] entry (method, reason) in devkit.toml; a method only listed methods call is listed too and needs no entry once its caller has one (.devkit/docs/contract.md, "Unused methods")'
+stale_remedy='remove the stale and unneeded entries from devkit.toml'
 delete_hint="To fix: $delete_remedy."
 stale_hint="To fix: $stale_remedy."
 run=("$stub" .) # the usual arguments
@@ -211,41 +212,60 @@ expect "no accepted passes" 0 "${run[@]}" -- "Unused methods: none beyond the 0 
 config '[java.unused-methods]' 'accepted = []'
 expect "an empty accepted passes" 0 "${run[@]}" -- "Unused methods: none beyond the 0 accepted in devkit.toml."
 config "$(accept "$method")"
-STUB_OUT="$method\n" expect "the documented entry parses and is accepted" 0 "${run[@]}" -- \
+expect "the documented entry parses and is accepted" 0 "${run[@]}" -- \
   "Unused methods: none beyond the 1 accepted in devkit.toml."
+recorded "the accepted method reaches the finder on stdin" "$method" stdin
 
 # Findings.
 config '[devkit]'
 STUB_OUT="$method\n" expect "a finding fails with its hint and not the stale one" 1 "${run[@]}" -- \
-  "ERROR: no production code calls $method" "$delete_hint" "!$stale_remedy" "!stale"
+  "ERROR: no production code reaches $method" "$delete_hint" "!$stale_remedy" "!stale"
+if [[ -e $rec/stdin && ! -s $rec/stdin ]]; then
+  echo "PASS with no entries the finder's stdin is empty"
+else
+  echo "FAIL with no entries the finder's stdin is empty"
+  fails=$((fails + 1))
+fi
 STUB_OUT=$'p.A#f\x1b()\n' expect "a non-printable character in a method's name is printed escaped" 1 "${run[@]}" -- \
-  'ERROR: no production code calls p.A#f\x1b()'
+  'ERROR: no production code reaches p.A#f\x1b()'
 raw_free "the output holds no raw escape" $'\x1b'
-config "$(accept "$method")"
-STUB_OUT="$method\n$other\n" expect "an accepted finding passes beside a new one failing" 1 "${run[@]}" -- \
-  "ERROR: no production code calls $other" "$delete_hint" "!calls $method"
 lines "a finding gets one To fix line" 1 "To fix:"
-config "$(accept "$method")" "$(accept "$other")"
-STUB_OUT="$other\n$method\n" expect "accepted findings pass, counted" 0 "${run[@]}" -- \
-  "Unused methods: none beyond the 2 accepted in devkit.toml."
-STUB_OUT='' expect "a stale entry fails with its hint and not the delete one" 1 "${run[@]}" -- \
+umlaut='com.example.Clock#grüße()'
+config "$(accept "$other")" "$(accept "$method")" "$(accept "$umlaut")"
+expect "accepted methods pass, counted" 0 "${run[@]}" -- "Unused methods: none beyond the 3 accepted in devkit.toml."
+recorded "the finder's stdin holds the accepted methods, one per line, a non-ASCII one as UTF-8" \
+  "$method
+$umlaut
+$other" stdin
+STUB_OUT="stale $method\nstale $other\n" expect "a stale entry fails with its hint and not the delete one" 1 "${run[@]}" -- \
   "ERROR: stale [[java.unused-methods.accepted]] entry, not an unused method: $method" \
   "ERROR: stale [[java.unused-methods.accepted]] entry, not an unused method: $other" "$stale_hint" "!delete each method" "!no production code"
 lines "a stale entry gets one To fix line" 1 "To fix:"
-config "$(accept "$method")"
-STUB_OUT="$other\n" expect "a finding plus a stale entry shows all three lines and one To fix line with both remedies" 1 "${run[@]}" -- \
-  "ERROR: no production code calls $other" "ERROR: stale [[java.unused-methods.accepted]] entry, not an unused method: $method" \
+STUB_OUT="unneeded $method\n" expect "an unneeded entry fails with its hint and not the delete one" 1 "${run[@]}" -- \
+  "ERROR: unneeded [[java.unused-methods.accepted]] entry, another accepted method reaches it: $method" "$stale_hint" \
+  "!delete each method" "!no production code" "!ERROR: stale"
+lines "an unneeded entry gets one To fix line" 1 "To fix:"
+config "$(accept "$method")" "$(accept "$umlaut")"
+STUB_OUT="$other\nstale $method\nunneeded $umlaut\n" expect "a finding, a stale and an unneeded entry show all three lines and one To fix line with both remedies" 1 "${run[@]}" -- \
+  "ERROR: no production code reaches $other" "ERROR: stale [[java.unused-methods.accepted]] entry, not an unused method: $method" \
+  "ERROR: unneeded [[java.unused-methods.accepted]] entry, another accepted method reaches it: $umlaut" \
   "To fix: $delete_remedy; $stale_remedy."
-lines "a finding plus a stale entry gets one To fix line" 1 "To fix:"
+lines "the three kinds give three ERROR lines" 3 "ERROR:"
+lines "the three kinds get one To fix line" 1 "To fix:"
+STUB_OUT="gone $method\n" expect "a line with an unknown marker is not a method" 1 "${run[@]}" -- \
+  "ERROR: the unused methods finder printed a line that is not a method: 'gone $method'"
 config '[devkit]'
-STUB_OUT="com.example.Zed#z()\ncom.example.Alpha#a()\n" expect "findings are sorted" 1 "${run[@]}" -- \
-  "ERROR: no production code calls com.example.Alpha#a()
-ERROR: no production code calls com.example.Zed#z()"
+STUB_OUT=$'stale p.A#f\x1b()\nunneeded p.A#g\x1b()\n' expect "a non-printable character in an entry's method is printed escaped" 1 "${run[@]}" -- \
+  'not an unused method: p.A#f\x1b()' 'reaches it: p.A#g\x1b()'
+raw_free "the output on the entries holds no raw escape" $'\x1b'
+STUB_OUT="com.example.Zed#z()\ncom.example.Alpha#a()\n" expect "findings keep the finder's order" 1 "${run[@]}" -- \
+  "ERROR: no production code reaches com.example.Zed#z()
+ERROR: no production code reaches com.example.Alpha#a()"
 # shellcheck disable=SC2016 # a nested class's $ is literal
 nested='com.example.Outer$Inner#run()' arrays='com.example.A#f(java.lang.String[],int[][])'
 config "$(accept "$nested")" "$(accept "$arrays")" "$(accept "$other")"
-STUB_OUT="$nested\n$arrays\n$other" expect "a nested class, arrays and no arguments are accepted spellings, the last line without a newline" 0 \
-  "${run[@]}" -- "none beyond the 3 accepted"
+STUB_OUT="stale $nested\nstale $arrays\nstale $other" expect "a nested class, arrays and no arguments are accepted spellings, the last line without a newline" 1 \
+  "${run[@]}" -- "unused method: $nested" "unused method: $arrays" "unused method: $other"
 
 # JAVA_VERSION.
 config '[devkit]'
@@ -342,14 +362,14 @@ $proj/a
 $proj/b
 $proj/s" args
 STUB_OUT="$method\n" expect "the line is printed beside a failure" 1 "$stub" . a -- \
-  "Not checked for unused methods: module a has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." "ERROR: no production code calls $method"
+  "Not checked for unused methods: module a has sources but no compiled class (<skipMain>, or an output directory other than target/classes?)." "ERROR: no production code reaches $method"
 mkdir -p "$proj/a/target/classes/p" && : >"$proj/a/target/classes/p/package-info.class"
 expect "a class file that is only package-info.class is no class" 0 "$stub" . -- "Not checked for unused methods: module a has" "Modules read: ."
 rm "$proj/target/classes/p/C.class"
 expect "a pass with no compiled class says nothing was checked" 0 "$stub" . -- \
   "Unused methods: no module has a compiled class, so nothing was checked." "!Modules read" "!none beyond"
 config "$(accept "$method")"
-expect "a stale entry fails when no module has a class" 1 "$stub" . -- "ERROR: stale [[java.unused-methods.accepted]] entry" \
+STUB_OUT="stale $method\n" expect "a stale entry fails when no module has a class" 1 "$stub" . -- "ERROR: stale [[java.unused-methods.accepted]] entry" \
   "To fix: $stale_remedy."
 config '[devkit]'
 fresh

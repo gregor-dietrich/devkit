@@ -88,9 +88,9 @@ written against it. In short, a project:
    `commit`); when it has a frontend, its npm minimums in
    `[frontend.min-pins]`, which a project with a frontend requires (an
    empty table when it has no minimums); a Maven project, the unused methods it
-   keeps, in `[[java.unused-methods.accepted]]` entries; a uv project, what its
-   copy-paste gate scans in `[python.duplication] paths`, the duplicated file
-   pairs it accepts, each with its `max-tokens` ceiling, the anchored regex
+   accepts, in `[[java.unused-methods.accepted]]` entries; a uv project, what
+   its copy-paste gate scans in `[python.duplication] paths`, the duplicated
+   file pairs it accepts, each with its `max-tokens` ceiling, the anchored regex
    matches it accepts in
    `[[python.anchored-match.accepted]]` entries and the files that gate skips
    in `[[python.anchored-match.excluded]]` entries; and, optionally, the image
@@ -689,6 +689,13 @@ before. With the bump:
   lint-repo test`. With a Vaadin frontend it also runs `make install`, whose pin
   check reads the files before a test can rewrite them.
 
+In a Maven project, a method that a `[[java.unused-methods.accepted]]` entry
+accepts now counts as called, so what only it calls needs no entry of its own,
+and `make lint` and `make test` fail on an entry whose method another accepted
+method reaches, until it is removed. With the bump, run `make lint` and remove
+the entries it names as unneeded, all at once. The message for an unused method
+now reads `no production code reaches`, for whoever matches on it.
+
 In a Maven project, `make clean` now removes `logs`, `node_modules` and
 `src/main/frontend/generated` only when git ignores the directory, not just the
 files in it, and tracks nothing in it. It names each one it leaves. Add those
@@ -903,8 +910,9 @@ rules. With the bump:
 - Run `make lint` and delete each method it lists, together with the tests that
   only call it. Accept what stays on purpose with a
   `[[java.unused-methods.accepted]]` entry in `devkit.toml` that gives `method`,
-  as the error prints it, and a `reason`. Deleting one method can uncover the
-  next, so repeat until it passes.
+  as the error prints it, and a `reason`; what an accepted method calls needs no
+  entry ("Upgrading from v0.15.x"). Deleting one method can uncover the next, so
+  repeat until it passes.
 - A few failures take another remedy than an entry, such as two modules that
   hold a class of the same name; that section lists them.
 

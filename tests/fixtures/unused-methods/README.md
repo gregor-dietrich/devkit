@@ -1,8 +1,9 @@
 # Corpus of the unused-methods check
 
 `tests/run.sh java` compiles this tree and runs
-`scripts/java/UnusedMethods.java` on it; the program must print exactly
-`expected.txt`.
+`scripts/java/UnusedMethods.java` on it; without accepted methods, the program
+must print exactly `expected.txt`. `unused_methods_accepting` also runs it with
+some, and derives what it expects from that file.
 
 - `stub/`: the sources of a library jar, the annotations and base types the
   other modules see on their classpath.
