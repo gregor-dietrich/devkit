@@ -675,6 +675,21 @@ platform or the published pom out of the parents' hands. With the bump:
 - In a pom that inherits one of devkit's parents, remove the `<version>`,
   `<configuration>` and `<executions>` of flatten-maven-plugin.
 
+The Vaadin parent now pins Vaadin 25.4.1 rather than 25.4.0 and Node v26.15.1
+rather than v26.15.0. With the parent's `vaadin.require.home.node` the frontend
+build downloads that Node into `~/.vaadin` on its first run, so a CI cache or
+image that carries the old one is refreshed. A project that inherits the Vaadin
+parent and commits its frontend files does this with the bump:
+
+- Regenerate them, or `check_frontend_deps` fails on the `@vaadin/*` versions.
+  The contract's [Vaadin parent](docs/contract.md#vaadin-parent) section has the
+  command.
+- With `vaadin.react.enable` at `true`, the new files no longer hold
+  `@vaadin/react-components-pro`, nor the commercially licensed web components
+  and Highcharts it brings, unless a commercial Vaadin component is on the
+  classpath. Drop from `[frontend.min-pins]` each package they no longer
+  declare: the check fails on it.
+
 `make test` now runs every check of `make lint` but the repository gates, after
 the tests: in a Maven project the unused-method, tool-named annotations,
 NullAway's packages and frontend pin checks, in a uv project ruff, vulture, the
@@ -856,8 +871,8 @@ failing the build.
 
 Any other module without React views, and without components built on
 `ReactAdapterComponent`, can set it to `false` too. Its installs then leave out
-the commercially licensed packages and Highcharts that Vaadin 25.4 adds only for
-React. Then:
+the commercially licensed packages and Highcharts that Vaadin 25.4.0 adds only
+for React. Then:
 
 - Run the command in the contract's
   [Vaadin parent](docs/contract.md#vaadin-parent) section and commit the

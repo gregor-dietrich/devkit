@@ -23,7 +23,7 @@
   <parent>
     <groupId>de.vptr.devkit</groupId>
     <artifactId>devkit-quarkus-parent</artifactId>
-    <version>0.15.0</version>
+    <version>0.16.0</version>
     <relativePath>../quarkus/pom.xml</relativePath>
   </parent>
 
@@ -32,9 +32,9 @@
   <packaging>pom</packaging>
 
   <properties>
-    <vaadin.version>25.4.0</vaadin.version>
+    <vaadin.version>25.4.1</vaadin.version>
     <!-- Bump together with vaadin.version, to the new release's FrontendTools.DEFAULT_NODE_VERSION. -->
-    <vaadin.node.version>v26.15.0</vaadin.node.version>
+    <vaadin.node.version>v26.15.1</vaadin.node.version>
     <!-- A security release of Jackson 3, which only Vaadin brings, ahead of Vaadin's own version. It goes
          with the first vaadin.version that brings it or a later one. It stays on 3.1.x: 3.2 needs
          jackson-annotations 2.22, and the Quarkus platform manages 2.21. -->
