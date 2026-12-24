@@ -172,11 +172,14 @@ checks `main` requires. A release's tree is the exception:
 while the version in `java/parent/pom.xml` is not the one `devkit.toml` pins,
 from the release commit until the pin follows, `make test` runs the java part
 too. `make test-all` always runs all four, and `tests/run.sh --only REGEX
-java` the java checks whose label matches `REGEX`. By default
-(`GATES=tree`, which `make check` and `make check-devkit` are the exceptions
-to) the targets run the working tree's own scripts, so each change is gated
-by itself. With `GATES=release` they run the release `devkit.toml` pins,
-fetched by `devkitw` as a consumer's is, so a change that accidentally
+java` the java checks whose label matches `REGEX`, with those they build on;
+`tests/run.sh --changed BASE java` picks them from what the working tree
+changed since its merge base with `BASE`.
+
+By default (`GATES=tree`, which `make check` and `make check-devkit` are the
+exceptions to) the targets run the working tree's own scripts, so each change
+is gated by itself. With `GATES=release` they run the release `devkit.toml`
+pins, fetched by `devkitw` as a consumer's is, so a change that accidentally
 breaks a gate script does not pass on that gate alone; `devkitw`, the
 `Makefile` and the targets it defines itself, the `hooks.sh` its
 `check-hooks` runs, `devkit.toml` and the workflow stay the change's own. CI
@@ -730,6 +733,22 @@ contract's [Scripts](docs/contract.md#scripts) section has the details.
   `<redirectTestOutputToFile>true</redirectTestOutputToFile>` in the module's
   own surefire or failsafe configuration.
 
+In a module that inherits a devkit parent, surefire and failsafe now run every
+execution its pom gives them, with the exception the
+[contract](docs/contract.md#parent-pom) names. They could skip the second of
+two, and `make test` and `make coverage` did not say so: one that repeats the
+first, or one that runs the tests the first leaves out, split by group or by
+JUnit engine. With the bump:
+
+- Tests that never ran may now fail: fix them.
+- Remove an execution that only repeats another, such as a failsafe one of your
+  own beside the parent's `default`, or a surefire one beside Maven's
+  `default-test`: its tests now run twice. The log of a bare `mvn verify` names
+  each execution by its id, such as `(default-test)`.
+- Two executions split by JUnit engine lists in nested elements also run every
+  test twice under the targets, which ignore those lists. Lists written as one
+  comma-separated string apply there.
+
 `make lint-md` now also fails on a line that only its last word takes past
 column 80, which devkit's default profile let through: MD013 runs in
 markdownlint's stern mode. With the bump:
@@ -742,6 +761,29 @@ markdownlint's stern mode. With the bump:
   profile is affected where that file extends devkit's and does not set `MD013`
   itself: an `MD013` entry of its own replaces devkit's whole entry, so it keeps
   working as written.
+
+`make lint-secrets`, and with it `make lint` and the git hooks, now fails while
+a file has an unresolved conflict: a secret typed into the resolution went
+unseen. A `git commit -a` that concludes the conflict is refused too: `git add`
+the files first. It also ignores settings given with `git -c`, which an alias
+hands down: put a `safe.directory` it needs into the global or system git
+configuration.
+
+Every target that asks git about the project, except those the
+[contract](docs/contract.md#repository-gates) names, now ignores an inherited
+`GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, which in a git hook of another
+repository could lead it there. A checkout git finds only through these
+variables no longer counts as one. Give it a `.git` file that holds
+`gitdir: <path of its git directory>`, and set `core.bare` to `false` there if
+that directory is a bare repository. Without the file these targets fail, or,
+below a repository that ignores the checkout, `lint-pins` and `lint-md` pass
+without reading a file.
+
+A Maven project's `make audit` ignores an inherited `GIT_INDEX_FILE`, and no
+longer reads `.env.build` where git finds a repository but says the project is
+in no work tree, as under another repository's `GIT_WORK_TREE`. If it fails
+there, unset `GIT_DIR` and `GIT_WORK_TREE`, or set `NVD_API_KEY` in the
+environment.
 
 A Maven build that passed with a `PMD processing error` or `Failure executing
 PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set

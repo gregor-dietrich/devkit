@@ -691,14 +691,19 @@ include .devkit/make/python-uv.mk
     for a file git tracks, which is never ignored. Where git reports no
     repository it reads the file unchecked. Where git cannot answer (it
     refuses the repository for its ownership, or is not installed, in a
-    directory that is no checkout too) it fails without reading the file.
-    An accepted limit: under an inherited `GIT_DIR` git answers for the
-    repository that variable names, not for the directory. One naming a
-    missing path reads as no repository, so the file is read unchecked; one
-    naming another repository has that repository's index and excludes
-    decide, so a file git tracks here can be read. The check leaves the
-    variable alone, because a checkout found only through it would otherwise
-    read as no repository.
+    directory that is no checkout too), or finds a repository but says the
+    directory is in no work tree (as when `GIT_DIR`, `GIT_WORK_TREE`,
+    `core.worktree` or `core.bare` leads it elsewhere), it fails without
+    reading the file.
+    An accepted limit: under an inherited `GIT_DIR` or `GIT_WORK_TREE` git
+    answers for what the variable names, not for the directory. A `GIT_DIR`
+    naming a missing path reads as no repository, so the file is read
+    unchecked; one naming another repository has that repository's index and
+    excludes decide, and under a `GIT_WORK_TREE` naming a directory above the
+    project git looks for the file by another path, so a file git tracks here
+    can be read. The check leaves both variables alone, because a checkout
+    found only through `GIT_DIR`, with or without `GIT_WORK_TREE`, would
+    otherwise read as no repository.
   - It drops every CR from the file and runs the rest as shell code, so
     `export`, quotes and comments behave as in a shell script. Where a script
     under `set -euo pipefail` would end, or the file itself exits, the target
@@ -790,6 +795,14 @@ ignored), fails when git cannot list them, and passes when none match.
 `lint-devkitw` reads `devkitw` and `lint-decisions` reads
 `docs/decisions.md` directly; `lint-secrets` reads git's history and
 changes instead.
+
+Every target that asks git about the project does so without an inherited
+`GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` (`lint-secrets` keeps one index,
+see below), except `make branch`, `rebase`, `tag` and `untag`, which keep all
+three, and a Maven project's `make audit`, which drops the index alone. git can
+set them for its hooks, and in a hook of another repository they would make it
+answer for that one. A checkout git finds only through them therefore counts as
+none, or as part of a repository it lies in.
 
 - `lint-devkitw` passes when the project's `devkitw` is byte-identical to
   `$DEVKIT/devkitw`, or its `# devkitw revision` line names a greater
@@ -938,12 +951,13 @@ changes instead.
     commit it. gitleaks, git and whatever git starts run with `LC_ALL=C`, as
     gitleaks knows git's warnings in English only.
   - It stops with one `ERROR` line, before any scan, when `$PROJECT_ROOT`
-    is not a git work tree, on a shallow clone, on a platform devkit pins
-    no gitleaks build for (Linux and macOS, x86-64 and arm64 are pinned),
+    is not a git work tree, while a file in it has an unresolved conflict
+    (below), on a shallow clone, on a platform devkit pins no gitleaks build
+    for (Linux and macOS, x86-64 and arm64 are pinned),
     when the download fails, when its sha256 differs from the pin and when
-    `git rev-parse` cannot tell whether there is a commit. Before the first
-    commit it skips the history scan, and so it does on a damaged branch ref,
-    which git reports the same way.
+    git cannot list the files in conflict or tell whether there is a commit.
+    Before the first commit it skips the history scan, and so it does on a
+    damaged branch ref, which git reports the same way.
   - `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML` are ignored. git runs with
     `log.showRoot=true`, `color.ui=never`, `color.diff=never`,
     `diff.noprefix=false`, `core.quotePath=true`, `format.pretty=medium`,
@@ -954,12 +968,15 @@ changes instead.
     overrides, which matters only before the first commit. Settings given with
     `git -c`, which an alias hands down, are dropped, a `safe.directory` among
     them: set that in the global or system configuration, whose other settings
-    apply, as the repository's do. `GIT_DIR` and `GIT_WORK_TREE`, which git sets
-    for its hooks, are dropped too, and so is a `GIT_INDEX_FILE` that names no
-    file directly in the git directory of `$PROJECT_ROOT`: a hook of another
-    repository or worktree does not lead the scans there. The index `git commit
-    -a` or `git commit <path>` hands a project's own hook is read; devkit's
-    `pre-commit` drops it.
+    apply, as the repository's do. A `GIT_INDEX_FILE` is kept only where it
+    names a file directly in the git directory of `$PROJECT_ROOT`: the index
+    `git commit -a` or `git commit <path>` hands a project's own hook is read;
+    devkit's `pre-commit` drops it.
+  - While git lists a file as unmerged, the gate fails and names it: gitleaks
+    finds nothing in what `git diff` prints of a file both sides changed, and
+    git prints nothing of one this side deleted. devkit's `pre-commit`
+    therefore refuses a `git commit -a` that would conclude the conflict (`git
+    add` the files first), and `pre-push` a push from such a tree.
   - It needs curl (7.52 or later, which added `--retry-connrefused`), tar,
     `sha256sum` or `shasum`, and git 2.36 or later for the history scan; a
     failed download is retried up to three times, none decided later than 300
@@ -2188,6 +2205,20 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   failsafe run without relying on user-property promotion. A project that
   wants any of them back sets it to `true` in its own
   `<systemPropertyVariables>`.
+- Surefire and failsafe also hand the test JVM the id of their execution, as
+  `devkit.execution`. They skip an execution whose settings match an earlier
+  one's, and the id makes them differ, so every execution runs, under a bare
+  `mvn` too; two that differ in nothing else run the same tests twice, also
+  where one is failsafe's `default`, which the parent brings, or surefire's
+  `default-test`, which Maven does. Without the id, the second of two otherwise
+  alike is also skipped where one includes a JUnit engine that the other
+  excludes or, under the targets, where the `<groups>` of one are the
+  `<excludedGroups>` of the other. The targets do not show it. The id does not
+  reach a module that inherits no devkit parent, or one whose own
+  `combine.self="override"` drops it: there, give the second execution a
+  `<reportsDirectory>` of its own, `target/<name>-reports`
+  ([Scripts](#scripts)). Accepted: the parent check does not refuse such an
+  override, which skips no execution where the module has one per plugin.
 - It configures the compiler (`-Werror`, `-Xlint:all` minus `classfile`,
   Error Prone with NullAway; `@SuppressWarnings("serial")` or
   `("this-escape")` silences one site, and a module where the construct is
@@ -2824,12 +2855,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     either, so a module's own lists written as nested elements are ignored
     there, and no engine's tests are left out. Lists written as one string, or
     with `combine.self="override"`, apply there; under a bare `mvn` every form
-    does. Where they apply, the plugin skips the second of two executions alike
-    but that one includes an engine and the other excludes it, as a repeat of
-    the first, and the targets do not show it. To split the tests by engine,
-    write the lists as one string and give the second execution a
-    `<reportsDirectory>` of its own: `target/<name>-reports`, since
-    `make coverage` reads no other ([Scripts](#scripts)).
+    does.
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it finds

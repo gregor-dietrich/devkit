@@ -20,8 +20,8 @@
 # maven.test.dependency.excludes, no value of which is known to hide a red test. Forced only, as a
 # developer passes them to a bare mvn on purpose: test, it.test, groups, excludedGroups and the two
 # debug properties; and the four JUnit engine lists, as a pin would let a module's own nested lists
-# split two executions by engine, the second of which surefire and failsafe skip as a repeat of the
-# first. spotlessFiles is pinned in the execution spotless-check alone, for spotless:apply.
+# apply under the targets and leave an engine's tests out. spotlessFiles is pinned in the execution
+# spotless-check alone, for spotless:apply.
 # These names never belong here, because empty they break the build, warn or weaken the gate:
 # surefire's and failsafe's includesFile, excludesFile and systemPropertiesFile (empty emits a
 # warning; pinned to empty-list.txt), suiteXmlFiles (fail closed while the test classpath has no

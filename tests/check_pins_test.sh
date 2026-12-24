@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Tests for scripts/check_pins.py: per case, a fresh temp git repository whose
+# Tests for scripts/pins.sh and its check_pins.py: per case, a fresh temp git repository whose
 # committed files (and, for some cases, untracked or ignored ones) the check
 # reads as a project; then the table of tests/check_pins_corpus.py over its
 # pure part. No network. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-check=$root/scripts/check_pins.py
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # shellcheck disable=SC2046 # one argument per variable name
@@ -56,7 +55,7 @@ dockerfile() { project Dockerfile "$@"; }
 expect() {
   local label=$1 want=$2 out rc=0 text ok=true
   shift 2
-  out=$(PROJECT_ROOT=$repo python3 "$check" 2>&1) || rc=$?
+  out=$(PROJECT_ROOT=$repo DEVKIT=$root "$root/scripts/pins.sh" 2>&1) || rc=$?
   for text in "$@"; do [[ $out == *"$text"* ]] || ok=false; done
   if [[ $rc == "$want" && $ok == true && $out != *Traceback* ]]; then
     echo "PASS $label"
@@ -486,6 +485,18 @@ expect "the next service's pull_policy does not count" 1 "compose.yaml:4: image 
 project .gitea/workflows/ci.yml "jobs:" "  a:" "    services:" "      db:" "        build: ." "        image: acme/db"
 put devkit.toml '[pins]' 'first-party = ["acme"]'
 expect "a workflow's services are not compose services" 0 "1 workflow,"
+
+# Run from a hook of another repository, the check still reads this one: a tracked workflow that .gitignore names,
+# which GIT_DIR and GIT_INDEX_FILE would hide, and an untracked compose file, which GIT_WORK_TREE would.
+other=$work/other
+git init -q -b main "$other"
+step "- uses: actions/checkout@v4"
+put .gitignore ".gitea/workflows/ci.yml"
+put compose.yaml "services:" "  db:" "    image: postgres:16"
+both=(1 "ci.yml:4: " "compose.yaml:3: image reference 'postgres:16'")
+GIT_DIR=$other/.git expect "a foreign GIT_DIR hides no file" "${both[@]}"
+GIT_WORK_TREE=$other expect "a foreign GIT_WORK_TREE hides no file" "${both[@]}"
+GIT_INDEX_FILE=$other/.git/index expect "a foreign GIT_INDEX_FILE hides no file" "${both[@]}"
 
 # The table of reference shapes, over the pure check.
 PYTHONPATH=$root/scripts python3 "$root/tests/check_pins_corpus.py" || fails=$((fails + 1))

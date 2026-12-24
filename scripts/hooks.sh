@@ -46,6 +46,8 @@ unset dk_e dk_strip dk_env dk_var DEVKIT_UNEXPORTED
 set -euo pipefail
 shopt -u nocasematch # an exported BASHOPTS can fold every case and [[ == ]] match
 unset GIT_CONFIG
+# Inherited, as in a git hook, these make git answer for another repository (why only these: scripts/java/clean.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 cd "$PROJECT_ROOT"
 
