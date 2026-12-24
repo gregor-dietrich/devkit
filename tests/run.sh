@@ -2,10 +2,13 @@
 # devkit's test entrypoint, for CI and by hand:
 #   tests/run.sh [shell] [java] [python] [floor]  each part once; none: all four
 #   tests/run.sh --only REGEX java    the java checks whose label matches REGEX
+#   tests/run.sh --shard I/N java     every N-th java check from the I-th on
 #   tests/run.sh --changed BASE java  the java checks a change since BASE needs
 #   tests/run.sh --list java          one line per java check, running none
-# --only and --changed also run the checks the selected ones build on, but one
-# that reads what an unselected check leaves in ~/.m2 needs a warm cache.
+# --only, --shard and --changed also run the checks the selected ones build on.
+# --shard also runs the fixtures' own targets; CI runs one job per shard. Under
+# --only and --changed, a check that reads what an unselected one leaves in
+# ~/.m2 needs a warm cache.
 # Prints PASS/FAIL per check with its time and status. The parts always run in
 # the order shell, java, python, floor, whatever the command line's: floor
 # follows python, whose first make install must bootstrap uv. floor, java and
@@ -20,8 +23,9 @@
 #          timed out, prints the output it held back, in order, says why there
 #          is no thread dump (also where jcmd hangs) and leaves no process
 #          behind (check_times_out), that each other reason for no thread dump
-#          is named (thread_dump_reasons), that --only, --list java and
-#          --changed work as their functions' comments say, that java_map's
+#          is named (thread_dump_reasons), that --only, --shard, --list java
+#          and --changed work as their functions' comments say, that ci.yml's
+#          shard matrix is 1 to its step's N (shard_matrix), that java_map's
 #          globs and EREs match files and labels, that every function of run.sh
 #          is named by other code of it, that run.sh runs make only through
 #          make_out and logged (and that the check rejects a run elsewhere), run
@@ -748,6 +752,7 @@ fails=0
 # Reset, so none comes from the caller's environment (prepare and publish skip what is set).
 work='' label_prefix='' tag='' bare='' commit='' check_dir='' only='' exempt='' whole=''
 ran=0 # the checks that ran, with a selection the selected ones alone
+called=0 # the calls of check, selected or not, which the end of the file holds to the number --list java names
 declare -A selected=() # by label: with only set (to the option that selected them), check runs these
 # Functions nearly every java check reaches: java_list leaves them out of each check's KEY and gives them, with what
 # they call, a line of their own.
@@ -870,6 +875,7 @@ selected_matches() {
 }
 
 check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds and report how it went
+  called=$((called + 1))
   local label=$1 start=$SECONDS rc=0 dir pid watch parent=$BASHPID files i
   shift
   # With a selection (only is set), the selected checks run, and those one of them builds on: such a check is given
@@ -921,8 +927,8 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
   rm -rf "$dir"
 }
 
-# only_ran: with a selection, say how many checks ran; fails when another number ran than was selected, or none. Without
-# one, nothing.
+# only_ran: with a selection, say how many checks ran; fails when another number ran than was selected. Without one,
+# nothing.
 only_ran() {
   [[ -n $only ]] || return 0
   ((ran == ${#selected[@]})) || {
@@ -1321,13 +1327,12 @@ changed_selects() {
 
 # changed_runs: the end of this file, on a tree of its own whose copy of run.sh redefines java_part: --changed says
 # that nothing changed and makes no list (this java_part's would fail), and else runs what it selects, and a java part
-# without a selection fails where it runs a check that its list lacks.
+# without a selection fails where it reaches a check that its list lacks.
 changed_runs() {
   local dir=$check_dir/tree out
   local -a changed=("$BASH" "$dir/tests/run.sh" --changed HEAD java)
-  own_repo "$dir" && mkdir -p "$dir/tests" "$dir/scripts/lib" && cp "$root/scripts/lib/tree.sh" "$dir/scripts/lib/" &&
-    cp "$root/tests/swap_signers.sh" "$dir/tests/" && with_java_part no_such_function >"$dir/tests/run.sh" &&
-    chmod +x "$dir/tests/run.sh" && git -C "$dir" add -A && git -C "$dir" commit -q -m base || return
+  own_repo "$dir" && java_part_tree "$dir" no_such_function && git -C "$dir" add -A &&
+    git -C "$dir" commit -q -m base || return
   { out=$("${changed[@]}" 2>&1) && [[ $out == 'Nothing changed since '*': no java check is selected.' ]]; } ||
     { printf 'on the committed tree:\n%s\n' "$out"; return 1; }
   with_java_part 'check "a: one" true; check "a: two" false' >"$dir/tests/run.sh" &&
@@ -1338,7 +1343,8 @@ changed_runs() {
     { printf 'with one check changed:\n%s\n' "$out"; return 1; }
   # shellcheck disable=SC2016 # java_part's own $work, which java_list sets below /dev/null
   with_java_part 'check "a: one" true; [[ $work == /dev/null/* ]] || check "a: two" true' >"$dir/tests/run.sh" || return
-  { ! out=$("$BASH" "$dir/tests/run.sh" java 2>&1) && [[ $out == *'ERROR: the java part ran 2 check(s), not '* ]]; } ||
+  { ! out=$("$BASH" "$dir/tests/run.sh" java 2>&1) &&
+    [[ $out == *'ERROR: the java part reached 2 check(s), not '* ]]; } ||
     { printf 'with a list that lacks a check:\n%s\n' "$out"; return 1; }
 }
 
@@ -1346,6 +1352,48 @@ changed_runs() {
 with_java_part() {
   sed '/^usage() {$/,$d' "$root/tests/run.sh" && echo "java_part() { $1; }" &&
     sed -n '/^usage() {$/,$p' "$root/tests/run.sh"
+}
+
+# java_part_tree DIR BODY: in DIR, what run.sh needs to run its java part, its java_part redefined to BODY.
+java_part_tree() {
+  mkdir -p "$1/tests" "$1/scripts/lib" && cp "$root/scripts/lib/tree.sh" "$1/scripts/lib/" &&
+    cp "$root/tests/swap_signers.sh" "$1/tests/" && with_java_part "$2" >"$1/tests/run.sh" && chmod +x "$1/tests/run.sh"
+}
+
+# shard_runs: the end of this file, on a tree of its own: each --shard runs its checks of the list and the fixtures' own
+# targets alone, and fails where java_part reaches a check that the list lacks, which is in no shard.
+shard_runs() {
+  local dir=$check_dir/shards out
+  local -a shard=("$BASH" "$dir/tests/run.sh" --shard)
+  java_part_tree "$dir" \
+    'check "a: one" true; check "java-a: make lint" true; check "a: two" true; check "a: three" true' || return
+  { out=$("${shard[@]}" 1/2 java 2>&1) && [[ $out != *'a: three'* &&
+    $out == 'PASS a: one ('*$'\nPASS java-a: make lint ('*$'\nPASS a: two ('*$'\n--shard 1/2: 3 selected '* ]]; } ||
+    { printf 'shard 1 of 2:\n%s\n' "$out"; return 1; }
+  { out=$("${shard[@]}" 2/2 java 2>&1) && [[ $out != *'a: one'* && $out != *'a: two'* &&
+    $out == 'PASS java-a: make lint ('*$'\nPASS a: three ('*$'\n--shard 2/2: 2 selected '* ]]; } ||
+    { printf 'shard 2 of 2:\n%s\n' "$out"; return 1; }
+  # shellcheck disable=SC2016 # java_part's own $work, which java_list sets below /dev/null
+  java_part_tree "$dir" 'check "a: one" true; [[ $work == /dev/null/* ]] || check "a: two" true' || return
+  { ! out=$("${shard[@]}" 1/2 java 2>&1) && [[ $out == *'ERROR: the java part reached 2 check(s), not '* ]]; } ||
+    { printf 'with a list that lacks a check:\n%s\n' "$out"; return 1; }
+}
+
+# shard_matrix [WORKFLOW]: the shard matrix of WORKFLOW (default: ci.yml) is 1 to its step's N, in order.
+shard_matrix() {
+  local workflow=${1-$root/.gitea/workflows/ci.yml} n matrix
+  n=$(sed -nE 's|^ *- run: tests/run\.sh --shard \$\{\{ matrix\.shard \}\}/([1-9][0-9]*) java$|\1|p' "$workflow")
+  matrix=$(sed -nE 's/^ *shard: \[(.*)\]( #.*)?$/\1/p' "$workflow")
+  [[ -n $n && ${matrix// /} == "$(seq "$n" | paste -sd, -)" ]] || {
+    echo "the shard matrix [$matrix] is not 1 to the step's N, '$n'"
+    return 1
+  }
+}
+
+# shards_reject SED: shard_matrix fails on a copy of ci.yml run through SED, which must change it.
+shards_reject() {
+  local workflow=$root/.gitea/workflows/ci.yml copy=$check_dir/ci.yml
+  sed "$1" "$workflow" >"$copy" && ! cmp -s "$workflow" "$copy" && ! shard_matrix "$copy" >/dev/null
 }
 
 # edited_tree NAME SED: a copy of the tree in $check_dir/work/NAME, its tests/run.sh run through SED, which must
@@ -1519,13 +1567,17 @@ shell_part() {
   check "run.sh: thread_dumps asks only the check's own JVMs, and says why there is no dump where jcmd fails or none is among its processes" thread_dump_reasons
   check "run.sh: --only runs the matching checks and those they build on alone, and counts the matching ones" only_selects
   check "run.sh: --only with a REGEX that matches no label fails before a check runs" only_unmatched
+  check "run.sh: --shard runs its checks of the list and the fixtures' own targets alone, and fails where java_part reaches a check the list lacks" shard_runs
+  check "run.sh: ci.yml's shard matrix is 1 to its step's N" shard_matrix
+  check "run.sh: the shard matrix check rejects a matrix that lacks a shard" shards_reject 's/^\( *shard: \[.*\), [0-9]*\]/\1]/'
+  check "run.sh: the shard matrix check rejects a step whose N is another number" shards_reject 's|matrix\.shard }}/|&1|'
   check "run.sh: --list java names each check once, every exempt pattern matching one, and leaves no file behind" java_listed
   check "run.sh: --list java fails where java_part does not finish, calls a missing command or defines a function" java_list_unfinished
   check "run.sh: the harness --list java leaves out of the checks' keys names only functions" harness_defined
   check "run.sh: --list is refused with a part other than java" only_refused --list shell
   check "run.sh: every function it defines, the parts aside, is named by other code of it" functions_named "$root/tests/run.sh"
   check "run.sh: --changed takes each changed path to the checks java_map and the lists name, or to the whole part, and fails where git or this tree's list does" changed_selects
-  check "run.sh: --changed says where nothing changed and else runs the checks it selects, and a whole java part fails where its list lacks a check it ran" changed_runs
+  check "run.sh: --changed says where nothing changed and else runs the checks it selects, and a whole java part fails where its list lacks a check it reached" changed_runs
   check "run.sh: --changed finds the checks an edit of run.sh reaches, and java_map names only tracked files and listed checks" changed_lists
   check "run.sh: --changed with a base that names no commit is refused before a check runs" only_refused --changed no-such-ref java
   check "run.sh: --changed is refused with a part other than java" only_refused --changed HEAD shell
@@ -1536,6 +1588,11 @@ shell_part() {
   check "run.sh: --only is refused after the part" only_refused java --only x
   check "run.sh: --only is refused with an empty REGEX" only_refused --only '' java
   check "run.sh: --only is refused with an invalid REGEX" only_refused --only '(' java
+  check "run.sh: --shard is refused with a shard 0" only_refused --shard 0/5 java
+  check "run.sh: --shard is refused with a shard beyond N" only_refused --shard 6/5 java
+  check "run.sh: --shard is refused with a number that has a leading zero" only_refused --shard 05/5 java
+  check "run.sh: --shard is refused with a part other than java" only_refused --shard 1/5 shell
+  check "run.sh: --shard is refused without a part" only_refused --shard 1/5
   check "run.sh: make runs only in make_out and logged, where a timed-out check's output is kept or already printed" make_direct "$root/tests/run.sh"
   check "run.sh: the make_out check rejects a make run elsewhere, naming its function" make_direct_rejects
   check "shellcheck" shellcheck_all
@@ -8214,7 +8271,8 @@ out_of_reactor() {
   local proj=$work/out-of-reactor m2=$work/m2
   local -x MAVEN_ARGS="-Dmaven.repo.local=$m2 -Dmaven.repo.local.tail=$HOME/.m2/repository"
   setup "$root/tests/fixtures/java-multimodule" "$proj"
-  exempt='ONLY=app|licens|installed poms' check "java-multimodule: make install" make_says pass "$proj" install "Install completed."
+  # exempt: the excludeGeneratedSources check runs install:install-file offline, with the plugin this one downloads
+  exempt='ONLY=app|licens|installed poms|excludeGeneratedSources' check "java-multimodule: make install" make_says pass "$proj" install "Install completed."
   setup "$root/tests/fixtures/java-quarkus" "$work/quarkus-install"
   exempt='installed poms' check "java-quarkus: make install" make_says pass "$work/quarkus-install" install "Install completed."
   check "java-multimodule and java-quarkus: installed poms name neither a devkit parent nor an unresolved \${...}" \
@@ -8978,7 +9036,7 @@ work_names() {
 # relative path would land. It fails, showing what java_part wrote, where java_part does not return successfully, calls
 # a command that does not exist or a checksum fails, and where java_part defines a function, which no KEY would cover.
 # A list that ends early without failing, as where a list of checks returns early here alone, is noticed by the end of
-# the file, which holds a java part run without a selection to the list's count.
+# the file, which holds every run of the java part, with a selection or without, to the list's count.
 # shellcheck disable=SC2016,SC2030,SC2317 # path_re matches a literal $root, checks is its own, java_part calls stubs
 java_list() {
   (
@@ -9099,6 +9157,17 @@ select_matching() {
 
 # The fixtures' own targets, which run what nearly every check runs.
 basic_run='^java-[a-z]+: make (check|lint|test|coverage|format)$'
+
+# select_shard I N: selects every N-th java check of the list, starting with the I-th, so that the N shards, which CI
+# runs as one job each, cover the part. The fixtures' own targets run in every shard, because other checks read from
+# ~/.m2 what those targets download, and a CI job may start with an empty ~/.m2.
+select_shard() {
+  local list label i=0
+  list=$(java_list) || return
+  while IFS= read -r label; do
+    if ((i++ % $2 == $1 - 1)) || [[ $label =~ $basic_run ]]; then selected[$label]=1; fi
+  done < <(sed 1d <<<"$list" | cut -f3)
+}
 
 # java_map: what a changed path selects beside the checks whose PATHS name it (changed_java), so that a row only has to
 # cover use the code does not name: through make, a script or an import. One row per line, ERE<TAB>GLOB..., the first
@@ -9304,7 +9373,7 @@ changed_java() {
 
 usage() {
   echo "usage: tests/run.sh [shell] [java] [python] [floor], each part at most once, tests/run.sh --only REGEX java," \
-    "tests/run.sh --changed BASE java, or tests/run.sh --list java" >&2
+    "tests/run.sh --shard I/N java, tests/run.sh --changed BASE java, or tests/run.sh --list java" >&2
   exit 2
 }
 matches() { [[ $1 =~ $2 ]]; } # 2 when $2 is no valid ERE
@@ -9330,6 +9399,13 @@ if [[ ${1-} == --only ]]; then
   select_matching "$2" || exit 1
   shift 2
 fi
+if [[ ${1-} == --shard ]]; then
+  [[ $# == 3 && $2 =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ && $3 == java ]] || usage
+  ((BASH_REMATCH[1] <= BASH_REMATCH[2])) || usage
+  only="--shard $2"
+  select_shard "${BASH_REMATCH[@]:1}" || exit 1
+  shift 2
+fi
 [[ $# -gt 0 ]] || set -- shell java python floor
 seen=' '
 for part in "$@"; do
@@ -9338,14 +9414,14 @@ for part in "$@"; do
 done
 # A fixed order, whatever the command line's: floor must follow python, whose first make install
 # must find no uv in the shared cache to show that it bootstraps one.
-# shellcheck disable=SC2031 # ran counts in this shell; the subshells that count their own are tests of check
 for part in shell java python floor; do
   [[ $seen == *" $part "* ]] || continue
-  before=$ran
+  before=$called
   "${part}_part"
-  # A list that ends early would leave --only and --changed selecting from too few checks (java_list).
-  [[ $part != java || -n $only ]] || { count=$(java_list | sed 1d | wc -l) && ((ran - before == count)); } || {
-    echo "ERROR: the java part ran $((ran - before)) check(s), not the ones --list java names." >&2
+  # A list that lacks a check would leave --only, --shard and --changed selecting from too few, and that check in no
+  # shard, so that CI would never run it (java_list).
+  [[ $part != java ]] || { count=$(java_list | sed 1d | wc -l) && ((called - before == count)); } || {
+    echo "ERROR: the java part reached $((called - before)) check(s), not the ones --list java names." >&2
     fails=$((fails + 1))
   }
 done

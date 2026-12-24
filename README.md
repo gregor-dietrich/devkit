@@ -174,7 +174,10 @@ from the release commit until the pin follows, `make test` runs the java part
 too. `make test-all` always runs all four, and `tests/run.sh --only REGEX
 java` the java checks whose label matches `REGEX`, with those they build on;
 `tests/run.sh --changed BASE java` picks them from what the working tree
-changed since its merge base with `BASE`.
+changed since its merge base with `BASE`. CI splits the java part into shards,
+one job each: `tests/run.sh --shard I/N java` runs every `N`-th check of
+`--list java` from the `I`-th on, plus the fixtures' own targets and whatever
+these build on.
 
 By default (`GATES=tree`, which `make check` and `make check-devkit` are the
 exceptions to) the targets run the working tree's own scripts, so each change
