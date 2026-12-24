@@ -2,12 +2,13 @@
 # devkit's test entrypoint, for CI and by hand:
 #   tests/run.sh [shell] [java] [python] [floor]  each part once; none: all four
 #   tests/run.sh --only REGEX java    the java checks whose label matches REGEX
-#   tests/run.sh --shard I/N java     shard I of N of them, one CI job each
+#   tests/run.sh --shard I/N java     every N-th java check from the I-th on
 #   tests/run.sh --changed BASE java  the java checks a change since BASE needs
 #   tests/run.sh --list java          one line per java check, running none
 # --only, --shard and --changed also run the checks the selected ones build on,
-# but one that reads what an unselected check leaves in ~/.m2 needs a warm
-# cache.
+# and --shard, which CI runs as one job each, the fixtures' own targets. Under
+# --only and --changed, a check that reads what an unselected one leaves in
+# ~/.m2 needs a warm cache.
 # Prints PASS/FAIL per check with its time and status. The parts always run in
 # the order shell, java, python, floor, whatever the command line's: floor
 # follows python, whose first make install must bootstrap uv. floor, java and
@@ -24,7 +25,7 @@
 #          behind (check_times_out), that each other reason for no thread dump
 #          is named (thread_dump_reasons), that --only, --shard, --list java
 #          and --changed work as their functions' comments say, that ci.yml's
-#          java jobs run every shard (shards_cover), that java_map's
+#          shard matrix is 1 to its step's N (shard_matrix), that java_map's
 #          globs and EREs match files and labels, that every function of run.sh
 #          is named by other code of it, that run.sh runs make only through
 #          make_out and logged (and that the check rejects a run elsewhere), run
@@ -927,9 +928,7 @@ only_ran() {
     echo "ERROR: $only selected ${#selected[@]} check(s), but $ran of them ran." >&2
     return 1
   }
-  local others='CI runs'
-  [[ $only != '--shard '* ]] || others='the other shards run'
-  echo "$only: $ran selected check(s) ran, not the whole java part; $others the rest."
+  echo "$only: $ran selected check(s) ran, not the whole java part; CI runs the rest."
 }
 
 # git_isolated [FILE...]: each test file (default: every tests/*_test.sh) that sets GIT_CONFIG_GLOBAL
@@ -1354,17 +1353,18 @@ java_part_tree() {
     cp "$root/tests/swap_signers.sh" "$1/tests/" && with_java_part "$2" >"$1/tests/run.sh" && chmod +x "$1/tests/run.sh"
 }
 
-# shard_runs: the end of this file, on a tree of its own: each --shard runs its checks of the list alone and says that
-# the other shards run the rest, and fails where java_part reaches a check that the list lacks, which is in no shard.
+# shard_runs: the end of this file, on a tree of its own: each --shard runs its checks of the list and the fixtures' own
+# targets alone, and fails where java_part reaches a check that the list lacks, which is in no shard.
 shard_runs() {
-  local dir=$check_dir/shards out rest='; the other shards run the rest.'
+  local dir=$check_dir/shards out
   local -a shard=("$BASH" "$dir/tests/run.sh" --shard)
-  java_part_tree "$dir" 'check "a: one" true; check "a: two" true; check "a: three" true' || return
-  { out=$("${shard[@]}" 1/2 java 2>&1) && [[ $out != *'a: two'* &&
-    $out == 'PASS a: one ('*$'\nPASS a: three ('*$'\n--shard 1/2: 2 selected check(s) ran, '*"$rest" ]]; } ||
+  java_part_tree "$dir" \
+    'check "a: one" true; check "java-a: make lint" true; check "a: two" true; check "a: three" true' || return
+  { out=$("${shard[@]}" 1/2 java 2>&1) && [[ $out != *'a: three'* &&
+    $out == 'PASS a: one ('*$'\nPASS java-a: make lint ('*$'\nPASS a: two ('*$'\n--shard 1/2: 3 selected '* ]]; } ||
     { printf 'shard 1 of 2:\n%s\n' "$out"; return 1; }
-  { out=$("${shard[@]}" 2/2 java 2>&1) && [[ $out != *'a: one'* && $out != *'a: three'* &&
-    $out == 'PASS a: two ('*$'\n--shard 2/2: 1 selected check(s) ran, '*"$rest" ]]; } ||
+  { out=$("${shard[@]}" 2/2 java 2>&1) && [[ $out != *'a: one'* && $out != *'a: two'* &&
+    $out == 'PASS java-a: make lint ('*$'\nPASS a: three ('*$'\n--shard 2/2: 2 selected '* ]]; } ||
     { printf 'shard 2 of 2:\n%s\n' "$out"; return 1; }
   # shellcheck disable=SC2016 # java_part's own $work, which java_list sets below /dev/null
   java_part_tree "$dir" 'check "a: one" true; [[ $work == /dev/null/* ]] || check "a: two" true' || return
@@ -1372,39 +1372,21 @@ shard_runs() {
     { printf 'with a list that lacks a check:\n%s\n' "$out"; return 1; }
 }
 
-# shards_cover [WORKFLOW]: the shard matrix of WORKFLOW (default: ci.yml) is 1 to the N its step passes --shard, in
-# order, and select_shard's N shards of a made-up list, whose length N does not divide where N > 1, hold the fixtures'
-# own targets in each and every other check in exactly one.
-shards_cover() {
-  local workflow=${1-$root/.gitea/workflows/ci.yml} n matrix i want got
-  local -a every=('java-a: make lint' 'java-b: make format') others
-  n=$(sed -nE 's|.*tests/run\.sh --shard \$\{\{ matrix\.shard \}\}/([1-9][0-9]*) java$|\1|p' "$workflow")
+# shard_matrix [WORKFLOW]: the shard matrix of WORKFLOW (default: ci.yml) is 1 to its step's N, in order.
+shard_matrix() {
+  local workflow=${1-$root/.gitea/workflows/ci.yml} n matrix
+  n=$(sed -nE 's|^ *- run: tests/run\.sh --shard \$\{\{ matrix\.shard \}\}/([1-9][0-9]*) java$|\1|p' "$workflow")
   matrix=$(sed -nE 's/^ *shard: \[(.*)\]( #.*)?$/\1/p' "$workflow")
   [[ -n $n && ${matrix// /} == "$(seq "$n" | paste -sd, -)" ]] || {
     echo "the shard matrix [$matrix] is not 1 to the step's N, '$n'"
     return 1
   }
-  mapfile -t others < <(seq -f 'check %g' $((2 * n - 1)))
-  want=$({
-    printf '%s\n' "${others[@]}"
-    for ((i = 0; i < n; i++)); do printf '%s\n' "${every[@]}"; done
-  } | LC_ALL=C sort)
-  got=$(
-    java_list() { printf 'key\t-\t%s\t\n' HARNESS "${others[0]}" "${every[@]}" "${others[@]:1}"; }
-    for ((i = 1; i <= n; i++)); do
-      selected=()
-      select_shard "$i" "$n" || exit
-      printf '%s\n' "${!selected[@]}"
-    done | LC_ALL=C sort
-  )
-  [[ $got == "$want" ]] || { printf 'the %s shards hold:\n%s\nexpected:\n%s\n' "$n" "$got" "$want"; return 1; }
 }
 
-# shards_reject SED: shards_cover fails on a copy of ci.yml run through SED, which must change it, naming the matrix.
+# shards_reject SED: shard_matrix fails on a copy of ci.yml run through SED, which must change it.
 shards_reject() {
-  local workflow=$root/.gitea/workflows/ci.yml copy=$check_dir/ci.yml out
-  sed "$1" "$workflow" >"$copy" && ! cmp -s "$workflow" "$copy" && ! out=$(shards_cover "$copy") &&
-    [[ $out == 'the shard matrix '* ]]
+  local workflow=$root/.gitea/workflows/ci.yml copy=$check_dir/ci.yml
+  sed "$1" "$workflow" >"$copy" && ! cmp -s "$workflow" "$copy" && ! shard_matrix "$copy"
 }
 
 # edited_tree NAME SED: a copy of the tree in $check_dir/work/NAME, its tests/run.sh run through SED, which must
@@ -1578,8 +1560,8 @@ shell_part() {
   check "run.sh: thread_dumps asks only the check's own JVMs, and says why there is no dump where jcmd fails or none is among its processes" thread_dump_reasons
   check "run.sh: --only runs the matching checks and those they build on alone, and counts the matching ones" only_selects
   check "run.sh: --only with a REGEX that matches no label fails before a check runs" only_unmatched
-  check "run.sh: --shard runs its checks of the list alone, and fails where java_part reaches a check the list lacks" shard_runs
-  check "run.sh: ci.yml's shard matrix is 1 to its step's N, and those shards cover the list, the fixtures' own targets in each" shards_cover
+  check "run.sh: --shard runs its checks of the list and the fixtures' own targets alone, and fails where java_part reaches a check the list lacks" shard_runs
+  check "run.sh: ci.yml's shard matrix is 1 to its step's N" shard_matrix
   check "run.sh: the shard matrix check rejects a matrix that lacks a shard" shards_reject 's/^\( *shard: \[.*\), [0-9]*\]/\1]/'
   check "run.sh: the shard matrix check rejects a step whose N is another number" shards_reject 's|matrix\.shard }}/|&1|'
   check "run.sh: --list java names each check once, every exempt pattern matching one, and leaves no file behind" java_listed
@@ -9100,9 +9082,8 @@ select_shard() {
   local list label i=0
   list=$(java_list) || return
   while IFS= read -r label; do
-    ((i++ % $2 == $1 - 1)) || [[ $label =~ $basic_run ]] && selected[$label]=1
+    if ((i++ % $2 == $1 - 1)) || [[ $label =~ $basic_run ]]; then selected[$label]=1; fi
   done < <(sed 1d <<<"$list" | cut -f3)
-  only="--shard $1/$2"
 }
 
 # java_map: what a changed path selects beside the checks whose PATHS name it (changed_java), so that a row only has to
@@ -9338,6 +9319,7 @@ fi
 if [[ ${1-} == --shard ]]; then
   [[ $# == 3 && $2 =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ && $3 == java ]] || usage
   ((BASH_REMATCH[1] <= BASH_REMATCH[2])) || usage
+  only="--shard $2"
   select_shard "${BASH_REMATCH[@]:1}" || exit 1
   shift 2
 fi
@@ -9349,7 +9331,6 @@ for part in "$@"; do
 done
 # A fixed order, whatever the command line's: floor must follow python, whose first make install
 # must find no uv in the shared cache to show that it bootstraps one.
-# shellcheck disable=SC2031 # called counts in this shell; the subshells that count their own are tests of check
 for part in shell java python floor; do
   [[ $seen == *" $part "* ]] || continue
   before=$called

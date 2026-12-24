@@ -135,7 +135,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          cache: maven # ~/.m2/repository, keyed on the fixtures' poms
+          cache: maven # ~/.m2/repository, keyed on every pom.xml; the shards share the key, so it holds one shard's
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22" # the newest 22.x, at or above markdown/package.json's engines.node

@@ -176,8 +176,8 @@ java` the java checks whose label matches `REGEX`, with those they build on;
 `tests/run.sh --changed BASE java` picks them from what the working tree
 changed since its merge base with `BASE`. CI splits the java part into shards,
 one job each: `tests/run.sh --shard I/N java` runs every `N`-th check of
-`--list java`, starting with the `I`-th, the fixtures' own targets, and the
-checks any of these build on.
+`--list java` from the `I`-th on, plus the fixtures' own targets and whatever
+these build on.
 
 By default (`GATES=tree`, which `make check` and `make check-devkit` are the
 exceptions to) the targets run the working tree's own scripts, so each change
