@@ -241,6 +241,18 @@ case_accept_git_dir() {
   install
   [[ $rc == 0 && -z $err && ! -e $hooks/pre-commit ]] && stamped "$clone/.git/custom-hooks/pre-commit"
 }
+case_foreign_git_dir() { # as run from a hook of another repository
+  local other=$work/case/other hook var
+  for var in GIT_DIR="$other/.git" GIT_WORK_TREE="$other"; do
+    fresh
+    git init -q -b main "$other"
+    run env "$var" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" install
+    [[ $rc == 0 && -z $err ]] || return 1
+    for hook in $managed; do stamped "$hooks/$hook" && [[ ! -e $other/.git/hooks/$hook ]] || return 1; done
+    run env "$var" PROJECT_ROOT="$clone" "$root/scripts/hooks.sh" status
+    quiet || return 1
+  done
+}
 case_tilde() {
   fresh
   # shellcheck disable=SC2088 # git expands it, not the shell
@@ -2986,6 +2998,7 @@ t "a hooks path inside the work tree is refused" case_refuse_work_tree
 t "a hooks path outside the git directory is refused" case_refuse_outside
 t "a hooks path inside the git directory is accepted" case_accept_git_dir
 t "a ~ in core.hooksPath is expanded" case_tilde
+t "install and status under a foreign GIT_DIR or GIT_WORK_TREE act on the project's clone" case_foreign_git_dir
 t "make hooks and make check-hooks run the script" case_make_targets
 t "the rendered hooks are shellcheck-clean" case_shellcheck
 t "switching to and merging a branch runs none of its code" case_switch_runs_nothing

@@ -144,8 +144,10 @@ break a gate silently.
   (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
   the tagging snippet in the README's "Releasing" section, which signs and
   pushes the tag every wrapper trusts, and `tests/release_snippet_test.sh`,
-  which runs it; and
-  `.gitea/workflows/` and `.gitea/apt_install.sh`, which its jobs run as root.
+  which runs it;
+  `.gitea/workflows/` and `.gitea/apt_install.sh`, which its jobs run as root;
+  and what in `tests/run.sh` decides which java checks CI's shards run, and
+  fails where one is in none (a change to the rest of it takes one reviewer).
 - A closure bump that changes nothing but its `package-lock.json`,
   regenerated as the README's "Gating devkit itself" prescribes, takes a
   `quick` `/agent-kit:ai-review` instead. Its one reviewer reads, from the
@@ -185,12 +187,27 @@ break a gate silently.
 - `make hooks` once per clone; `make gate` runs `make lint-repo test` and
   records a passing clean HEAD, so `pre-push` skips it. Commit first, then
   run `make gate`, then push.
-- Before pushing a change to what the java part runs (`java/`, `make/`,
-  `scripts/`, `markdown/`, `devkitw`, what the part uses of `tests/`), run the
-  java checks it touches: `tests/run.sh --only REGEX java`, where `REGEX`
-  matches their labels and those of the checks they build on: a check without
-  one of those may fail, or pass on less than its label says. The report names
-  the checks that ran and says that CI runs the rest.
+- While iterating, run `make lint-repo` and, for a change to one script, that
+  script's own `tests/*_test.sh`. `tests/run.sh shell` runs all of them and
+  `tests/run.sh floor` repeats them under two other Pythons: leave both to
+  `make gate`, which a push needs anyway.
+- Before `make gate`, also run the java checks the change needs:
+  `tests/run.sh --changed origin/main java`, which counts uncommitted and
+  untracked files. A path no row of `java_map` in `tests/run.sh` names selects
+  the whole part. One that nearly every check runs, such as the parent POM,
+  selects the fixtures' own targets and the checks its row names: where these do
+  not judge the change, give it a check of its own, or add
+  `tests/run.sh --only REGEX java` (`tests/run.sh --list java` prints the labels
+  `REGEX` is matched against). The report names the checks that ran and says
+  that CI runs the rest.
+- A new or renamed java check has to match the `exempt` pattern of each earlier
+  check whose output it needs, directly or through another check, and that of
+  each `java_map` row whose files it is to judge without naming them: no test
+  reports a miss. In CI, which runs the part in shards (`tests/run.sh --shard`),
+  a missed `exempt` pattern can make a check fail or pass on less than its label
+  says, also in a later change, as a check added or removed re-deals the shards.
+  A new file gets a row in `java_map`, with `-` where the java part does not use
+  it.
 - After a push, suggest a monitor of the pull request's CI run in the report;
   start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when

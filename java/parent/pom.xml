@@ -548,8 +548,7 @@
                  they do not). test, groups, excludedGroups and debugForkedProcess are forced only:
                  a developer passes them to a bare mvn. So are excludeJUnit5Engines and
                  includeJUnit5Engines: pinned, a module's own nested lists would apply under the
-                 targets too, and of two executions split by them the plugin skips the second, as a
-                 repeat of the first. -->
+                 targets too, and could leave an engine's tests out. -->
             <jvm combine.self="override" />
             <additionalClasspathElements combine.self="override" />
             <excludes combine.self="override" />
@@ -575,6 +574,12 @@
               <quarkus.log.console.enabled>false</quarkus.log.console.enabled>
               <quarkus.log.file.enabled>false</quarkus.log.file.enabled>
               <maven.home>${maven.home}</maven.home>
+              <!-- Gives each execution a checksum of its own: the plugin skips one whose settings have
+                   the checksum of an earlier one, and joins them without a separator. So
+                   <groups>slow</groups> beside an empty excludedGroups counts as the reverse, as
+                   does a JUnit engine included as one excluded, and the tests of the second
+                   execution of such a split would not run (#501). -->
+              <devkit.execution>${mojo.executionId}</devkit.execution>
             </systemPropertyVariables>
           </configuration>
         </plugin>
@@ -630,6 +635,8 @@
               <quarkus.log.console.enabled>false</quarkus.log.console.enabled>
               <quarkus.log.file.enabled>false</quarkus.log.file.enabled>
               <maven.home>${maven.home}</maven.home>
+              <!-- As surefire's. -->
+              <devkit.execution>${mojo.executionId}</devkit.execution>
             </systemPropertyVariables>
           </configuration>
         </plugin>
@@ -1153,7 +1160,6 @@
               </goals>
               <configuration>
                 <configLocation>${maven.multiModuleProjectDirectory}/checkstyle-project.xml</configLocation>
-                <cacheFile>${project.build.directory}/checkstyle-project-cachefile</cacheFile>
                 <outputFile>${project.build.directory}/checkstyle-project-result.xml</outputFile>
               </configuration>
             </execution>
@@ -1168,6 +1174,10 @@
             <propertyExpansion>
               org.checkstyle.google.suppressionfilter.config=${project.basedir}/checkstyle-suppressions.xml
               org.checkstyle.google.suppressionxpathfilter.config=${project.basedir}/checkstyle-xpath-suppressions.xml</propertyExpansion>
+            <!-- No cache, for both executions: a file that passed under a module's
+                 suppressionsLocation could keep passing after that is removed. An empty element
+                 brings back the plugin's default, a file in target/. -->
+            <cacheFile>/dev/null</cacheFile>
             <consoleOutput>true</consoleOutput>
             <!-- No failsOnError: it stops Checkstyle before the plugin logs the violation, so
                  under make lint's -q only "There is 1 error reported" would show. failOnViolation
@@ -1275,6 +1285,11 @@
                  it redeclares the plugin with its own <skip> (docs/contract.md, Parent POM). -->
             <skip>false</skip>
             <checkSkip>false</checkSkip>
+            <!-- No index of the files that passed: it does not notice a changed
+                 eclipse-formatter.xml, so check and apply would skip them after a bump. -->
+            <upToDateChecking>
+              <enabled>false</enabled>
+            </upToDateChecking>
             <java>
               <eclipse>
                 <file>${maven.multiModuleProjectDirectory}/.devkit/java/config/eclipse-formatter.xml</file>

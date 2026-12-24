@@ -235,6 +235,16 @@ PATH=${PATH#*:}; exec sort "$@"'
 expect "a failing sort of the file list fails" 2 -- ""
 rm "$STUBS/sort"
 
+# Run from a hook of another repository, a tracked file that .gitignore names, which GIT_DIR and GIT_INDEX_FILE would
+# hide, and an untracked one, which GIT_WORK_TREE would, are still checked.
+git init -q -b main "$work/other"
+project README.md ignored.md
+printf 'ignored.md\n' >"$proj/.gitignore"
+echo "# Title" >"$proj/untracked.md"
+GIT_DIR=$work/other/.git expect "a foreign GIT_DIR hides no file" 0 -- "lint-md: 3 Markdown files checked."
+GIT_WORK_TREE=$work/other expect "a foreign GIT_WORK_TREE hides no file" 0 -- "lint-md: 3 Markdown files checked."
+GIT_INDEX_FILE=$work/other/.git/index expect "a foreign GIT_INDEX_FILE hides no file" 0 -- "lint-md: 3 Markdown files checked."
+
 # Profiles.
 project README.md .claude/a.md .claude/sub/b.md .agents/c.md docs/d.md docs/agents/e.md
 printf '{}\n' >"$proj/.markdownlint.jsonc"

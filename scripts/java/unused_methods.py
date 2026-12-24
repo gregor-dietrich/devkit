@@ -8,13 +8,15 @@ Usage, in the project root, with JAVA_VERSION set:
   MODULE  a module directory relative to the project root, "." for a single-module project
 Reads devkit.toml's [[java.unused-methods.accepted]] entries (method, reason), runs
 UnusedMethods.java beside this script over the target/devkit/classpath files of the MODULEs and of
-every other module below the project root, and fails on every method it lists that no entry accepts,
-and on every entry that accepts a method it does not list. A module with sources but no compiled
-class is named as not checked; the modules with a class are named when the check passes.
+every other module below the project root, passing it the accepted methods on stdin. It fails on every
+method it lists as unused (which leaves out the accepted ones and what only they reach), on every stale
+entry (its method is not unused) and on every unneeded one (another accepted method reaches it). A
+module with sources but no compiled class is named as not checked; the modules with a class are named
+when the check passes.
 --prepare checks the entries and JAVA_VERSION as that run does, then deletes those class path files: a
 goal Maven skips (a project's own execution unused-methods with <skip>) leaves the file of an earlier
 run in place, and the check must fail on a skipped goal instead of reading an old class path.
-Every failure is an ERROR line on stderr, and listed methods and stale entries add how to fix them; exit 1
+Every failure is an ERROR line on stderr, and listed methods and entries add how to fix them; exit 1
 (2 on wrong usage).
 """
 
@@ -34,6 +36,8 @@ FINDER_NAME = "the unused methods finder"
 # One type is a name with array brackets; a method is Class#name(types), erased, without spaces.
 TYPE = r"[^\s#(),\[\]]+(?:\[\])*"
 METHOD = re.compile(rf"[^\s#(),\[\]]+#[^\s#(),\[\]]+\((?:{TYPE}(?:,{TYPE})*)?\)")
+# A line of the finder: an unused method, or an accepted one it marks.
+LINE = re.compile(rf"(?:(stale|unneeded) )?({METHOD.pattern})")
 FORM = "pkg.Class$Nested#method(java.lang.String,int[]): erased types, separated by commas without spaces"
 ENTRY = "[[java.unused-methods.accepted]]"
 
@@ -91,12 +95,15 @@ def check_inputs(java: str, modules: list[str]) -> str:
     return java_program.java_command(java)
 
 
-def find_unused(java: str, modules: list[str]) -> set[str]:
-    """The methods the finder lists for the modules."""
-    lines = java_program.run(java, FINDER, modules, FINDER_NAME)
-    if (bad := next((line for line in lines if not METHOD.fullmatch(line)), None)) is not None:  # a blank line is one
-        raise Failure(f"{FINDER_NAME} printed a line that is not a method: {bad!r}")
-    return set(lines)
+def find_unused(java: str, modules: list[str], accepted: set[str]) -> tuple[list[str], list[str], list[str]]:
+    """The unused methods, the stale entries and the unneeded ones the finder lists for the modules, in its order."""
+    stdin = "".join(f"{method}\n" for method in sorted(accepted))
+    found: dict[str, list[str]] = {"": [], "stale": [], "unneeded": []}
+    for line in java_program.run(java, FINDER, modules, FINDER_NAME, stdin):
+        if not (match := LINE.fullmatch(line)):  # a blank line is one
+            raise Failure(f"{FINDER_NAME} printed a line that is not a method: {line!r}")
+        found[match[1] or ""].append(match[2])
+    return found[""], found["stale"], found["unneeded"]
 
 
 def main() -> None:
@@ -112,29 +119,29 @@ def main() -> None:
         java = check_inputs(args[0], args[1:])
         modules = java_program.all_modules(args[1:])
         compiled = java_program.compiled_modules(modules, "unused methods", ("package-info", "module-info"))
-        found = find_unused(java, modules)
+        new, stale, unneeded = find_unused(java, modules, accepted)
     except Failure as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
-    new, stale = sorted(found - accepted), sorted(accepted - found)
-    if new or stale:
+    if new or stale or unneeded:
         remedies = (
             [
                 f"delete each method with the tests that only call it, or accept it with a {ENTRY} entry "
                 "(method, reason) in devkit.toml; a method only listed methods call is listed too "
+                "and needs no entry once its caller has one "
                 '(.devkit/docs/contract.md, "Unused methods")'
             ]
             if new
             else []
         )
-        remedies += ["remove the stale entries from devkit.toml"] if stale else []
-        print(
-            "\n".join(
-                [f"ERROR: no production code calls {java_program.printable(method)}" for method in new]
-                + [f"ERROR: stale {ENTRY} entry, not an unused method: {method}" for method in stale]
-            ),
-            file=sys.stderr,
-        )
+        remedies += ["remove the stale and unneeded entries from devkit.toml"] if stale or unneeded else []
+        for what, methods in (
+            ("no production code reaches", new),
+            (f"stale {ENTRY} entry, not an unused method:", stale),
+            (f"unneeded {ENTRY} entry, another accepted method reaches it:", unneeded),
+        ):
+            for method in methods:
+                print(f"ERROR: {what} {java_program.printable(method)}", file=sys.stderr)
         print(f"To fix: {'; '.join(remedies)}.", file=sys.stderr)
         sys.exit(1)
     print(

@@ -3,6 +3,9 @@
 set -euo pipefail
 
 # Check the uv project at the project root; each failure is one ERROR line with its remedy.
+
+# Inherited, as in a git hook, these make git answer for another repository (why only these: scripts/java/clean.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 cd "$PROJECT_ROOT"
 
 echo "Running uv project checks..."

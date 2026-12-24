@@ -88,9 +88,9 @@ written against it. In short, a project:
    `commit`); when it has a frontend, its npm minimums in
    `[frontend.min-pins]`, which a project with a frontend requires (an
    empty table when it has no minimums); a Maven project, the unused methods it
-   keeps, in `[[java.unused-methods.accepted]]` entries; a uv project, what its
-   copy-paste gate scans in `[python.duplication] paths`, the duplicated file
-   pairs it accepts, each with its `max-tokens` ceiling, the anchored regex
+   accepts, in `[[java.unused-methods.accepted]]` entries; a uv project, what
+   its copy-paste gate scans in `[python.duplication] paths`, the duplicated
+   file pairs it accepts, each with its `max-tokens` ceiling, the anchored regex
    matches it accepts in
    `[[python.anchored-match.accepted]]` entries and the files that gate skips
    in `[[python.anchored-match.excluded]]` entries; and, optionally, the image
@@ -172,11 +172,17 @@ checks `main` requires. A release's tree is the exception:
 while the version in `java/parent/pom.xml` is not the one `devkit.toml` pins,
 from the release commit until the pin follows, `make test` runs the java part
 too. `make test-all` always runs all four, and `tests/run.sh --only REGEX
-java` the java checks whose label matches `REGEX`. By default
-(`GATES=tree`, which `make check` and `make check-devkit` are the exceptions
-to) the targets run the working tree's own scripts, so each change is gated
-by itself. With `GATES=release` they run the release `devkit.toml` pins,
-fetched by `devkitw` as a consumer's is, so a change that accidentally
+java` the java checks whose label matches `REGEX`, with those they build on;
+`tests/run.sh --changed BASE java` picks them from what the working tree
+changed since its merge base with `BASE`. CI splits the java part into shards,
+one job each: `tests/run.sh --shard I/N java` runs every `N`-th check of
+`--list java` from the `I`-th on, plus the fixtures' own targets and whatever
+these build on.
+
+By default (`GATES=tree`, which `make check` and `make check-devkit` are the
+exceptions to) the targets run the working tree's own scripts, so each change
+is gated by itself. With `GATES=release` they run the release `devkit.toml`
+pins, fetched by `devkitw` as a consumer's is, so a change that accidentally
 breaks a gate script does not pass on that gate alone; `devkitw`, the
 `Makefile` and the targets it defines itself, the `hooks.sh` its
 `check-hooks` runs, `devkit.toml` and the workflow stay the change's own. CI
@@ -686,6 +692,13 @@ before. With the bump:
   lint-repo test`. With a Vaadin frontend it also runs `make install`, whose pin
   check reads the files before a test can rewrite them.
 
+In a Maven project, a method that a `[[java.unused-methods.accepted]]` entry
+accepts now counts as called, so what only it calls needs no entry of its own,
+and `make lint` and `make test` fail on an entry whose method another accepted
+method reaches, until it is removed. With the bump, run `make lint` and remove
+the entries it names as unneeded, all at once. The message for an unused method
+now reads `no production code reaches`, for whoever matches on it.
+
 In a Maven project, `make clean` now removes `logs`, `node_modules` and
 `src/main/frontend/generated` only when git ignores the directory, not just the
 files in it, and tracks nothing in it. It names each one it leaves. Add those
@@ -730,6 +743,22 @@ contract's [Scripts](docs/contract.md#scripts) section has the details.
   `<redirectTestOutputToFile>true</redirectTestOutputToFile>` in the module's
   own surefire or failsafe configuration.
 
+In a module that inherits a devkit parent, surefire and failsafe now run every
+execution its pom gives them, with the exception the
+[contract](docs/contract.md#parent-pom) names. They could skip the second of
+two, and `make test` and `make coverage` did not say so: one that repeats the
+first, or one that runs the tests the first leaves out, split by group or by
+JUnit engine. With the bump:
+
+- Tests that never ran may now fail: fix them.
+- Remove an execution that only repeats another, such as a failsafe one of your
+  own beside the parent's `default`, or a surefire one beside Maven's
+  `default-test`: its tests now run twice. The log of a bare `mvn verify` names
+  each execution by its id, such as `(default-test)`.
+- Two executions split by JUnit engine lists in nested elements also run every
+  test twice under the targets, which ignore those lists. Lists written as one
+  comma-separated string apply there.
+
 `make lint-md` now also fails on a line that only its last word takes past
 column 80, which devkit's default profile let through: MD013 runs in
 markdownlint's stern mode. With the bump:
@@ -743,10 +772,38 @@ markdownlint's stern mode. With the bump:
   itself: an `MD013` entry of its own replaces devkit's whole entry, so it keeps
   working as written.
 
+`make lint-secrets`, and with it `make lint` and the git hooks, now fails while
+a file has an unresolved conflict: a secret typed into the resolution went
+unseen. A `git commit -a` that concludes the conflict is refused too: `git add`
+the files first. It also ignores settings given with `git -c`, which an alias
+hands down: put a `safe.directory` it needs into the global or system git
+configuration.
+
+Every target that asks git about the project, except those the
+[contract](docs/contract.md#repository-gates) names, now ignores an inherited
+`GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`, which in a git hook of another
+repository could lead it there. A checkout git finds only through these
+variables no longer counts as one. Give it a `.git` file that holds
+`gitdir: <path of its git directory>`, and set `core.bare` to `false` there if
+that directory is a bare repository. Without the file these targets fail, or,
+below a repository that ignores the checkout, `lint-pins` and `lint-md` pass
+without reading a file.
+
+A Maven project's `make audit` ignores an inherited `GIT_INDEX_FILE`, and no
+longer reads `.env.build` where git finds a repository but says the project is
+in no work tree, as under another repository's `GIT_WORK_TREE`. If it fails
+there, unset `GIT_DIR` and `GIT_WORK_TREE`, or set `NVD_API_KEY` in the
+environment.
+
 A Maven build that passed with a `PMD processing error` or `Failure executing
 PMD` warning now fails. Fix the cause, or, for a source PMD cannot process, set
 `<skipPmdError>true</skipPmdError>` in that module's own maven-pmd-plugin
 `<configuration>` ([contract](docs/contract.md#parent-pom)).
+
+Checkstyle no longer keeps a cache in `target/`. A file that had passed under a
+module's `<suppressionsLocation>` kept passing on that `target/` after the
+setting was removed; `make lint`, `make test` and `make coverage` now report it,
+as a CI job on a fresh checkout did.
 
 `make lint` and `make test` now fail on every main class NullAway does not
 check: one outside the packages `nullaway.annotated.packages` names (by default
@@ -856,8 +913,9 @@ rules. With the bump:
 - Run `make lint` and delete each method it lists, together with the tests that
   only call it. Accept what stays on purpose with a
   `[[java.unused-methods.accepted]]` entry in `devkit.toml` that gives `method`,
-  as the error prints it, and a `reason`. Deleting one method can uncover the
-  next, so repeat until it passes.
+  as the error prints it, and a `reason`; what an accepted method calls needs no
+  entry ("Upgrading from v0.15.x"). Deleting one method can uncover the next, so
+  repeat until it passes.
 - A few failures take another remedy than an entry, such as two modules that
   hold a class of the same name; that section lists them.
 

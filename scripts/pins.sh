@@ -3,6 +3,9 @@
 set -euo pipefail
 
 # Check that workflow actions and container images are pinned (docs/contract.md).
+
+# Inherited, as in a git hook, these make git answer for another repository (why only these: scripts/java/clean.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 cd "$PROJECT_ROOT"
 # shellcheck source=SCRIPTDIR/lib/python.sh
 . "$DEVKIT/scripts/lib/python.sh"
