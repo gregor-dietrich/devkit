@@ -735,7 +735,9 @@ markdownlint's stern mode. With the bump:
 `make lint-secrets`, and with it `make lint` and the git hooks, now fails while
 a file has an unresolved conflict: a secret typed into the resolution went
 unseen. A `git commit -a` that concludes the conflict is refused too: `git add`
-the files first.
+the files first. It also ignores settings given with `git -c`, which an alias
+hands down: put a `safe.directory` it needs into the global or system git
+configuration.
 
 Every target that asks git about the project, except those the
 [contract](docs/contract.md#repository-gates) names, now ignores an inherited
