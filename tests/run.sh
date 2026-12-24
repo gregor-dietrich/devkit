@@ -920,8 +920,8 @@ check() { # check LABEL COMMAND...: run COMMAND for at most $check_limit seconds
   rm -rf "$dir"
 }
 
-# only_ran: with a selection, say how many checks ran; fails when another number ran than was selected, or none. Without
-# one, nothing.
+# only_ran: with a selection, say how many checks ran; fails when another number ran than was selected. Without one,
+# nothing.
 only_ran() {
   [[ -n $only ]] || return 0
   ((ran == ${#selected[@]})) || {
@@ -8189,7 +8189,7 @@ out_of_reactor() {
   local proj=$work/out-of-reactor m2=$work/m2
   local -x MAVEN_ARGS="-Dmaven.repo.local=$m2 -Dmaven.repo.local.tail=$HOME/.m2/repository"
   setup "$root/tests/fixtures/java-multimodule" "$proj"
-  exempt='ONLY=app|licens|installed poms' check "java-multimodule: make install" make_says pass "$proj" install "Install completed."
+  exempt='ONLY=app|licens|installed poms|excludeGeneratedSources' check "java-multimodule: make install" make_says pass "$proj" install "Install completed."
   setup "$root/tests/fixtures/java-quarkus" "$work/quarkus-install"
   exempt='installed poms' check "java-quarkus: make install" make_says pass "$work/quarkus-install" install "Install completed."
   check "java-multimodule and java-quarkus: installed poms name neither a devkit parent nor an unresolved \${...}" \

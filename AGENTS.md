@@ -144,8 +144,11 @@ break a gate silently.
   (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
   the tagging snippet in the README's "Releasing" section, which signs and
   pushes the tag every wrapper trusts, and `tests/release_snippet_test.sh`,
-  which runs it; and
-  `.gitea/workflows/` and `.gitea/apt_install.sh`, which its jobs run as root.
+  which runs it;
+  `.gitea/workflows/` and `.gitea/apt_install.sh`, which its jobs run as root;
+  and what decides in `tests/run.sh` whether CI's shards run every java check
+  (`check`, `java_list`, `select_shard`, `shard_matrix` and the count at the end
+  of the file; a change to the rest of it takes one reviewer).
 - A closure bump that changes nothing but its `package-lock.json`,
   regenerated as the README's "Gating devkit itself" prescribes, takes a
   `quick` `/agent-kit:ai-review` instead. Its one reviewer reads, from the

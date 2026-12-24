@@ -31,9 +31,10 @@
 # later steps.
 # Accepted risk: the runner may share one tool cache across jobs, as
 # act_runner's container mode does by default (not checked on this runner). If
-# it does, root in a pull request's job can replace the node setup-node cached,
-# and later jobs, a push to main and audit.yml's weekly run among them, run it:
-# check-latest downloads again only once a newer 22.x is out. Closing it is the
+# it does, root in a pull request's job can replace the node or the JDK the
+# setup actions cached, and other jobs, a push to main and audit.yml's weekly
+# run among them, run it: check-latest downloads node again only once a newer
+# 22.x is out, and a cached JDK 25 is never downloaded again. Closing it is the
 # runner's configuration, not this file's.
 name: ci
 
