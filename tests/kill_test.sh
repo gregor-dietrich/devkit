@@ -36,8 +36,10 @@ fails=0
 # argv[0] as the command on macOS and the executable's name on Linux; a
 # stand-in that put the whole command line into argv[0] (exec -a) would show
 # on macOS as a command named after the project directory, which no real JVM
-# does.
-for d in proj other proj2 "proj copy" "x$work/proj" "d=$work/proj" "d:$work/proj"; do ln -s "$(command -v sleep)" "$work/$d/maven/bin/java"; done
+# does. sleep is GNU's where the system names it gnusleep: the uutils one that
+# is sleep there (Ubuntu 26.04) refuses to run under another name.
+sleep=$(command -v gnusleep || command -v sleep)
+for d in proj other proj2 "proj copy" "x$work/proj" "d=$work/proj" "d:$work/proj"; do ln -s "$sleep" "$work/$d/maven/bin/java"; done
 
 labels=()
 idle='while :; do sleep 1; done'
@@ -61,7 +63,7 @@ standin() { # standin LABEL SCRIPT ARG...: a launcher-shaped JVM (bash named jav
 }
 spawn() { # spawn LABEL PROJECT-DIR [non-jvm|launcher]: a JVM stand-in (or sleep) naming PROJECT-DIR, once it runs
   if [[ ${3:-${SPAWN_KIND:-}} == non-jvm ]]; then
-    bash -c 'exec -a "sleep $1/maven" "$0" 300' "$(command -v sleep)" "$2" &
+    bash -c 'exec -a "sleep $1/maven" "$0" 300' "$sleep" "$2" &
   elif [[ ${3:-${SPAWN_KIND:-}} == launcher ]]; then
     "$work/launcher/java" -c "$idle" "-Dmaven.multiModuleProjectDirectory=$2" \
       org.codehaus.plexus.classworlds.launcher.Launcher &

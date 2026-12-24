@@ -1070,7 +1070,7 @@ check_times_out() {
     # Guarded as cleanup is: the checks' watchdogs, signalled early, would run the inherited trap.
     trap '[[ $BASHPID != "$self" ]] || { pkill -KILL -f "$dir" 2>/dev/null || :; rm -rf "$dir"; }' EXIT
     mkdir "$dir/bin"
-    ln -s "$(command -v sleep)" "$dir/bin/java"
+    ln -s "$(command -v gnusleep || command -v sleep)" "$dir/bin/java"
     home=$dir says=("-- no thread dump: $dir/bin/jcmd not found") # home: the JAVA_HOME the watchdog takes jcmd from
     # The stand-in ignores TERM and its parent does not, so TERM orphans it and only the remembered list finds it.
     printf 'all:\n\t@echo marker-line\n\t@bash -c '\''(trap "" TERM; exec "%s/bin/java" 300) & wait'\''\n' "$dir" >"$dir/Makefile"
@@ -9037,7 +9037,7 @@ work_names() {
 # a command that does not exist or a checksum fails, and where java_part defines a function, which no KEY would cover.
 # A list that ends early without failing, as where a list of checks returns early here alone, is noticed by the end of
 # the file, which holds every run of the java part, with a selection or without, to the list's count.
-# shellcheck disable=SC2016,SC2030,SC2317 # path_re matches a literal $root, checks is its own, java_part calls stubs
+# shellcheck disable=SC2016,SC2030,SC2317,SC2329 # path_re matches a literal $root, checks is its own, java_part calls stubs
 java_list() {
   (
     local out name var hk='' reached
