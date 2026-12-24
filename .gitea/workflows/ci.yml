@@ -5,8 +5,8 @@
 # Actions are pinned by commit SHA; the comment names the tag it resolved from.
 # The lint-repo, java and python jobs download gitleaks for lint-secrets,
 # verifying the linux_x64 pin, and the lint-repo and shell jobs ruff for
-# lint-python; the java job's first make target downloads the Maven
-# scripts/lib/pinned_maven.sh pins, and its make audit osv-scanner, all
+# lint-python; the first make target of each java job downloads the Maven
+# scripts/lib/pinned_maven.sh pins, and a java job's make audit osv-scanner, all
 # verified the same way, and the OSV database, which has no pin. The audit job
 # runs make audit on every change, so a required ci check covers it: a new
 # advisory against a closure fails every pull request until a bump or an
@@ -16,11 +16,11 @@
 # the shell and python jobs' unprivileged legs run their parts as a user
 # created for the leg, which takes the sealed caches' non-root paths that root
 # never takes (#95, #203): the floor and python parts are the ones that run the
-# real sealed uv. The java job has no such leg, an accepted gap: it is by far
-# the longest, and a release's gate runs the java part as the releaser's own
+# real sealed uv. The java jobs have no such leg, an accepted gap: the java part
+# is by far the longest, and a release's gate runs it as the releaser's own
 # user before any consumer can pin the release (README, "Releasing").
-# The long steps carry a timeout-minutes of their own. java's cannot go much
-# higher: the runner ends a job after 3 hours (its job containers run
+# The long steps carry a timeout-minutes of their own. The java jobs' cannot go
+# much higher: the runner ends a job after 3 hours (its job containers run
 # sleep 10800). Each is a backstop behind tests/run.sh's per-check limit for
 # the test steps, and the only bound for make lint-repo and make audit (#266).
 # It is on the step because act_runner enforces a step's timeout-minutes and
@@ -123,6 +123,10 @@ jobs:
 
   java:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # a failing leg must not cancel the others' verdicts
+      matrix:
+        shard: [1, 2, 3, 4, 5] # tests/run.sh shell checks these against the N in the last step
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,7 +140,7 @@ jobs:
         with:
           node-version: "22" # the newest 22.x, at or above markdown/package.json's engines.node
           check-latest: true # not an older 22.x the runner has cached
-      - run: tests/run.sh java
+      - run: tests/run.sh --shard ${{ matrix.shard }}/5 java
         timeout-minutes: 170
 
   python:

@@ -164,16 +164,16 @@ break a gate silently.
   own Python (`ruff.toml`, `pyrightconfig.json`), with the working tree's script
   either way.
 - `make test` runs the shell, python and floor parts of `tests/run.sh`, and
-  `make test-all` the java part too. The java part is left to CI, whose
-  checks `main` requires, except on a release's tree, where `make test` adds
-  it (README, "Gating devkit itself"). `tests/run.sh shell`, `floor`, `java`
-  or `python` runs one part; its header lists what each part needs. The
-  shell part needs the npm registry and GitHub on first use; the floor part
-  runs the shell part's tests and inline Python checks under a CPython 3.11 and
-  the newest stable one, which the pinned uv finds installed or downloads, and
-  it and the java and python parts need the network on every run (the java and
-  python parts build every fixture in a fresh cache). The parts always run in
-  the order shell, java, python, floor.
+  `make test-all` the java part too. The java part is left to CI, which splits
+  it over jobs with `--shard` and whose checks `main` requires, except on a
+  release's tree, where `make test` adds it (README, "Gating devkit itself").
+  `tests/run.sh shell`, `floor`, `java` or `python` runs one part; its header
+  lists what each part needs. The shell part needs the npm registry and GitHub
+  on first use; the floor part runs the shell part's tests and inline Python
+  checks under a CPython 3.11 and the newest stable one, which the pinned uv
+  finds installed or downloads, and it and the java and python parts need the
+  network on every run (the java and python parts build every fixture in a
+  fresh cache). The parts always run in the order shell, java, python, floor.
 - `make audit` runs `npm audit` over the `markdown/`, `jscpd/`,
   `tests/pnpm-yaml/` and `tests/pyright/` lockfiles; it needs the network, and
   neither `lint-repo`, `test` nor `gate` runs it. CI's `audit` job runs it on
@@ -201,8 +201,10 @@ break a gate silently.
 - A new or renamed java check has to match the `exempt` pattern of each earlier
   check whose output it needs, directly or through another check, and that of
   each `java_map` row whose files it is to judge without naming them: no test
-  reports a miss. A new file gets a row in `java_map`, with `-` where the java
-  part does not use it.
+  reports a miss. CI runs the part in shards, so there a missed pattern makes a
+  check fail or pass on less than its label says, and of the gates only
+  `make test` on a release's tree runs the part in one piece. A new file gets a
+  row in `java_map`, with `-` where the java part does not use it.
 - After a push, suggest a monitor of the pull request's CI run in the report;
   start one only when asked.
 - `make check` applies to `GATES=release` only, which it defaults to when
