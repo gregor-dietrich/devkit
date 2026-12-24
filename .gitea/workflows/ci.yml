@@ -136,11 +136,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # setup-java's own temurin asks Adoptium's API which build is the newest 25, and an outage there
+      # failed every job on a runner without a cached answer. A pinned build needs only GitHub.
+      - name: Download the pinned JDK (Temurin 25.0.5.1+2)
+        timeout-minutes: 10
+        run: |
+          curl -fsSL --retry 3 --retry-all-errors --max-time 150 -o /tmp/jdk.tar.gz \
+            https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz
+          echo "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0  /tmp/jdk.tar.gz" | sha256sum -c -
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: temurin
-          java-version: "25"
+          distribution: jdkfile
+          jdk-file: /tmp/jdk.tar.gz
+          java-version: "25" # a label for a jdkfile: the step above picks the build
+          cache-jdk: false # it would cache what the step above downloads anyway
           cache: maven # ~/.m2/repository, keyed on every pom.xml; the shards share the key, so it holds one shard's
+          mvn-mirrors: devkit-mirror:https://maven.vptr.de/central:central # Maven asks devkit's mirror, never Central, whose rate limit (429) failed the checks
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22" # the newest 22.x, at or above markdown/package.json's engines.node
