@@ -63,10 +63,11 @@ def accepted_methods() -> set[str]:
         method, reason = entry.get("method"), entry.get("reason")
         if not isinstance(method, str) or not METHOD.fullmatch(method):
             raise Failure(f"{ENTRY} entry {number} needs a method in the form {FORM}, not {method!r}.")
+        shown = java_program.printable(method)
         if not isinstance(reason, str) or not reason.strip():
-            raise Failure(f"{ENTRY} entry {number} ({method}) needs a reason saying why the method stays unused.")
+            raise Failure(f"{ENTRY} entry {number} ({shown}) needs a reason saying why the method stays unused.")
         if method in accepted:
-            raise Failure(f"{ENTRY} accepts {method} twice; remove one entry.")
+            raise Failure(f"{ENTRY} accepts {shown} twice; remove one entry.")
         accepted.add(method)
     return accepted
 
@@ -75,11 +76,11 @@ def prepare(modules: list[str]) -> None:
     """Delete the class path files of the modules and of every listed one."""
     accepted_methods()
     java_program.check_version(CHECK)
-    for module in java_program.all_modules(modules):
+    for file in map(java_program.classpath_file, java_program.all_modules(modules)):
         try:
-            java_program.classpath_file(module).unlink(missing_ok=True)
+            file.unlink(missing_ok=True)
         except OSError as exc:
-            raise Failure(f"cannot delete {java_program.classpath_file(module)}: {exc.strerror}") from exc
+            raise Failure(f"cannot delete {java_program.printable(str(file))}: {exc.strerror}") from exc
 
 
 def check_inputs(java: str, modules: list[str]) -> str:
@@ -88,9 +89,10 @@ def check_inputs(java: str, modules: list[str]) -> str:
     for module in modules:
         if not java_program.classpath_file(module).is_file():
             raise Failure(
-                f"module {module} has no target/devkit/classpath; the Maven run before this check writes it "
-                "through the execution unused-methods of maven-dependency-plugin. Maven does not build the module, "
-                "or its pom inherits no devkit parent, redeclares this execution or sets another build directory."
+                f"module {java_program.printable(module)} has no target/devkit/classpath; the Maven run before this "
+                "check writes it through the execution unused-methods of maven-dependency-plugin. Maven does not build "
+                "the module, or its pom inherits no devkit parent, redeclares this execution or sets another build "
+                "directory."
             )
     return java_program.java_command(java)
 
@@ -145,7 +147,8 @@ def main() -> None:
         print(f"To fix: {'; '.join(remedies)}.", file=sys.stderr)
         sys.exit(1)
     print(
-        f"Unused methods: none beyond the {len(accepted)} accepted in devkit.toml. Modules read: {', '.join(compiled)}."
+        f"Unused methods: none beyond the {len(accepted)} accepted in devkit.toml. "
+        f"Modules read: {', '.join(map(java_program.printable, compiled))}."
         if compiled
         else "Unused methods: no module has a compiled class, so nothing was checked."
     )

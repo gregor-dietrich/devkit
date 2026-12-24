@@ -157,6 +157,7 @@ stale_remedy='remove the stale and unneeded entries from devkit.toml'
 delete_hint="To fix: $delete_remedy."
 stale_hint="To fix: $stale_remedy."
 run=("$stub" .) # the usual arguments
+unseen=$'\xe2\x80\x8b' escaped="\\u200b" # a zero-width space, as a paste brings one, and how it is printed
 
 # Configuration.
 expect "no devkit.toml fails" 1 "${run[@]}" -- "ERROR: no devkit.toml in the project root."
@@ -180,6 +181,8 @@ config '[java.unused-methods]' 'accepted = [1]'
 expect "accepted not an array of tables fails" 1 "${run[@]}" -- "must be an array of tables"
 config "$entry" "method = \"$method\"" 'reason = "r"' 'other = 1'
 expect "an unknown key in an entry fails" 1 "${run[@]}" -- "entry 1 sets unknown key(s) other; it reads only method and reason."
+config "$entry" "method = \"$method\"" 'reason = "r"' '"x\ty" = 1'
+expect "an unknown key in an entry is printed with its control characters escaped" 1 "${run[@]}" -- 'entry 1 sets unknown key(s) x\ty; it reads only method and reason.'
 config "$entry" 'reason = "r"'
 expect "an entry without a method fails" 1 "${run[@]}" -- "entry 1 needs a method in the form pkg.Class\$Nested#method(java.lang.String,int[])"
 config "$entry" 'method = 1' 'reason = "r"'
@@ -201,6 +204,12 @@ config "$entry" "method = \"$method\"" 'reason = "  "'
 expect "a blank reason fails" 1 "${run[@]}" -- "entry 1 ($method) needs a reason"
 config "$(accept "$method")" "$(accept "$method")"
 expect "the same method twice fails" 1 "${run[@]}" -- "ERROR: [[java.unused-methods.accepted]] accepts $method twice; remove one entry."
+config "$entry" "method = \"p.A#f$unseen()\""
+expect "the method of an entry without a reason is printed escaped" 1 "${run[@]}" -- "entry 1 (p.A#f$escaped()) needs a reason"
+raw_free "the line on the missing reason holds no raw character" "$unseen"
+config "$(accept "p.A#f$unseen()")" "$(accept "p.A#f$unseen()")"
+expect "a method accepted twice is printed escaped" 1 "${run[@]}" -- "accepts p.A#f$escaped() twice"
+raw_free "the line on the method accepted twice holds no raw character" "$unseen"
 config '[devkit]' 'version = "v0.0.0"'
 expect "no [java] table and no finding passes" 0 "${run[@]}" -- "Unused methods: none beyond the 0 accepted in devkit.toml."
 config '[java]'
@@ -375,6 +384,23 @@ config '[devkit]'
 fresh
 expect "the pass line lists the modules with a class, given ones first" 0 "$stub" b . -- \
   "Unused methods: none beyond the 0 accepted in devkit.toml. Modules read: b, ., a."
+# A module directory's name is printed escaped: r has a class, s sources only, n neither, and d a directory for a class path file.
+plant "r$unseen" "s$unseen"
+mkdir -p "$proj/r$unseen/target/classes" "$proj/s$unseen/src/main/java" "$proj/n$unseen" "$proj/d$unseen/target/devkit/classpath"
+: >"$proj/r$unseen/target/classes/C.class" && : >"$proj/s$unseen/src/main/java/C.java"
+expect "module names are printed escaped on a pass" 0 "${run[@]}" -- "module s$escaped has sources" "Modules read: ., a, b, r$escaped."
+raw_free "the output of a pass holds no raw character" "$unseen"
+expect "the name of a module without its class path file is printed escaped" 1 "$stub" "n$unseen" -- "module n$escaped has no target/devkit/classpath"
+raw_free "the line on the missing class path file holds no raw character" "$unseen"
+expect "--prepare prints the name of a file it cannot delete escaped" 1 --prepare "d$unseen" -- "cannot delete d$escaped/target/devkit/classpath:"
+raw_free "the line on the file it cannot delete holds no raw character" "$unseen"
+if [[ $(id -u) != 0 ]]; then # root reads everywhere
+  chmod a-rx "$proj/r$unseen/target/classes"
+  expect "the name of a directory it cannot read is printed escaped" 1 "${run[@]}" -- "cannot read the directory r$escaped/target/classes:"
+  raw_free "the line on the directory it cannot read holds no raw character" "$unseen"
+  chmod u+rx "$proj/r$unseen/target/classes"
+fi
+fresh
 
 # --prepare: the entries and JAVA_VERSION as the final run checks them, then every class path file of the given and
 # the unlisted modules goes, and nothing is printed.
@@ -533,6 +559,9 @@ $proj/c" args
 expect "tool-named: --only reads the given modules alone" 0 --only "$stub" a -- "Modules read: a."
 recorded "tool-named: --only passes the given module alone" "$root/scripts/java/ToolNamedAnnotations.java
 $proj/a" args
+mkdir -p "$proj/r$unseen/target/classes" && : >"$proj/r$unseen/target/classes/C.class"
+expect "tool-named: a module's name is printed escaped on a pass" 0 --only "$stub" "r$unseen" -- "Modules read: r$escaped."
+raw_free "tool-named: the pass line holds no raw character" "$unseen"
 expect "tool-named: --only keeps the order of the given modules" 0 --only "$stub" b . -- "Modules read: b, ."
 fresh
 rm -r "$proj/b/target/devkit"
@@ -656,6 +685,19 @@ STUB_OUT=$(listed "$proj/a" t.A) expect "nullaway-packages: a module with a list
 mkdir "$proj/a/target/devkit/nullaway-packages.txt"
 STUB_OUT=$(listed "$proj/a" t.A) expect "nullaway-packages: a file that cannot be read fails" 1 "${run[@]}" -- \
   "ERROR: cannot read a/target/devkit/nullaway-packages.txt:"
+mkdir -p "$proj/r$unseen/target/devkit" "$proj/r$unseen/target/classes" && : >"$proj/r$unseen/target/classes/C.class"
+STUB_OUT=$(listed "$proj/r$unseen" t.A) expect "nullaway-packages: the name of a module without the file is printed escaped" 1 --only "$stub" "r$unseen" -- \
+  "ERROR: module r$escaped has classes but no target/devkit/nullaway-packages.txt;"
+raw_free "nullaway-packages: the line on the missing file holds no raw character" "$unseen"
+mkdir "$proj/r$unseen/target/devkit/nullaway-packages.txt"
+STUB_OUT=$(listed "$proj/r$unseen" t.A) expect "nullaway-packages: the name of a file that cannot be read is printed escaped" 1 --only "$stub" "r$unseen" -- \
+  "ERROR: cannot read r$escaped/target/devkit/nullaway-packages.txt:"
+raw_free "nullaway-packages: the line on the file that cannot be read holds no raw character" "$unseen"
+rmdir "$proj/r$unseen/target/devkit/nullaway-packages.txt"
+np_args="${np_ex}t$unseen" packages "t$unseen.u,t$unseen" "r$unseen"
+expect "nullaway-packages: the module and the packages of an exclusion are printed escaped" 1 --only "$stub" "r$unseen" -- \
+  "ERROR: module r$escaped: NullAway does not check package t$escaped.u, which" "excludes t$escaped and every package below it; stop excluding t$escaped, or take t$escaped.u off the list"
+raw_free "nullaway-packages: the line on the exclusion holds no raw character" "$unseen"
 
 # The program's lines and its failure.
 for bad in "not a finding" "$proj/c"$'\t'"t.A" $'a\tt.A' "$proj"$'\t' "$proj"$'\tt.A\tx' ''; do

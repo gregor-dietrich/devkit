@@ -57,7 +57,7 @@ def classpath_file(module: str) -> Path:
 
 
 def unreadable(exc: OSError) -> None:
-    raise Failure(f"cannot read the directory {exc.filename}: {exc.strerror}")
+    raise Failure(f"cannot read the directory {printable(exc.filename)}: {exc.strerror}")
 
 
 def listed_modules() -> list[str]:
@@ -109,7 +109,7 @@ def compiled_modules(modules: list[str], what: str, not_this: tuple[str, ...]) -
             compiled.append(module)
         elif has_file(f"{module}/src/main/java", ".java", tuple(f"{stem}.java" for stem in not_this)):
             print(
-                f"Not checked for {what}: module {module} has sources but no compiled class "
+                f"Not checked for {what}: module {printable(module)} has sources but no compiled class "
                 "(<skipMain>, or an output directory other than target/classes?).",
                 flush=True,
             )
@@ -198,7 +198,7 @@ def run_check(
         sys.exit(1)
     label = what[0].upper() + what[1:]
     print(
-        f"{label}: {verdict}. Modules read: {', '.join(compiled)}."
+        f"{label}: {verdict}. Modules read: {', '.join(map(printable, compiled))}."
         if compiled
         else f"{label}: no module has a compiled class, so nothing was checked."
     )
