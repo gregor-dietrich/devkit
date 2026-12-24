@@ -364,10 +364,11 @@ case_status_fails_escapes() { # a failing clean filter's stderr reaches git's ou
   fresh
   printf 'devkitw filter=x\n' >"$clone/.git/info/attributes"
   g config filter.x.required true
-  # fails only under --no-optional-locks (the snippet's status; git exports GIT_OPTIONAL_LOCKS=0 for it), so the git calls before it pass; its pass touches the file, so the status finds it stat-dirty and runs the filter
+  # fails only under --no-optional-locks (the snippet's status; git exports GIT_OPTIONAL_LOCKS=0 for it), so the git calls before it pass
   # shellcheck disable=SC2016 # the $ are the filter's own
-  g config filter.x.clean '[ "${GIT_OPTIONAL_LOCKS-}" = 0 ] && { printf "one\033[1m\nline2\n" >&2; exit 1; }; cat; touch devkitw'
-  touch "$clone/devkitw"
+  g config filter.x.clean '[ "${GIT_OPTIONAL_LOCKS-}" = 0 ] && { printf "one\033[1m\nline2\n" >&2; exit 1; }; cat'
+  # a time stamp ahead of every index file's: git trusts an entry's stat data only when the index was written after it, so the snippet's status, after git switch recorded this stamp, still reads the content, through the filter
+  touch -t 203701010000 "$clone/devkitw"
   # the premise: that status fails, its output holding the raw ESC and the two lines
   [[ $(g --no-optional-locks status --porcelain 2>&1) == *$'\x1b[1m\nline2\n'* ]] && ! g --no-optional-locks status --porcelain >/dev/null 2>&1 || return 1
   run
