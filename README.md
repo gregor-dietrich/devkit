@@ -172,11 +172,14 @@ checks `main` requires. A release's tree is the exception:
 while the version in `java/parent/pom.xml` is not the one `devkit.toml` pins,
 from the release commit until the pin follows, `make test` runs the java part
 too. `make test-all` always runs all four, and `tests/run.sh --only REGEX
-java` the java checks whose label matches `REGEX`. By default
-(`GATES=tree`, which `make check` and `make check-devkit` are the exceptions
-to) the targets run the working tree's own scripts, so each change is gated
-by itself. With `GATES=release` they run the release `devkit.toml` pins,
-fetched by `devkitw` as a consumer's is, so a change that accidentally
+java` the java checks whose label matches `REGEX`, with those they build on;
+`tests/run.sh --changed BASE java` picks them from what the working tree
+changed since its merge base with `BASE`.
+
+By default (`GATES=tree`, which `make check` and `make check-devkit` are the
+exceptions to) the targets run the working tree's own scripts, so each change
+is gated by itself. With `GATES=release` they run the release `devkit.toml`
+pins, fetched by `devkitw` as a consumer's is, so a change that accidentally
 breaks a gate script does not pass on that gate alone; `devkitw`, the
 `Makefile` and the targets it defines itself, the `hooks.sh` its
 `check-hooks` runs, `devkit.toml` and the workflow stay the change's own. CI
