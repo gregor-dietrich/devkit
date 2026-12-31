@@ -304,12 +304,13 @@ include .devkit/make/python-uv.mk
   hook import no exported shell function and pass none on, so an exported one
   reaches none of the recipes they run (see [Git hooks](#git-hooks)).
 - Targets: `common.mk` owns `help`, `check`, `check-devkit`, `check-hooks`,
-  `hooks`, `gate`, `lint-repo`, `lint-devkitw`, `lint-pins`, `lint-decisions`,
-  `lint-secrets`, `lint-md`, `format-md`, `branch`, `rebase`, `tag`,
-  `untag`.
-  `java-maven.mk` owns `check-java`, `install`, `lint`, `format`, `test`,
-  `coverage`, `audit`, `clean`, `kill`. `python-uv.mk` owns
-  `check-python`, `install`, `lint`, `format`, `test`, `audit`, `clean`.
+  `hooks`, `gate`, `lint-repo`, `lint-devkitw`, `lint-recipes`, `lint-pins`,
+  `lint-decisions`, `lint-secrets`, `lint-md`, `format-md`, `branch`, `rebase`,
+  `tag`, `untag`.
+  `java-maven.mk` owns `check-java`, `install`, `lint`, `lint-code`, `format`,
+  `test`, `coverage`, `audit`, `clean`, `kill`. `python-uv.mk` owns
+  `check-python`, `install`, `lint`, `lint-code`, `format`, `test`, `audit`,
+  `clean`.
   None defines project-only targets.
 - `tag` signs and pushes a release tag at the tip of origin's default branch.
   A tag is `X.Y.Z`, optionally prefixed `v` and followed by `rcN` or `-rcN` (no
@@ -395,9 +396,19 @@ include .devkit/make/python-uv.mk
 - `check`, `lint` and `format` are composed by prerequisites, never by two
   recipes: `common.mk` declares `check: check-devkit check-hooks`,
   `lint: lint-repo` and `format: format-md`; the language file adds
-  `check: check-java` or `check: check-python` and carries the `lint` and
-  `format` recipes, which run after the prerequisites. Only one rule line
-  per target carries a `## description`.
+  `check: check-java` or `check: check-python` and `lint: lint-code`, and
+  carries the `format` recipe, which runs after the prerequisites. Only one
+  rule line per target carries a `## description`.
+- `make lint` runs the repository gates (`lint-repo`), then the language gates
+  (`lint-code`); `make -j` may run them together. `common.mk` turns on make's
+  `--keep-going` when `lint` is the only goal, so a failing repository gate
+  hides neither the other repository gates nor the language gates, and `make
+  lint` fails at the end. The language gates are one target, which still stops
+  at its own first failure. A project's recipe that `make lint` reaches and that
+  calls `$(MAKE)` inherits the flag. `make lint-code` runs the language gates
+  alone. With further goals (`make lint test`), and for every other target,
+  `make lint-repo`, `make gate` and the hooks included, make stops at the first
+  failure.
 - A project may add prerequisites to devkit's targets on a rule line of its
   own after the includes, without a `## description`:
   `install: frontend-manifest`, `test: test-scripts`, each declared
@@ -405,9 +416,13 @@ include .devkit/make/python-uv.mk
   recipe). Make runs them before the target's recipe, and a
   failing one fails the target before devkit's recipe runs. They are
   unordered relative to devkit's own prerequisites (`install: check` in
-  `java-maven.mk`), which `make -j` may run alongside them. A project never
-  gives a devkit target a recipe: make keeps the last recipe with only a
-  warning, so it would silently replace devkit's gate.
+  `java-maven.mk`), which `make -j` may run alongside them. `lint` has no
+  recipe, so a prerequisite that the language gates need (generated sources)
+  goes on `lint-code`, not on `lint`, where it would neither run before them nor
+  stop them.
+- A project never gives a devkit target a recipe: make keeps the last recipe
+  with only a warning, so it would silently replace devkit's. `lint-recipes`
+  fails on one that does ([Repository gates](#repository-gates)).
 - `check-devkit` fails when `.devkit` does not resolve to `$(DEVKIT)`.
 - `help` lists every target that carries a `## description` comment on its
   rule line, the consumer's own targets included.
@@ -801,14 +816,14 @@ include .devkit/make/python-uv.mk
 
 ## Repository gates
 
-`lint-repo` runs the language-neutral gates over the whole repository,
-before the language gates of `make lint`; `ONLY` does not narrow it.
+`lint-repo` runs the language-neutral gates over the whole repository;
+`ONLY` does not narrow it.
 `lint-pins`, like every gate that reads a family of files, reads the files
 git lists in `$PROJECT_ROOT` (tracked, plus untracked files that are not
 ignored), fails when git cannot list them, and passes when none match.
 `lint-devkitw` reads `devkitw` and `lint-decisions` reads
-`docs/decisions.md` directly; `lint-secrets` reads git's history and
-changes instead.
+`docs/decisions.md` directly; `lint-recipes` has make read the makefiles, and
+`lint-secrets` reads git's history and changes instead.
 
 Every target that asks git about the project does so without an inherited
 `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` (`lint-secrets` keeps one index,
@@ -827,6 +842,21 @@ them therefore counts as none, or as part of a repository it lies in.
   data and runs neither. Like every gate it is the pinned commit's own: it
   makes an honest bump deliver the wrapper, and cannot hold against a pin
   chosen to evade it; only the wrapper's own checks do.
+- `lint-recipes` fails when the project's `Makefile`, or a file it includes,
+  replaces the recipe of any devkit target, `clean` or `help` as much as a gate,
+  and prints make's own warnings, which name the file and line of both recipes.
+  It has make read the makefiles in the project root without the outer make's
+  flags; a file given with `-f` is not read. No goal's recipe runs, but make
+  rebuilds an out-of-date included makefile that has a rule, as on every call.
+  The makefiles are read as for `make lint-repo test`, the goals of `make gate`
+  and `pre-push`, so a rule inside a condition on `MAKECMDGOALS` counts as it
+  does there, and an `$(error)` that such a condition guards fails `lint-repo`
+  on its own too. It also fails when make cannot read the makefiles, and when
+  make words the warning in a way it does not know. A recipe before the includes
+  passes, as devkit's then replaces it, and so does one on a target devkit gives
+  none (`lint-repo`, `lint`, `check`), whose prerequisites still run. Accepted:
+  a recipe on `lint-recipes` itself, which replaces the check, and one that a
+  condition adds only for other goals.
 - `lint-pins` reads four families of files; a file belongs to the first
   that matches:
   - workflows: `.yml`/`.yaml` files under `.gitea/workflows/` or
@@ -1178,7 +1208,9 @@ one is missing or stale. A hook it did not write is never overwritten.
   extensions, code in its JVM, whatever `MAVEN_SKIP_RC` says) and
   an ignored `.mvn/maven.config`, `.mvn/extensions.xml` or `.mvn/jvm.config`
   (Maven reads them whether git tracks them or not; `.mvn/wrapper/` does
-  not count), a file pytest reads that git ignores (see below), and a
+  not count), a symlink at one of the three or at `.mvn` itself, wherever it
+  leads (git tracks the link, so its target can differ per machine while the
+  tree stays clean), a file pytest reads that git ignores (see below), and a
   committed POM profile that depends on ambient state (see
   below), which are often set on purpose.
   A JVM option that can skip tests is a word of the variable, found after
@@ -1409,10 +1441,10 @@ one is missing or stale. A hook it did not write is never overwritten.
   properties or activates a profile it does not define, or a
   `~/.m2/extensions.xml` that is a regular file or a link to one, is present,
   git ignores none of `.mvn/maven.config`,
-  `.mvn/extensions.xml` and `.mvn/jvm.config`, none of the pytest files above is
-  one git ignores, no POM in scope depends on ambient state, as above (all
-  three checked at the start and again at the end of the run, as the tree state
-  is). Recording never
+  `.mvn/extensions.xml` and `.mvn/jvm.config`, none of the three nor `.mvn` is a
+  symlink, none of the pytest files above is one git ignores, no POM in scope
+  depends on ambient state, as above (all four checked at the start and again at
+  the end of the run, as the tree state is). Recording never
   changes the exit status, and a passing run that records nothing says why.
   `pre-push` skips its gate only while HEAD equals the record, the tree is
   still strictly clean (read as above) and no clean filter or `ident` attribute
@@ -2947,8 +2979,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   bullet below accepts.
   `skipTests`, `maven.test.skip` and `maven.test.skip.exec` still skip the
   tests under a bare `mvn` or an IDE, outside the targets. `make gate` and
-  `pre-push` run on `MAVEN_ARGS`, on a `-D` in `MAVEN_OPTS` and on an
-  ignored `.mvn/maven.config` without stopping: `make gate` records nothing,
+  `pre-push` run on `MAVEN_ARGS`, on a `-D` in `MAVEN_OPTS` and on an ignored or
+  symlinked `.mvn/maven.config` without stopping: `make gate` records nothing,
   so `pre-push` runs its own gate, and `pre-push` warns. A committed
   `.mvn/maven.config` or project property that sets one of the two JaCoCo
   properties is left to review.
@@ -3576,7 +3608,7 @@ run the tools from `.venv`.
   `pyproject.toml` (run `uv lock`), and never rewrites `uv.lock`. It has no
   `check` prerequisite: a drifted `.venv` fails `check`, and `install` is
   the repair.
-- `make lint` runs, stopping at the first failure, `ruff check`,
+- `make lint-code` runs, stopping at the first failure, `ruff check`,
   `ruff format --check`, vulture over the root `pyproject.toml`'s
   `[tool.vulture] paths`, which must be set, then the anchored-match gate,
   then the copy-paste gate. `ONLY` narrows the two ruff passes to the
@@ -3621,8 +3653,8 @@ run the tools from `.venv`.
   `JUNIT_DIR/<name>.xml`, `<name>` being the member directory's last path
   component (for a single package, the project directory's name); two
   members of one name fail. After the last session it runs the checks of
-  `make lint` above, with `ONLY` narrowing the same two of them, so it needs
-  `node` and `npm` as well.
+  `make lint-code` above, with `ONLY` narrowing the same two of them, so it
+  needs `node` and `npm` as well.
 - `make audit` runs pip-audit on the third-party runtime dependencies
   `uv.lock` pins (`uv export --no-default-groups --all-packages
   --all-extras --format pylock.toml`: every member's and every extra's,

@@ -36,7 +36,7 @@ endif
 # A trailing "# comment" on a profile line leaves trailing blanks in the value.
 COVERAGE_FLOOR := $(strip $(COVERAGE_FLOOR))
 
-.PHONY: check check-python install lint format test audit clean
+.PHONY: check check-python install lint lint-code format test audit clean
 
 check: check-python
 
@@ -46,7 +46,9 @@ check-python: ## Verify python3, COVERAGE_FLOOR, .python-version, MODULES, [pyth
 install: ## Sync .venv from uv.lock (uv sync --locked), installing the pinned uv first when missing
 	@"$(DEVKIT)/scripts/python/install.sh"
 
-lint: ## Run lint-repo, then ruff check, ruff format --check, vulture, the anchored-match gate and the jscpd copy-paste gate (needs node and npm)
+lint: lint-code ## Run lint-repo and lint-code (needs node and npm)
+
+lint-code: ## Run ruff check, ruff format --check, vulture, the anchored-match gate and the jscpd copy-paste gate (needs node and npm)
 	@"$(DEVKIT)/scripts/python/lint.sh"
 
 format: ## Run format-md, then apply ruff's fixes and format with ruff

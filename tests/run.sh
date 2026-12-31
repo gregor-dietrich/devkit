@@ -342,9 +342,9 @@
 #          conflict resolution, a change a clean merge adds or behind a
 #          textconv driver, a missing git object, a git killed or failing
 #          silently inside the history scan, a devkitw without its
-#          revision line) and expect lint, test or coverage to fail for
-#          that reason (and the conflict resolution's fingerprint in .gitleaksignore to
-#          pass lint), and make format to
+#          revision line) and expect lint, lint-repo, test or coverage to
+#          fail for that reason (and the conflict resolution's fingerprint in
+#          .gitleaksignore to pass lint-repo), and make format to
 #          fix the format break so that lint passes; expect check to fail
 #          without checkstyle-project.xml, on a FRONTEND_DIR that is neither
 #          one of MODULES nor . in a monolith (and to pass on . there,
@@ -5399,10 +5399,10 @@ negatives() {
     stale_none
   check "java-multimodule: a module the build did not reach contributes no earlier coverage report: the reached core alone is reported, with a warning" \
     stale_partial
-  negative digest lint "it carries no digest" compose.yaml 's/@sha256:[0-9a-f]*//'
+  negative digest lint-repo "it carries no digest" compose.yaml 's/@sha256:[0-9a-f]*//'
   # Built here, so this file holds no token; edited() leaves the change unstaged.
   secret_negatives
-  negative markdown lint "MD018" README.md 's/^# /#/'
+  negative markdown lint-repo "MD018" README.md 's/^# /#/'
   local parent_off_pin='/<parent>/,/<\/parent>/s|<version>[^<]*</version>|<version>0.0.0</version>|'
   negative parent-version check "devkit.toml pins" pom.xml "$parent_off_pin"
   negative parent-version-lint lint "devkit.toml pins" pom.xml "$parent_off_pin"
@@ -5414,7 +5414,7 @@ negatives() {
   done
   check "java-monolith: make test with a backslash in XDG_CACHE_HOME passes, running the copy's tests, and a plugin jar with a byte added fails its checksum" \
     backslash_env XDG_CACHE_HOME
-  negative devkitw lint "cp .devkit/devkitw devkitw" devkitw '/^# devkitw revision/d'
+  negative devkitw lint-repo "cp .devkit/devkitw devkitw" devkitw '/^# devkitw revision/d'
   negative no-parent check "which devkit requires since v0.2.0" pom.xml '/<parent>/,/<\/parent>/d'
   negative java-version check "point JAVA_HOME at that JDK" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
   negative java-version-test test "point JAVA_HOME at that JDK" Makefile 's/^JAVA_VERSION .*/JAVA_VERSION := 24/'
@@ -6061,12 +6061,12 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   leak="gh""p_$(printf '%s' {z..a} {9..0})"
   older="gh""p_$(printf '%s' {Z..A} {9..0})" # another value, so another fingerprint (gitleaks skips {9..0}{a..z})
   append="\$s/\$/\\n# $leak/" # a last line holding it: s, since BSD sed has no one-line a
-  negative secret lint "leaks found: 1" Makefile "$append"
+  negative secret lint-repo "leaks found: 1" Makefile "$append"
   proj=$work/negative-secret-committed
   edited "$proj" Makefile "$append"
   git -C "$proj" commit -q -am leak
-  check "java-monolith: a committed secret fails make lint, found in history" \
-    make_says fail "$proj" lint "leaks found: 1" \
+  check "java-monolith: a committed secret fails make lint-repo, found in history" \
+    make_says fail "$proj" lint-repo "leaks found: 1" \
     "Fingerprint: $(git -C "$proj" rev-parse HEAD):Makefile:github-pat:"
   # Scrubbed, but only locally: a push would send the replaced commit.
   proj=$work/negative-secret-replaced
@@ -6076,13 +6076,13 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   git -C "$proj" checkout -q HEAD^ -- Makefile
   git -C "$proj" commit -q -m scrub
   git -C "$proj" replace "$sha" "$(git -C "$proj" commit-tree -p "$sha^" -m clean "$sha^^{tree}")"
-  check "java-monolith: a committed secret behind a replace ref fails make lint, found in history" \
-    make_says fail "$proj" lint "leaks found: 1" "Fingerprint: $sha:Makefile:github-pat:"
+  check "java-monolith: a committed secret behind a replace ref fails make lint-repo, found in history" \
+    make_says fail "$proj" lint-repo "leaks found: 1" "Fingerprint: $sha:Makefile:github-pat:"
   proj=$work/negative-secret-staged
   edited "$proj" Makefile "$append"
   git -C "$proj" add Makefile
-  check "java-monolith: a staged secret fails make lint" \
-    make_says fail "$proj" lint "leaks found: 1" "Fingerprint: Makefile:github-pat:"
+  check "java-monolith: a staged secret fails make lint-repo" \
+    make_says fail "$proj" lint-repo "leaks found: 1" "Fingerprint: Makefile:github-pat:"
   # A secret the history scan reads only through its log options (--text,
   # --diff-merges=remerge, --no-textconv); each is in no commit's plain diff.
   proj=$work/negative-secret-diff-attribute
@@ -6094,8 +6094,8 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   printf 'secret.cfg -diff\n' >"$proj/.gitattributes"
   git -C "$proj" add .gitattributes
   git -C "$proj" commit -q -m hide
-  check "java-monolith: a secret behind a -diff attribute fails make lint, found in history" \
-    make_says fail "$proj" lint "leaks found: 1" "Fingerprint: $sha:secret.cfg:github-pat:"
+  check "java-monolith: a secret behind a -diff attribute fails make lint-repo, found in history" \
+    make_says fail "$proj" lint-repo "leaks found: 1" "Fingerprint: $sha:secret.cfg:github-pat:"
   proj=$work/negative-secret-merge
   setup "$root/tests/fixtures/java-monolith" "$proj"
   # A secret older than the merge and its branch point: a scan that stopped at the merge's entry would miss it.
@@ -6118,18 +6118,18 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   git -C "$proj" commit -q --no-edit
   sha=$(git -C "$proj" rev-parse HEAD)
   # gitleaks' parser reads remerge's conflict header as the path b/merge.cfg.
-  check "java-monolith: a secret in a conflict resolution fails make lint, found in the merge and in the older commit" \
-    make_says fail "$proj" lint "leaks found: 2" \
+  check "java-monolith: a secret in a conflict resolution fails make lint-repo, found in the merge and in the older commit" \
+    make_says fail "$proj" lint-repo "leaks found: 2" \
     "Fingerprint: $sha:b/merge.cfg:github-pat:" "Fingerprint: $old:old.cfg:github-pat:"
   printf '%s:b/merge.cfg:github-pat:1\n' "$sha" >"$proj/.gitleaksignore"
   git -C "$proj" add .gitleaksignore
   git -C "$proj" commit -q -m ignore
-  check "java-monolith: ignoring only the conflict resolution's fingerprint still fails make lint on the older commit" \
-    make_says fail "$proj" lint "leaks found: 1" "Fingerprint: $old:old.cfg:github-pat:"
+  check "java-monolith: ignoring only the conflict resolution's fingerprint still fails make lint-repo on the older commit's secret" \
+    make_says fail "$proj" lint-repo "leaks found: 1" "Fingerprint: $old:old.cfg:github-pat:"
   printf '%s:old.cfg:github-pat:1\n' "$old" >>"$proj/.gitleaksignore"
   git -C "$proj" commit -q -am ignore-older
-  check "java-monolith: both printed fingerprints in .gitleaksignore pass make lint" \
-    make_says pass "$proj" lint
+  check "java-monolith: both printed fingerprints in .gitleaksignore pass make lint-repo" \
+    make_says pass "$proj" lint-repo
   proj=$work/negative-secret-clean-merge
   setup "$root/tests/fixtures/java-monolith" "$proj"
   git -C "$proj" checkout -q -b side
@@ -6144,8 +6144,8 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   printf 'token = %s\n' "$leak" >>"$proj/side.cfg"
   git -C "$proj" add side.cfg
   git -C "$proj" commit -q --no-edit
-  check "java-monolith: a change a clean merge adds fails make lint, found in the merge" \
-    make_says fail "$proj" lint "leaks found: 1" \
+  check "java-monolith: a change a clean merge adds fails make lint-repo, found in the merge" \
+    make_says fail "$proj" lint-repo "leaks found: 1" \
     "Fingerprint: $(git -C "$proj" rev-parse HEAD):side.cfg:github-pat:"
   proj=$work/negative-secret-textconv
   setup "$root/tests/fixtures/java-monolith" "$proj"
@@ -6154,16 +6154,16 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   printf 'token = %s\n' "$leak" >"$proj/secret.cfg"
   git -C "$proj" add .gitattributes secret.cfg
   git -C "$proj" commit -q -m leak
-  check "java-monolith: a secret behind a textconv driver fails make lint, found in history" \
-    make_says fail "$proj" lint "leaks found: 1" \
+  check "java-monolith: a secret behind a textconv driver fails make lint-repo, found in history" \
+    make_says fail "$proj" lint-repo "leaks found: 1" \
     "Fingerprint: $(git -C "$proj" rev-parse HEAD):secret.cfg:github-pat:"
   # gitleaks itself passes a history scan whose git log fails.
   proj=$work/negative-missing-object
   setup "$root/tests/fixtures/java-monolith" "$proj"
   blob=$(git -C "$proj" rev-parse HEAD:compose.yaml)
   rm -f "$proj/.git/objects/${blob:0:2}/${blob:2}"
-  check "java-monolith: a missing object fails make lint" \
-    make_says fail "$proj" lint "git failed under gitleaks git --log-opts=HEAD" "(its ERR [git] lines above)"
+  check "java-monolith: a missing object fails make lint-repo" \
+    make_says fail "$proj" lint-repo "git failed under gitleaks git --log-opts=HEAD" "(its ERR [git] lines above)"
   # A git that ends partway through the history, which gitleaks passes too: killed (the git wrapper's bash says so on
   # stderr, which the gate reads first), or failing without a word.
   proj=$work/negative-secret-git-ends
@@ -6174,10 +6174,10 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
 case "$*" in "-C . log -p "*) git "$@" | head -c 2000; [ "$GIT_ENDS" != killed ] || kill -KILL $$; exit 3 ;; esac
 exec git "$@"' >"$work/ending-git/git"
   chmod +x "$work/ending-git/git"
-  GIT_ENDS=killed PATH=$work/ending-git:$PATH check "java-monolith: a git killed inside the secret history scan fails make lint" \
-    make_says fail "$proj" lint "git failed under gitleaks git --log-opts=HEAD"
-  GIT_ENDS=silent PATH=$work/ending-git:$PATH check "java-monolith: a git failing without a word inside the secret history scan fails make lint" \
-    make_says fail "$proj" lint "git failed under gitleaks git --log-opts=HEAD" "(exit status 3)"
+  GIT_ENDS=killed PATH=$work/ending-git:$PATH check "java-monolith: a git killed inside the secret history scan fails make lint-repo" \
+    make_says fail "$proj" lint-repo "git failed under gitleaks git --log-opts=HEAD"
+  GIT_ENDS=silent PATH=$work/ending-git:$PATH check "java-monolith: a git failing without a word inside the secret history scan fails make lint-repo" \
+    make_says fail "$proj" lint-repo "git failed under gitleaks git --log-opts=HEAD" "(exit status 3)"
 }
 
 prepare() { # once per run: the temp dir and a clean environment
@@ -9308,7 +9308,7 @@ java-multimodule|^java audit:	tests/fixtures/java-multimodule/*
 +ONLY=	scripts/lib/select_modules.sh
 +^scripts: the pinned Maven launcher reads	scripts/lib/tree.sh
 +do not weaken|does not weaken|does not hide|not skip|not switch off|not leave out|does not drop PMD|JUnit engine|license selector|does not supply|does not exempt|the forced -D|with all five set	scripts/lib/forced_args.sh
-+	java/parent/pom.xml java/config/empty-list.txt make/common.mk make/java-maven.mk .gitignore scripts/decisions.sh scripts/check_decisions.py
++	java/parent/pom.xml java/config/empty-list.txt make/common.mk make/java-maven.mk .gitignore scripts/decisions.sh scripts/recipes.sh scripts/check_decisions.py
 +	scripts/java/lint.sh scripts/java/test.sh scripts/lib/fetch.sh scripts/lib/python.sh scripts/lib/sealed_dir.sh scripts/lib/sha256.sh
 +	tests/fixtures/java-monolith/* tests/swap_signers.sh
 EOF

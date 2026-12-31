@@ -58,7 +58,7 @@ devkit_tree() {
   done
   cp "$root/java/parent/pom.xml" "$pom"
   recorder "$work"/bin/{python3,uv,node,npm,mvn} "$proj"/.venv/bin/{python,ruff,vulture,pytest} \
-    "$stub"/scripts/{devkitw,pins,decisions,secrets,markdown}.sh "$stub/scripts/lib/mvn_checked.sh"
+    "$stub"/scripts/{devkitw,recipes,pins,decisions,secrets,markdown}.sh "$stub/scripts/lib/mvn_checked.sh"
   cp "$work/silent" "$work/jdk/bin/java"
   printf '#!/usr/bin/env bash\necho /nonexistent/mvn\n' >"$stub/scripts/lib/pinned_maven.sh"
   chmod +x "$stub/scripts/lib/pinned_maven.sh"

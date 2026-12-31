@@ -18,8 +18,9 @@
 #     read as clean;
 #   - no replace ref (refs/replace/, in a submodule too) hides an edit: the
 #     status reads with replacement off, in submodules by core.useReplaceRefs;
-#   - git ignores none of the .mvn/ files Maven reads, which a tree that is
-#     clean by git's account would hide;
+#   - git ignores none of the .mvn/ files Maven reads, and none of them, nor
+#     .mvn itself, is a link, whose target can differ per machine: a tree that
+#     is clean by git's account would hide both;
 #   - git ignores none of the files pytest reads (its configuration, coverage's
 #     and every conftest.py outside the directories it skips);
 #   - no POM profile has an <activation> on an environment variable or a file,
@@ -201,6 +202,19 @@ clean_filters() {
 # Duplicated in scripts/hooks/pre-push.sh, which only warns.
 ignored_mvn() {
     mvn_ignored=$(pathspec_git ls-files --others --ignored --exclude-standard -- .mvn/maven.config .mvn/extensions.xml .mvn/jvm.config 2> /dev/null)
+}
+
+# linked_mvn: sets mvn_linked to those of .mvn and the three files above that are
+# symlinks, wherever they lead: git tracks the link, not what it leads to, so an
+# ignored target or one outside the repository differs per machine in a clean
+# tree, and ignored_mvn's listing does not look through .mvn.
+# Duplicated in scripts/hooks/pre-push.sh, which only warns.
+linked_mvn() {
+    local path
+    mvn_linked=""
+    for path in .mvn .mvn/maven.config .mvn/extensions.xml .mvn/jvm.config; do
+        [[ ! -L $path ]] || mvn_linked="${mvn_linked:+$mvn_linked, }$path"
+    done
 }
 
 # pytest_skips DIR MODE: pytest does not enter DIR (a path ending in /, or empty
@@ -821,6 +835,8 @@ if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     [[ $cf != ok || -n "$clean_filtered" ]] || strictly_clean || why "the tree was not clean at the start"
     ignored_mvn || why "git could not list the ignored files under .mvn/"
     [[ -z "$mvn_ignored" ]] || why "git ignores .mvn/ files Maven reads: $(printable "$mvn_ignored") (they can skip tests)"
+    linked_mvn
+    [[ -z "$mvn_linked" ]] || why "Maven reads .mvn/ files through a link: $mvn_linked (its target can differ per machine and skip tests)"
     ignored_pytest || why "the files pytest reads could not be screened"
     [[ -z "$pytest_ignored" ]] || why "git ignores files pytest reads: $(printable "$pytest_ignored") (they can deselect tests or skew coverage)"
     pom_scan || why "could not scan the project's POMs"
@@ -954,6 +970,8 @@ if [[ "$rc" -eq 0 && -z "$reasons" ]]; then
     # files, so those checks above run at the start only.
     ignored_mvn || why "git could not list the ignored files under .mvn/"
     [[ -z "$mvn_ignored" ]] || why "git ignores .mvn/ files Maven reads that appeared during the run: $(printable "$mvn_ignored") (they can skip tests)"
+    linked_mvn
+    [[ -z "$mvn_linked" ]] || why "Maven reads .mvn/ files through a link that appeared during the run: $mvn_linked (its target can differ per machine and skip tests)"
     ignored_pytest || why "the files pytest reads could not be screened"
     [[ -z "$pytest_ignored" ]] || why "git ignores files pytest reads that appeared during the run: $(printable "$pytest_ignored") (they can deselect tests or skew coverage)"
     # The environment cannot change during the run, so a hit here is a file.

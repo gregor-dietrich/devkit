@@ -10,6 +10,23 @@
   line, `.devkit/docs/upgrade/from-vX.Y.x.md`, which the README links under
   "Upgrading". Correct a reference to one of the old sections in the project's
   own docs.
+- `make lint-repo`, and with it `make lint`, `make gate` and the hooks, now
+  fails when the project's `Makefile` replaces the recipe of a devkit target,
+  which make allowed with only a warning. Give the project's target another
+  name, and where devkit's should run it too, add it as a prerequisite (`test:
+  my-tests`; `.devkit/docs/contract.md`, "Make").
+- `lint-code` and `lint-recipes` are now devkit's: rename a target of the
+  project's with either name.
+- `make lint` now goes on to the other repository gates and the language gates
+  after a repository gate failed, and fails at the end. A CI step that ran
+  `make -o lint-repo lint` to skip the repository gates still works; `make
+  lint-code` is its replacement.
+- A prerequisite the project adds to `lint` no longer runs before the language
+  gates, nor stops them. One they need, such as generated sources, moves to
+  `lint-code` (`lint-code: my-sources`).
+- `make gate` records nothing, and `pre-push` warns, while `.mvn`,
+  `.mvn/maven.config`, `.mvn/extensions.xml` or `.mvn/jvm.config` is a symlink.
+  Commit a regular file, or directory, in its place.
 - `make lint-secrets` no longer follows `git replace`. A project that hid a
   committed token behind a replace ref now fails, as a push still sends the
   original commit. Rotate the token, then record the finding's `Fingerprint` in

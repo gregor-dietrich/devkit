@@ -148,6 +148,7 @@ break a gate silently.
   `make lint`;
   the git hooks and the record that lets `pre-push` skip
   (`scripts/hooks/`, `scripts/hooks.sh`, `scripts/gate.sh`);
+  `scripts/recipes.sh`, which fails a project whose recipe replaces devkit's;
   `scripts/release.sh`, which signs and pushes the tag every wrapper trusts,
   `scripts/lib/inert.sh`, which it sources, and `tests/release_test.sh`, which
   runs it;
@@ -164,8 +165,8 @@ break a gate silently.
 
 ## Gates
 
-- `make lint-repo` runs devkit's repository gates over its own tree: pins,
-  decisions, gitleaks and markdownlint. `GATES=tree` (the default) runs the
+- `make lint-repo` runs devkit's repository gates (`docs/contract.md`,
+  "Repository gates") over its own tree. `GATES=tree` (the default) runs the
   working tree's scripts, `GATES=release` those of the release
   `devkit.toml` pins; CI runs both (`docs/gating-devkit.md`).
   `make lint-repo` also runs `make lint-python`, ruff and pyright over devkit's

@@ -25,9 +25,14 @@ MODULES := $(strip $(MODULES))
 export PROJECT_ROOT PROJECT JAVA_VERSION MODULES FRONTEND_DIR COVERAGE_FLOOR ONLY DEVKIT
 
 MAKEFLAGS += --no-print-directory
+# So a failing repository gate hides neither the others nor lint-code in `make lint`. Only as the
+# sole goal: lint-repo, `make gate` and the hooks still stop at the first failure.
+ifeq ($(MAKECMDGOALS),lint)
+MAKEFLAGS += --keep-going
+endif
 
 .PHONY: help check check-devkit check-hooks hooks gate lint lint-repo lint-devkitw \
-	lint-pins lint-decisions lint-secrets lint-md format format-md branch rebase tag untag
+	lint-recipes lint-pins lint-decisions lint-secrets lint-md format format-md branch rebase tag untag
 
 help: ## list the available targets
 	@echo "$(PROJECT) - Available commands:"
@@ -54,14 +59,18 @@ gate: ## run the push gate (lint-repo, test) and record a passing clean HEAD, wh
 	@"$(DEVKIT)/scripts/gate.sh"
 
 # No `##` here: the language profile's `lint` and `format` rules carry the
-# descriptions and the recipes, which run after these prerequisites.
+# descriptions. format's also carries the recipe, which runs after this
+# prerequisite; lint has none, as its language gates are lint-code.
 lint: lint-repo
 format: format-md
 
-lint-repo: lint-devkitw lint-pins lint-decisions lint-secrets lint-md ## run the repository-wide gates (ONLY does not narrow them)
+lint-repo: lint-devkitw lint-recipes lint-pins lint-decisions lint-secrets lint-md ## run the repository-wide gates (ONLY does not narrow them)
 
 lint-devkitw: ## check that ./devkitw is not older than the pinned devkit's
 	@"$(DEVKIT)/scripts/devkitw.sh"
+
+lint-recipes: ## check that the project replaces no recipe of devkit's targets
+	@"$(DEVKIT)/scripts/recipes.sh"
 
 lint-pins: ## check that workflow actions and container images are pinned
 	@"$(DEVKIT)/scripts/pins.sh"

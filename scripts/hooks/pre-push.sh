@@ -14,10 +14,10 @@
 # as `make gate` does, and the rendered preamble (scripts/hooks.sh) runs it
 # under bash -p without the exported shell functions. It warns, but does not
 # refuse, on the variables and files (BASH_ENV, an ignored .mvn/ file Maven
-# reads or file pytest reads, a POM profile activated by an environment
-# variable or a file and an ignored POM among them) `make gate` will not
-# record under, since those are often set on purpose. That list is duplicated
-# in scripts/gate.sh.
+# reads or a link in its place, an ignored file pytest reads, a POM profile
+# activated by an environment variable or a file and an ignored POM among them)
+# `make gate` will not record under, since those are often set on purpose. That
+# list is duplicated in scripts/gate.sh.
 #
 # git sends the ref lines on one stdin, which an up-to-date push leaves empty.
 # Installed as `pre-push` itself, zero lines therefore means nothing to push.
@@ -151,6 +151,19 @@ clean_filters() {
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
 ignored_mvn() {
     mvn_ignored=$(pathspec_git ls-files --others --ignored --exclude-standard -- .mvn/maven.config .mvn/extensions.xml .mvn/jvm.config 2> /dev/null)
+}
+
+# linked_mvn: sets mvn_linked to those of .mvn and the three files above that are
+# symlinks, wherever they lead: git tracks the link, not what it leads to, so an
+# ignored target or one outside the repository differs per machine in a clean
+# tree, and ignored_mvn's listing does not look through .mvn.
+# Duplicated in scripts/gate.sh.
+linked_mvn() {
+    local path
+    mvn_linked=""
+    for path in .mvn .mvn/maven.config .mvn/extensions.xml .mvn/jvm.config; do
+        [[ ! -L $path ]] || mvn_linked="${mvn_linked:+$mvn_linked, }$path"
+    done
 }
 
 # pytest_skips DIR MODE: pytest does not enter DIR (a path ending in /, or empty
@@ -864,6 +877,9 @@ fi
 # says nothing, the gate runs anyway.
 ignored_mvn || mvn_ignored=""
 [[ -z "$mvn_ignored" ]] || echo "WARNING: git ignores .mvn/ files Maven reads: $(printable "$mvn_ignored") (they can skip tests)."
+# A link at .mvn or at one of those files, as in gate.sh.
+linked_mvn
+[[ -z "$mvn_linked" ]] || echo "WARNING: Maven reads .mvn/ files through a link: $mvn_linked (its target can differ per machine and skip tests)."
 # Files pytest reads that git ignores, as in gate.sh; a failing listing says
 # nothing, the gate runs anyway.
 ignored_pytest || pytest_ignored=""

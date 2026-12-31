@@ -42,7 +42,7 @@ endif
 FRONTEND_DIR := $(strip $(FRONTEND_DIR))
 JAVA_VERSION := $(strip $(JAVA_VERSION))
 
-.PHONY: check check-java install lint format test coverage audit clean kill
+.PHONY: check check-java install lint lint-code format test coverage audit clean kill
 
 check: check-java
 
@@ -52,7 +52,9 @@ check-java: ## Verify checkstyle-project.xml, FRONTEND_DIR, Python >= 3.11, the 
 install: check ## make check, then mvn clean install -DskipTests
 	@"$(DEVKIT)/scripts/java/install.sh"
 
-lint: ## Run lint-repo, then the quality-gate plugins, the frontend pin check and the checks of the class files
+lint: lint-code ## Run lint-repo and lint-code
+
+lint-code: ## Run the quality-gate plugins, the frontend pin check and the checks of the class files
 	@"$(DEVKIT)/scripts/java/lint.sh"
 
 format: ## Run format-md, then format Java sources with spotless

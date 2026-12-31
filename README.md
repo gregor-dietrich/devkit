@@ -129,9 +129,10 @@ checkout, warns when a git hook is missing or stale, notes an unconfigured
 `make check`, fails on a committed `devkitw` older than the pin's); every
 target that runs Maven fails while the root pom does not inherit the parent as
 the contract requires. `make lint` runs the
-[repository gates](docs/contract.md#repository-gates) first, over the
-whole repository, then the language gates. Requirements: git (2.36 or later),
-GNU make, ssh-keygen (OpenSSH 8.1 or later), bash as `/bin/bash`, and python3
+[repository gates](docs/contract.md#repository-gates), over the
+whole repository, then, even when one failed, the language gates.
+Requirements: git (2.36 or later), GNU make,
+ssh-keygen (OpenSSH 8.1 or later), bash as `/bin/bash`, and python3
 (3.11 or later); fetching a devkit release on a cache miss also needs the
 running UID to have a passwd entry, which ssh-keygen requires (a container run
 with an arbitrary `-u` UID needs one added); `make lint` and `make test` in

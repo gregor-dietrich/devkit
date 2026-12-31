@@ -648,6 +648,19 @@ case_pre_push_home_files() { # settings.xml activeProfiles, a directory at exten
   say git push -q origin main # Maven does not read .mvn/wrapper/
   [[ $rc == 0 && $out != *".mvn/"* ]] && logged "$both"
 }
+case_pre_push_linked_mvn() { # a committed link at .mvn or at a .mvn/ file Maven reads warns, and the gate runs
+  local f
+  for f in .mvn/maven.config .mvn/extensions.xml .mvn/jvm.config .mvn; do
+    linked "$work/case/outside.${f#.}" "$f" && install || return 1
+    : >"$HOOK_LOG"
+    say git push -q origin main
+    [[ $rc == 0 && $out == *"WARNING: $link_pre: $f $link_post."* ]] && logged "$both" || return 1
+  done
+  linked ../../local.cfg .mvn/wrapper/x && install || return 1
+  : >"$HOOK_LOG"
+  say git push -q origin main # Maven does not read .mvn/wrapper/
+  [[ $rc == 0 && $out != *".mvn"* ]] && logged "$both"
+}
 case_pre_push_outer_flags() { # a push from inside make -i, or a MAKEFILES .IGNORE:, still fails
   fresh
   install
@@ -1343,6 +1356,39 @@ case_gate_ignored_mvn_during() { # an ignored file that appears during the run
   norecord "git ignores .mvn/ files Maven reads that appeared during the run: .mvn/maven.config (they can skip tests)" \
     DURING='mkdir -p .mvn && echo x >.mvn/maven.config && echo .mvn/maven.config >>.git/info/exclude'
 }
+link_pre="Maven reads .mvn/ files through a link" link_post="(its target can differ per machine and skip tests)"
+linked() { # linked TARGET PATH...: a fresh clone with each PATH committed as a link to TARGET, git ignoring local.cfg and local.mvn/
+  local target=$1 f
+  shift
+  fresh
+  mkdir "$clone/local.mvn" "$work/case/outside.mvn"
+  tee "$clone/local.cfg" "$clone/local.mvn/maven.config" "$work/case/outside.cfg" "$work/case/outside.mvn/maven.config" >/dev/null <<<-DskipTests
+  printf '%s\n' /local.cfg /local.mvn/ >>"$clone/.git/info/exclude"
+  for f; do
+    mkdir -p "$(dirname "$clone/$f")"
+    ln -s "$target" "$clone/$f"
+  done
+  g add -A && g commit -q --no-verify -m link && [[ -z $(g status --porcelain) ]]
+}
+case_gate_linked_mvn() { # a committed link at .mvn or at a .mvn/ file Maven reads
+  local f
+  for f in maven.config extensions.xml jvm.config; do
+    linked ../local.cfg ".mvn/$f" && norecord "$link_pre: .mvn/$f $link_post" || return 1
+    linked "$work/case/outside.cfg" ".mvn/$f" && norecord "$link_pre: .mvn/$f $link_post" || return 1
+  done
+  linked ../local.cfg .mvn/jvm.config .mvn/maven.config && norecord "$link_pre: .mvn/maven.config, .mvn/jvm.config $link_post" || return 1
+  # .mvn itself: git's listing of ignored files does not look through it.
+  linked local.mvn .mvn && norecord "$link_pre: .mvn $link_post" || return 1
+  linked "$work/case/outside.mvn" .mvn && norecord "$link_pre: .mvn $link_post" || return 1
+  # Wherever it leads, a tracked file too; one Maven does not read is recorded.
+  linked ../devkit.toml .mvn/jvm.config && norecord "$link_pre: .mvn/jvm.config $link_post" || return 1
+  linked ../../local.cfg .mvn/wrapper/x && gate && [[ $rc == 0 && $out == "make gate: recorded"* ]]
+}
+case_gate_linked_mvn_during() { # an ignored link at .mvn that appears during the run
+  fresh
+  norecord "$link_pre that appeared during the run: .mvn $link_post" \
+    DURING='echo /.mvn >>.git/info/exclude && ln -s /nowhere .mvn'
+}
 # Committed POM profiles that activate on the environment or on a file.
 pom_pre="the project's POMs depend on ambient state:" pom_post="(they can skip tests)"
 fx() { # fx PATH: an <activation> on a file that exists
@@ -1670,7 +1716,8 @@ case_gate_pom_text() { # processing instructions and .mvn/maven.config
   done
   pomproj pom.xml '<project/>' maven.cfg '-f alt/pom.xml' # a link to a regular file is read, as Maven reads it
   mkdir "$clone/.mvn" && ln -s ../maven.cfg "$clone/.mvn/maven.config" && g add -A && g commit -q --no-verify -m link || return 1
-  nr ".mvn/maven.config names the POM to build" || return 1
+  : >"$HOOK_LOG"
+  norecord "$link_pre: .mvn/maven.config $link_post; $pom_pre .mvn/maven.config names the POM to build $pom_post" || return 1
   pomproj pom.xml '<project/>' .mvn/maven.config '-fae'
   yesrec
 }
@@ -2348,7 +2395,7 @@ case_notice_inert_parity() { # the stale-base notice's inert is pin-notice.sh's,
   [[ -n $a && $(grep -c '^inert() {$' <<<"$a") == 1 && $(grep -c '^inert() {$' <<<"$b") == 1 && $a == "$b" ]]
 }
 case_jvm_screen_parity() { # the hook stays self-contained, so the three copies (gate.sh, the hook, mvn_checked.sh's regexes) must not drift
-  local strip names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan) a b alt line f
+  local strip names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan linked_mvn) a b alt line f
   alt=$(IFS='|' && echo "${names[*]}")
   local extract="/^(file_re|exit_re|jvm_re|help_re|dq)=/p;/^($alt)\\(\\)/,/^}/p"
   a=$(sed -En "$extract" "$root/scripts/gate.sh")
@@ -3021,7 +3068,7 @@ t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
-t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's and its variable lists are gate.sh's, and forced_args.sh's, the parent POM's and get_maven.sh's copies of them match" case_jvm_screen_parity
+t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, linked_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's and its variable lists are gate.sh's, and forced_args.sh's, the parent POM's and get_maven.sh's copies of them match" case_jvm_screen_parity
 t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
 t "make tag, make branch and make release hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate imports no exported shell function and sources no BASH_ENV in its own shell, so none hides an untracked file, and no stage sees an exported one; it records nothing under BASH_ENV, readonly function or not" case_gate_functions
@@ -3035,6 +3082,7 @@ t "pre-push and pre-commit run without an exported function or BASH_ENV in their
 t "make hooks renders complete hooks and make check-hooks compares them with an exported sed, and an exported set does not end make hooks" case_hooks_script_functions
 t "pre-push warns on variables, BASH_ENV, JVM options, a mavenrc, a settings.xml with properties, ~/.m2/extensions.xml and ignored .mvn/ files that can skip or deselect tests, and still gates" case_pre_push_environment
 t "pre-push warns on a settings.xml activeProfile it does not define and on ignored .mvn/ files, not on a directory at ~/.m2/extensions.xml" case_pre_push_home_files
+t "pre-push warns on a link at .mvn or at a .mvn/ file Maven reads, not on one under .mvn/wrapper/, and still gates" case_pre_push_linked_mvn
 t "pre-push warns on POM profiles activated by an environment variable or an untracked file, in modules and parents too, a module named with a \\ too, a relativePath with a \\ and a trailing separator too, and still gates" case_pre_push_poms
 t "pre-push warns on ignored files pytest reads, not on a venv's or a nested repository's, and still gates" case_pre_push_ignored_pytest
 t "pre-push shows a C1 byte in an ignored pytest file name or an ignored .mvn/ file name as ?, in C and UTF-8 locales" case_pre_push_inert
@@ -3091,6 +3139,8 @@ t "make gate records nothing under MAVEN_ARGS, MAVEN_BASEDIR, PYTEST_ADDOPTS, PY
 t "make gate records nothing for a settings.xml activeProfile it does not define, but does for a directory at ~/.m2/extensions.xml" case_gate_home_files
 t "make gate records nothing while git ignores a .mvn/ file Maven reads, but does under .mvn/wrapper/ and for a committed one" case_gate_ignored_mvn
 t "make gate records nothing for an ignored .mvn/ file that appeared during the run" case_gate_ignored_mvn_during
+t "make gate records nothing with a link at .mvn or at a .mvn/ file Maven reads, wherever it leads, but does with one under .mvn/wrapper/" case_gate_linked_mvn
+t "make gate records nothing for a link at .mvn that appeared during the run" case_gate_linked_mvn_during
 t "make gate records nothing while git ignores a file pytest reads, but does for a venv's conftest.py, a nested repository, a committed file and a project with no tracked root pyproject.toml" case_gate_ignored_pytest
 t "make gate counts a conftest.py above a project directory, fails closed on a project directory name with a newline and on a failing listing, and drops __pycache__, a quoted path in a venv and directory-pattern venvs" case_gate_ignored_pytest_screen
 t "make gate counts an ignored venv marker beside tracked files and test modules, and a project under BASHOPTS=nocasematch, and drops a skipped directory's or an untracked environment's" case_gate_ignored_pytest_files
