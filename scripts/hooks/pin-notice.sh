@@ -5,9 +5,9 @@
 # and runs it with the hook's name prepended to git's arguments.
 #
 # It runs on a mere checkout, so it executes nothing the work tree supplies:
-# devkit.toml is read as data, with the sed program devkitw's reader runs but
-# under LC_ALL=C (devkitw runs it in the caller's locale), so a byte invalid
-# there cannot blank a value; and only when it is a regular file, not a
+# devkit.toml is read as data, with the sed program devkitw's reader runs,
+# under LC_ALL=C as there, so a byte invalid in the caller's locale cannot
+# blank a value; and only when it is a regular file, not a
 # symlink. `make check` (devkitw) does the relinking.
 # It must never exit non-zero: post-checkout's status becomes the checkout's.
 

@@ -7,6 +7,8 @@ set -euo pipefail
 inherited_pwd=${PWD:-}
 # An empty PROJECT_ROOT would match every process below.
 cd "${PROJECT_ROOT:?}"
+# shellcheck source=SCRIPTDIR/../lib/inert.sh
+. "$DEVKIT/scripts/lib/inert.sh"
 
 # The project's directory as PROJECT_ROOT, physically and as the inherited PWD: each that is
 # absolute and names this directory (a relative one would match any argument naming that path).
@@ -125,17 +127,46 @@ else
     echo "No Quarkus/Maven processes of this project found."
 fi
 
-# The project's own compose services only: `docker compose down` finds the compose file and the
-# compose project name in this directory, and leaves every other container alone.
-# The file check keeps compose from walking up to a parent directory's compose file.
+# The project's own compose services only. The file check keeps compose from walking up to a parent
+# directory's compose file. Compose names a project after its directory unless told otherwise, so
+# another checkout may have the same one, and down would remove its containers too: each container's
+# label says which directory it was started from (-ef: by the path compose came by, a symlink
+# included). docker inspect reads it, as Compose 2.20's ps takes no template. Accepted: a
+# COMPOSE_FILE whose first file is in another directory counts as another checkout.
 if [[ ! -e compose.yaml && ! -e compose.yml && ! -e docker-compose.yaml && ! -e docker-compose.yml ]]; then
     echo "No compose file; no containers to stop."
 elif command -v docker &> /dev/null && docker info &> /dev/null; then
-    echo "Running docker compose down..."
-    docker compose down --remove-orphans || {
-        echo "ERROR: docker compose down failed." >&2
+    own=false others=
+    # shellcheck disable=SC2086 # one argument per id
+    if ! ids=$(docker compose ps -a -q) || ! dirs=$([[ -z $ids ]] ||
+        docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' $ids | LC_ALL=C sort -u); then
+        echo "ERROR: cannot list this compose project's containers, so docker compose down was not run." >&2
         failed=true
-    }
+    else
+        while IFS= read -r dir; do
+            if [[ -z $ids || $dir -ef . ]]; then
+                own=true # or no container at all, where down may still remove a network
+            else
+                [[ -z $dir || -d $dir ]] || dir+=" (no such directory here)"
+                others+="  ${dir:-an unknown directory (a container without the label)}"$'\n'
+            fi
+        done <<< "$dirs"
+        if [[ -z $others ]]; then
+            echo "Running docker compose down..."
+            docker compose down --remove-orphans || {
+                echo "ERROR: docker compose down failed." >&2
+                failed=true
+            }
+        else
+            echo "Skipping docker compose down: it would also remove this compose project's containers started from"
+            printf '%s' "$others" | inert_lines
+            echo "Run docker compose down there, or docker compose down --remove-orphans here to remove them all."
+            if [[ $own == true ]]; then
+                echo "ERROR: this checkout's own containers were not removed." >&2
+                failed=true
+            fi
+        fi
+    fi
 else
     echo "Docker is not installed or not running. Skipping docker compose down."
 fi

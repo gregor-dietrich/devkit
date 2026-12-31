@@ -5,6 +5,8 @@ set -euo pipefail
 echo "Starting untagging operation..."
 
 cd "$PROJECT_ROOT"
+# Inherited, as in a git hook, these make git act on another repository (why only these: scripts/java/clean.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 git fetch origin
 

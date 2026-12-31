@@ -44,7 +44,7 @@ mkdir "$work/asset"
 printf '%s\n' '#!/bin/sh' \
   'echo "gitleaks$(printf " [%s]" "$@") config=${GITLEAKS_CONFIG-unset} toml=${GITLEAKS_CONFIG_TOML-unset}" >>"$LOG"' \
   'cfg() { for k; do printf " %s" "$(git config --get "$k" || echo unset)"; done; }' \
-  'echo "gitcfg$(cfg log.showRoot color.ui color.diff diff.noprefix core.quotePath format.pretty log.date log.abbrevCommit diff.renames user.name)" >>"$LOG"' \
+  'echo "gitcfg$(cfg log.showRoot color.ui color.diff diff.noprefix core.quotePath format.pretty log.date log.abbrevCommit diff.renames core.useReplaceRefs user.name)" >>"$LOG"' \
   'echo "repo $(git rev-parse --absolute-git-dir --show-toplevel; git ls-files)" | tr "\n" " " >>"$LOG"; echo >>"$LOG"' \
   'echo "status ${DEVKIT_GIT_STATUS-unset}" >>"$LOG"' \
   'echo "locale ${LC_ALL-unset}" >>"$LOG"' \
@@ -230,14 +230,14 @@ case_git_config() { # the overrides beat the repository's config and an outer gi
   local kv
   project "$work/cfg"
   for kv in log.showRoot=false color.ui=always color.diff=always diff.noprefix=true core.quotePath=false \
-    format.pretty=oneline log.date=relative log.abbrevCommit=true diff.renames=false; do
+    format.pretty=oneline log.date=relative log.abbrevCommit=true diff.renames=false core.useReplaceRefs=true; do
     git -C "$work/cfg" config "${kv%%=*}" "${kv#*=}"
   done
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=caller run "$work/cfg"
-  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true caller$' "$LOG") == 3 ]] || return 1
+  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true false caller$' "$LOG") == 3 ]] || return 1
   GIT_CONFIG_PARAMETERS="'log.showRoot'='false' 'color.ui'='always'" \
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=caller run "$work/cfg"
-  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true caller$' "$LOG") == 3 ]]
+  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true false caller$' "$LOG") == 3 ]]
 }
 case_git_pointers() {
   local pointer

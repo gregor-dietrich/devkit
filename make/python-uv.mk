@@ -58,5 +58,5 @@ test: ## Check that .venv matches uv.lock, then run each package's pytest suite 
 audit: ## Check that .venv matches uv.lock and uv.lock's certifi meets devkit's minimum, then run pip-audit on the runtime dependencies uv.lock pins (needs the network)
 	@"$(DEVKIT)/scripts/python/audit.sh"
 
-clean: ## Remove Python caches, build output and coverage data
+clean: ## Remove Python caches, coverage data, and build output that git ignores
 	@"$(DEVKIT)/scripts/python/clean.sh"

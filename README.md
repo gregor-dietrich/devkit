@@ -95,7 +95,9 @@ written against it. In short, a project:
    in `[[python.anchored-match.excluded]]` entries; and, optionally, the image
    namespaces it publishes itself in `[pins] first-party` and further YAML
    files `lint-pins` reads as workflows in `[pins] extra`;
-3. adds `/.devkit` to `.gitignore` (a uv project also `/.venv`; a Maven
+3. adds `/.devkit` to `.gitignore` (a uv project also `/.venv` and the
+   build output `make clean` is to remove: `*.egg-info/` and `/dist/`, or
+   `/<member>/dist/` for a workspace member that builds in place; a Maven
    project also the directories `make clean` is to remove: `/logs/` (in a
    multi-module project `/<module>/logs/`), `node_modules/` and
    `**/src/main/frontend/generated/`, and, when it keeps its NVD key in

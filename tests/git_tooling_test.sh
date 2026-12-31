@@ -14,7 +14,8 @@
 # detached HEAD) by its commit; one naming more than one ref (git's ambiguity
 # text shown), a non-commit or nothing is refused before any branch changes.
 # rebase rebases locally and leaves the remote alone. The git lines they repeat
-# have control and C1 bytes replaced.
+# have control and C1 bytes replaced. Both act on the project under another
+# repository's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
 # Per case, a fresh bare origin and a clone of it; git reads no user or system
 # config, ignore or attributes file, and not the caller's template directory,
 # and runs no automatic gc or maintenance. Prints PASS/FAIL per case.
@@ -563,6 +564,42 @@ case_rebase_local() { # rebase rewrites the local branch only
     [[ $(g rev-parse feature^) == "$(g rev-parse origin/main)" ]]
 }
 
+elsewhere() { # elsewhere SCRIPT ANSWER...: run it with git's variables naming another repository, on a branch behind its own main, which stays as it was, as does its origin
+  local other=$work/other before
+  rm -rf "$other" "$other.git"
+  git clone -q --bare "$origin" "$other.git"
+  git clone -q "$other.git" "$other"
+  git -C "$other" checkout -q -b feature
+  git -C "$other" commit -q --allow-empty -m theirs
+  git -C "$other" checkout -q main
+  git -C "$other" commit -q --allow-empty -m "their main"
+  git -C "$other" push -q origin main
+  git -C "$other" checkout -q feature
+  echo theirs >"$other/staged" && git -C "$other" add staged # its index differs from the project's
+  before=$(git -C "$other" for-each-ref; git -C "$other.git" for-each-ref; git -C "$other" symbolic-ref HEAD)
+  export GIT_DIR=$other/.git GIT_WORK_TREE=$other GIT_INDEX_FILE=$other/.git/index
+  run "$@"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  [[ $(git -C "$other" for-each-ref; git -C "$other.git" for-each-ref; git -C "$other" symbolic-ref HEAD) == "$before" ]]
+}
+case_branch_elsewhere() {
+  fresh
+  g branch topic # an existing one, so that branch.sh asks git status, which reads the index
+  elsewhere branch.sh topic origin/main &&
+    [[ $rc == 0 && $(g rev-parse --abbrev-ref HEAD) == topic && $(remote_ref topic) == "$(g rev-parse origin/main)" ]]
+}
+case_rebase_elsewhere() {
+  fresh
+  g checkout -q -b feature
+  commit_on file feature
+  g checkout -q main
+  commit_on shared main
+  g push -q origin main
+  g checkout -q feature
+  elsewhere rebase.sh origin/main &&
+    [[ $rc == 0 && $(g rev-parse feature^) == "$(g rev-parse origin/main)" ]]
+}
+
 unreadable_dir() { # unreadable_dir DIR: the directory chmod 000 for one branch.sh run, readable again before the caller asserts
   chmod 000 "$clone/$1"
   run branch.sh feature origin/main
@@ -633,6 +670,8 @@ t "branch repeats git's warning about a source with a C1 byte in its name, repla
 t "rebase repeats git's warning about a target with a C1 byte in its name, replaced" case_rebase_c1_name
 t "rebase refuses a nonexistent target" case_rebase_missing
 t "rebase rebases locally and does not push" case_rebase_local
+t "branch under another repository's GIT_DIR acts on the project" case_branch_elsewhere
+t "rebase under another repository's GIT_DIR acts on the project" case_rebase_elsewhere
 if [[ $(id -u) != 0 ]]; then # root reads a directory whatever its mode
   t "branch refuses a tracked directory git status cannot read" case_branch_unreadable_tracked_dir
   t "branch replaces an ESC and a C1 byte in the lines repeated, keeping the line end between them" case_branch_inert_lines

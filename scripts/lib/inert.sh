@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Sourced by tag.sh, branch.sh, release.sh and rebase.sh (rebase.sh for lib/resolve_rev.sh): filter
-# the git output they repeat on stderr.
+# the git output they repeat on stderr. Also by java/kill.sh and clean_output.sh, for directory names.
 
 # inert_lines: stdin with each ASCII control character except the line end replaced by ?, and each
 # byte 0x80-0x9F with the UTF-8 character it is part of (outside valid UTF-8, non-ASCII bytes next

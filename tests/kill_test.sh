@@ -8,10 +8,14 @@
 # run from outside every project, naming the project in a -D argument) is
 # told apart the same way, and a failing pgrep or a ps that cannot read a
 # process fails the run, signalling nothing and still running the compose
-# step. Prints PASS/FAIL per process.
+# step. Then the compose step, over a stub docker: down runs unless a container
+# was started from another directory, which is named, and this checkout's own
+# then fail the run. Prints PASS/FAIL per process and case.
 set -euo pipefail
 
-kill_sh=$(cd "$(dirname "$0")/.." && pwd)/scripts/java/kill.sh
+DEVKIT=$(cd "$(dirname "$0")/.." && pwd)
+export DEVKIT
+kill_sh=$DEVKIT/scripts/java/kill.sh
 work=$(mktemp -d)
 pids=()
 trap 'kill "${pids[@]}" 2> /dev/null || :; rm -rf "$work"' EXIT
@@ -256,5 +260,55 @@ flaky_run "${labels[-1]}" 1 "Stopping"
 standin "a pgrep failing in the SIGKILL wait loop fails the run after the SIGKILL" \
   'trap "" TERM; while :; do sleep 1; done' "-Dmaven.multiModuleProjectDirectory=$work/proj" "$work/proj/target/classes" org.codehaus.plexus.classworlds.launcher.Launcher
 flaky_run "${labels[-1]}" 2 "Force killing"
+
+# compose LABEL EXIT DOWN WANT DIR...: kill.sh with a compose file and no process of the project, over a docker with a
+# container started from each DIR (none: one without the label; ps or inspect alone: that command fails). It exits EXIT,
+# says WANT and runs down only where DOWN is yes.
+mkdir "$work/docker"
+printf '#!/bin/sh\nexit 1\n' > "$work/docker/pgrep"
+cat > "$work/docker/docker" << STUB
+#!/bin/sh
+dirs=\$(cat "$work/dirs")
+case "\$*" in
+info) ;;
+"compose ps -a -q") [ "\$dirs" != ps ] || exit 1; [ -z "\$dirs" ] || seq "\$(wc -l < "$work/dirs")" ;;
+"inspect --format {{index .Config.Labels \"com.docker.compose.project.working_dir\"}} 1"*)
+  [ "\$dirs" != inspect ] || exit 1; sed 's/^none\$//' "$work/dirs" ;;
+"compose down"*) echo "\$(pwd -P) \$*" >> "$work/downs" ;;
+*) echo "unexpected: docker \$*"; exit 2 ;;
+esac
+STUB
+chmod +x "$work/docker/pgrep" "$work/docker/docker"
+compose() {
+  local label=$1 exit=$2 down=$3 want=$4 rc=0
+  shift 4
+  : > "$work/downs"
+  : > "$work/dirs"
+  [[ $# == 0 ]] || printf '%s\n' "$@" > "$work/dirs"
+  touch "$work/proj/compose.yaml"
+  PATH=$work/docker:$PATH PROJECT_ROOT=$work/proj "$kill_sh" > "$work/kill.log" 2>&1 || rc=$?
+  rm "$work/proj/compose.yaml"
+  if [[ $rc == "$exit" && $(< "$work/kill.log") == *"$want"* ]] &&
+    [[ $(< "$work/downs") == "$([[ $down == no ]] || echo "$proj_phys compose down --remove-orphans")" ]]; then
+    echo "PASS $label"
+  else
+    echo "FAIL $label (exit $rc, down: $(< "$work/downs"))"
+    cat "$work/kill.log"
+    fails=$((fails + 1))
+  fi
+}
+by_hand=$'\nRun docker compose down there, or docker compose down --remove-orphans here to remove them all.'
+compose "without a container, down runs" 0 yes "Running docker compose down..."
+compose "containers started here, also by a symlink's path: down runs" 0 yes "Running docker compose down..." "$work/proj" "$work/link"
+compose "containers of another checkout alone: no down, the directory named" 0 no "started from"$'\n'"  $work/other$by_hand" "$work/other" "$work/other"
+compose "a directory that is gone is said to be" 0 no "  $work/none (no such directory here)$by_hand" "$work/none"
+compose "this checkout's containers beside another's: no down, and the run fails" 1 no \
+  "  $work/other$by_hand"$'\n'"ERROR: this checkout's own containers were not removed." "$work/other" "$work/proj"
+compose "a container without the label: no down" 0 no "  an unknown directory (a container without the label)$by_hand" none
+compose "a control character in a directory is replaced" 0 no "  $work/e?c (no such directory here)$by_hand" "$work/e"$'\033c'
+compose "the same before another checkout's: no failure" 0 no "  $work/other$by_hand" none "$work/other"
+for command in ps inspect; do
+  compose "a docker $command that fails: no down, and the run fails" 1 no "ERROR: cannot list this compose project's containers" "$command"
+done
 
 [[ $fails == 0 ]]

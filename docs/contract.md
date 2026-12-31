@@ -22,7 +22,7 @@ devkit is written against this page; change it here first.
 | `pyproject.toml` | uv: the package, or a virtual workspace root (no `[project]` table) whose members are the packages; its `dev` dependency group lists ruff, pytest, pytest-cov, vulture, pip-audit and uv, and `[tool.vulture]` sets `paths` (see uv projects) |
 | `.python-version` | uv: the CPython version, `major.minor` or `major.minor.patch`, 3.11 or later |
 | `uv.lock` | uv: committed; `make install` syncs `.venv` from it and never rewrites it |
-| `.gitignore` entry `/.devkit` | The link `devkitw` creates; a uv project also ignores `/.venv`, and a Maven project that keeps its NVD key in `.env.build` ignores that file (see Scripts); `make clean` removes a Maven project's `logs`, `node_modules` and `src/main/frontend/generated` only when git ignores these directories (see Scripts) |
+| `.gitignore` entry `/.devkit` | The link `devkitw` creates; a uv project also ignores `/.venv`, and a Maven project that keeps its NVD key in `.env.build` ignores that file (see Scripts); `make clean` removes a Maven project's `logs`, `node_modules` and `src/main/frontend/generated`, and a uv project's `dist` and `*.egg-info`, only when git ignores these directories (see Scripts and uv projects) |
 | `docs/decisions.md` | Optional: the project's decisions log, whose entry format `lint-decisions` checks (see Repository gates) |
 | `.gitleaks.toml` | Optional: the project's gitleaks configuration, read by `lint-secrets` (see Repository gates) |
 | `.gitleaksignore` | Optional: the fingerprints of gitleaks findings the project has triaged, read by `lint-secrets` |
@@ -130,33 +130,34 @@ include .devkit/make/java-maven.mk
   per release, whenever the file changes, and `lint-devkitw` fails while a
   project's copy is older than the pinned commit's.
 - It fails closed, with one line naming the cause, on: missing or malformed
-  `devkit.toml`, a `version` that is not a release tag's form (`X.Y.Z`,
-  optionally prefixed `v` and followed by `rcN` or `-rcN`, without leading
-  zeros), fetched commit ≠ `commit`, a `commit` that is not an
+  `devkit.toml`, a `url` or `mirror` with a character outside printable ASCII
+  (messages name both, and an escape in one must not reach a terminal or a CI
+  log; the line does not show the value), a `version` that is not a release
+  tag's form (`X.Y.Z`, optionally prefixed `v` and followed by `rcN` or `-rcN`,
+  without leading zeros), fetched commit ≠ `commit`, a `commit` that is not an
   ancestor of the same remote's `main`, a tag that is not an annotated tag
   of `commit`, named `version` and signed by devkit's release key, a cache
   hit whose recorded version ≠ `version`, a reachable `url` that serves no
   tag `version` or no `main` (it does not fall back to the mirror then), a
   reachable `url` that serves both but whose fetch fails ("fetch from … failed",
   no mirror fallback either), every remote unreachable or without them, no
-  `ssh-keygen` of OpenSSH 8.1 or later, and a `.devkit` that exists and is not
-  a symlink. It never falls back to another version. A fetch failure's line
-  carries git's own message for it: at most the last 2000 bytes of what git
-  wrote to stderr, on that one line, each run of ASCII control characters
-  (line ends included) and spaces becoming one space, each byte 0x80-0x9F (a
-  C1 control to an 8-bit terminal) replaced too, along with the rest of the
-  UTF-8 character it is part of (U+0080-U+009F, but also printable ones such
-  as `€`, `ß` or a curly quote; outside valid UTF-8, non-ASCII bytes next to
-  it may go too), trimmed, and `git fetch exited N` when nothing is left. A
-  fetch that GNU's or uutils' `timeout` stopped (below) reads
-  `timed out after 300 seconds` first, in place of `git fetch exited 124`;
-  one that busybox's stopped carries the shell's own note (such as
-  `Terminated`) after what git wrote.
-  When every remote tried failed, the line names each with its own
-  message, separated by semicolons. A fetched tag that is not a tag of a
-  commit is named as such, with its remote. Where `ssh-keygen` fails for
-  another reason than a bad signature, the line is "ssh-keygen failed verifying
-  tag …" with its first message.
+  `ssh-keygen` of OpenSSH 8.1 or later, a `.devkit` that exists and is not
+  a symlink, and a `.devkit` link it cannot create or replace. It never falls
+  back to another version. A fetch failure's line carries git's own message for
+  it: at most the last 2000 bytes of what git wrote to stderr, on that one line,
+  each run of ASCII control characters (line ends included) and spaces becoming
+  one space, each byte 0x80-0x9F (a C1 control to an 8-bit terminal) replaced
+  too, along with the rest of the UTF-8 character it is part of (U+0080-U+009F,
+  but also printable ones such as `€`, `ß` or a curly quote; outside valid
+  UTF-8, non-ASCII bytes next to it may go too), trimmed, and `git fetch exited
+  N` when nothing is left. A fetch that GNU's or uutils' `timeout` stopped
+  (below) reads `timed out after 300 seconds` first, in place of `git fetch
+  exited 124`; one that busybox's stopped carries the shell's own note (such as
+  `Terminated`) after what git wrote. When every remote tried failed, the line
+  names each with its own message, separated by semicolons. A fetched tag that
+  is not a tag of a commit is named as such, with its remote. Where `ssh-keygen`
+  fails for another reason than a bad signature, the line is "ssh-keygen failed
+  verifying tag …" with its first message.
 - A cache miss verifies the tag with `ssh-keygen -Y verify` (principal
   `devkit-release`, namespace `git`) against the allowed-signers line
   `devkitw` carries. It reads no git signing configuration and needs no gpg.
@@ -331,8 +332,9 @@ include .devkit/make/python-uv.mk
   that check on purpose: the assume-unchanged and skip-worktree screen and the
   clean-filter and `ident` screen and the throwaway-index read (the tag binds
   committed objects, the tip of origin's default branch, so an edit they would
-  find is not in it), and the unset of git's local environment variables (the
-  status and the tag run in the same environment, and no fetch sets them). First
+  find is not in it), and the unset of all of git's local environment variables
+  (the status and the tag run in the same environment, and no fetch sets them;
+  three are dropped, see [Repository gates](#repository-gates)). First
   of all, before touching the network, it refuses a git older than 2.36 or whose
   version it cannot read. Once tagged, it refuses a tag without a signature
   block (a signer that exited 0 without signing; the block is checked for, not
@@ -380,16 +382,16 @@ include .devkit/make/python-uv.mk
   content is no change to git, so it passes the check, and, measured with git
   2.47.3, where the source differs in that file `git reset --keep` overwrites
   it, as a plain `git checkout` would; an accepted limit. It also leaves out the
-  unset of git's local environment variables: the status, the checkout and the
-  reset run in the same environment. It then pushes the target by its full ref,
-  with `--force-with-lease` when origin has a branch of exactly that name (the
-  names `git ls-remote` returns are compared whole), and refuses the push
-  ("nothing pushed") when `git ls-remote` fails, after the local checkout or
-  reset has happened; a local tag of the target's name changes neither the reset
-  nor the push.
-  `rebase` fetches, prompts for a target (default `refs/remotes/origin/main`,
-  offered as `origin/main`), resolves it as `branch` resolves its source,
-  rebases the current branch onto it, and pushes nothing.
+  unset of all of git's local environment variables (three are dropped, see
+  [Repository gates](#repository-gates)): the status, the checkout and the
+  reset run in the same environment. It then pushes the target by its
+  full ref, with `--force-with-lease` when origin has a branch of exactly that
+  name (the names `git ls-remote` returns are compared whole), and refuses the
+  push ("nothing pushed") when `git ls-remote` fails, after the local checkout
+  or reset has happened; a local tag of the target's name changes neither the
+  reset nor the push. `rebase` fetches, prompts for a target (default
+  `refs/remotes/origin/main`, offered as `origin/main`), resolves it as `branch`
+  resolves its source, rebases the current branch onto it, and pushes nothing.
 - `check`, `lint` and `format` are composed by prerequisites, never by two
   recipes: `common.mk` declares `check: check-devkit check-hooks`,
   `lint: lint-repo` and `format: format-md`; the language file adds
@@ -539,6 +541,18 @@ include .devkit/make/python-uv.mk
   never removes `package.json`, `package-lock.json`, `pnpm-lock.yaml` or
   `pnpm-workspace.yaml`; what a clean goal bound in the project's own POM
   removes is the project's.
+- A Maven project's `make kill` stops the project's own Quarkus and Maven JVMs,
+  then, where the root holds a compose file and docker runs, runs
+  `docker compose down --remove-orphans`. Compose names a project after its
+  directory unless told otherwise, so another checkout can share the name, and
+  `down` would remove its containers too. When a container of the compose
+  project, running or not, was started from another directory (its
+  `com.docker.compose.project.working_dir` label), `make kill` therefore skips
+  `down`, names that directory and the command that removes them all, and fails
+  when the compose project has containers of this checkout too. A container
+  without the label counts as another directory's. When it cannot list the
+  containers, it skips `down` and fails. Accepted: a `COMPOSE_FILE` whose first
+  file is in another directory counts as another checkout.
 - A Maven project's `make coverage` runs `mvn verify` on the selection with
   the integration tests on, under `--fail-at-end`, and fails, naming the
   classes, even when Maven passes, on a failing or erroring test that a
@@ -798,11 +812,10 @@ changes instead.
 
 Every target that asks git about the project does so without an inherited
 `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` (`lint-secrets` keeps one index,
-see below), except `make branch`, `rebase`, `tag` and `untag`, which keep all
-three, and a Maven project's `make audit`, which drops the index alone. git can
-set them for its hooks, and in a hook of another repository they would make it
-answer for that one. A checkout git finds only through them therefore counts as
-none, or as part of a repository it lies in.
+see below), except a Maven project's `make audit`, which drops the index alone.
+git can set them for its hooks, and in a hook of another repository they would
+make it answer for that one, or change it. A checkout git finds only through
+them therefore counts as none, or as part of a repository it lies in.
 
 - `lint-devkitw` passes when the project's `devkitw` is byte-identical to
   `$DEVKIT/devkitw`, or its `# devkitw revision` line names a greater
@@ -961,17 +974,19 @@ none, or as part of a repository it lies in.
   - `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML` are ignored. git runs with
     `log.showRoot=true`, `color.ui=never`, `color.diff=never`,
     `diff.noprefix=false`, `core.quotePath=true`, `format.pretty=medium`,
-    `log.date=default`, `log.abbrevCommit=false` and `diff.renames=true` over
-    the user's and the repository's configuration, which could otherwise hide
-    the root commit or every line from gitleaks, or change the fingerprints
-    `.gitleaksignore` is matched against; git before 2.31 ignores these
-    overrides, which matters only before the first commit. Settings given with
-    `git -c`, which an alias hands down, are dropped, a `safe.directory` among
-    them: set that in the global or system configuration, whose other settings
-    apply, as the repository's do. A `GIT_INDEX_FILE` is kept only where it
-    names a file directly in the git directory of `$PROJECT_ROOT`: the index
-    `git commit -a` or `git commit <path>` hands a project's own hook is read;
-    devkit's `pre-commit` drops it.
+    `log.date=default`, `log.abbrevCommit=false`, `diff.renames=true` and
+    `core.useReplaceRefs=false` over the user's and the repository's
+    configuration, which could otherwise hide the root commit or every line from
+    gitleaks, or change the fingerprints `.gitleaksignore` is matched against.
+    The last one keeps git from showing what `git replace` put in place of a
+    commit that a push still sends. git before 2.31 ignores these overrides,
+    which matters only before the first commit. Settings given with `git -c`,
+    which an alias hands down, are dropped, a `safe.directory` among them: set
+    that in the global or system configuration, whose other settings apply, as
+    the repository's do. A `GIT_INDEX_FILE` is kept only where it names a file
+    directly in the git directory of `$PROJECT_ROOT`: the index `git commit -a`
+    or `git commit <path>` hands a project's own hook is read; devkit's
+    `pre-commit` drops it.
   - While git lists a file as unmerged, the gate fails and names it: gitleaks
     finds nothing in what `git diff` prints of a file both sides changed, and
     git prints nothing of one this side deleted. devkit's `pre-commit`
@@ -1001,10 +1016,12 @@ none, or as part of a repository it lies in.
     a change to a file git treats as binary, or one a textconv driver
     rewrites, is scanned only once committed; gitleaks may still skip content
     it detects as binary (a NUL byte alone does not make it); untracked files
-    are not scanned until they are staged; an octopus merge's (three or more
-    parents) own lines are not read, as git skips it with a warning on stdout
-    that the gate does not see; commit messages are not scanned, only the
-    changes (#187).
+    are not scanned until they are staged; an unstaged edit to a file marked
+    assume-unchanged or skip-worktree is not read, as `git diff` does not show
+    it (not a failure, since a sparse checkout marks files so on purpose); an
+    octopus merge's (three or more parents) own lines are not read, as git skips
+    it with a warning on stdout that the gate does not see; commit messages are
+    not scanned, only the changes (#187).
   - A finding is either a secret, which is removed and rotated, or a false
     positive. History keeps a committed secret: once it is rotated, or for a
     false positive, copy the finding's `Fingerprint` from the gate's output into
@@ -3648,9 +3665,14 @@ run the tools from `.venv`.
   run lists each accepted finding with its fix versions and reason, so a
   fix does not go unseen.
 - `make clean` removes `__pycache__`, `.pytest_cache`, `.ruff_cache`,
-  `*.egg-info`, `dist`, `.coverage` and `.coverage.*` below the project
-  root, skipping the root's `.git` and `.devkit`, every `.venv` and
-  `node_modules`, and any directory holding a `.git` (a nested checkout).
+  `.coverage` and `.coverage.*` below the project root, skipping the root's
+  `.git` and `.devkit`, every `.venv` and `node_modules`, and any directory
+  holding a `.git` (a nested checkout). It also removes each `dist` and
+  `*.egg-info` directory there, but only when git ignores the directory, not
+  just the files in it, and tracks nothing in it. Otherwise, and always outside
+  a git work tree, it leaves the directory in place, the caches in it included,
+  and says so in one line: it may hold more than build output. A directory it
+  removes goes whole, with any checkout nested inside it.
 - `ONLY` narrows `format`, the test sessions, and the ruff passes of `lint` and
   `test`; `install`, `check`, `audit` and `clean` act on the whole project.
 - The anchored-match gate, which runs after vulture, fails on a regex

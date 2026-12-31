@@ -338,7 +338,7 @@
 #          devkit.spotbugs.filters and devkit.pmd.ruleset set from the
 #          command line to fail make lint at validate, naming them,
 #          an image digest, Markdown, a secret
-#          committed, staged or unstaged, behind a -diff attribute, in a
+#          committed, staged or unstaged, behind a replace ref, behind a -diff attribute, in a
 #          conflict resolution, a change a clean merge adds or behind a
 #          textconv driver, a missing git object, a git killed or failing
 #          silently inside the history scan, a devkitw without its
@@ -6007,6 +6007,16 @@ secret_negatives() { # each scan of the real gitleaks reads what it should
   check "java-monolith: a committed secret fails make lint, found in history" \
     make_says fail "$proj" lint "leaks found: 1" \
     "Fingerprint: $(git -C "$proj" rev-parse HEAD):Makefile:github-pat:"
+  # Scrubbed, but only locally: a push would send the replaced commit.
+  proj=$work/negative-secret-replaced
+  edited "$proj" Makefile "$append"
+  git -C "$proj" commit -q -am leak
+  sha=$(git -C "$proj" rev-parse HEAD)
+  git -C "$proj" checkout -q HEAD^ -- Makefile
+  git -C "$proj" commit -q -m scrub
+  git -C "$proj" replace "$sha" "$(git -C "$proj" commit-tree -p "$sha^" -m clean "$sha^^{tree}")"
+  check "java-monolith: a committed secret behind a replace ref fails make lint, found in history" \
+    make_says fail "$proj" lint "leaks found: 1" "Fingerprint: $sha:Makefile:github-pat:"
   proj=$work/negative-secret-staged
   edited "$proj" Makefile "$append"
   git -C "$proj" add Makefile
@@ -9198,7 +9208,7 @@ java_map() {
 -	README.md docs/gating-devkit.md docs/releasing.md docs/upgrade/* AGENTS.md CLAUDE.md GEMINI.md LICENSE Makefile devkit.toml renovate.json ruff.toml pyrightconfig.json .gitea/* .markdownlintignore .git-blame-ignore-revs
 -	jscpd/* tests/pyright/* tests/pnpm-yaml/package-lock.json markdown/audit-ignore make/python-uv.mk scripts/python/* tests/fixtures/python-uv-*
 -	scripts/branch.sh scripts/rebase.sh scripts/tag.sh scripts/untag.sh scripts/release.sh scripts/pin_release.sh scripts/check_versions.sh scripts/closure_audit.* scripts/lint_python.sh scripts/maven_checksums.sh
--	scripts/lib/get_uv.sh scripts/lib/get_venv.sh scripts/lib/inert.sh scripts/lib/release_tag.sh scripts/lib/resolve_rev.sh
+-	scripts/lib/get_uv.sh scripts/lib/get_venv.sh scripts/lib/release_tag.sh scripts/lib/resolve_rev.sh
 ^scripts: the pinned Maven launcher reads	scripts/gate.sh tests/hooks_test.sh
 -	tests/*_test.sh tests/check_pins_corpus.py tests/pnpm_readers.py tests/pnpm_readers_truth.js tests/gate_properties_classified.*
 each Checkstyle case	docs/contract.md tests/fixtures/checkstyle-cases/*
@@ -9211,7 +9221,8 @@ make check|^scripts: the pinned Maven launcher reads	scripts/java/check.sh scrip
 make format|no source changed|null bug|find-sec-bugs|Spotless|spotless	scripts/java/format.sh
 make install|installed poms|ONLY=app	scripts/java/install.sh
 quarkus:dev	scripts/java/kill.sh
-on a null bug in a package	scripts/java/clean.sh
+on a null bug in a package	scripts/java/clean.sh scripts/lib/clean_output.sh
+quarkus:dev|on a null bug in a package	scripts/lib/inert.sh
 +frontend|Node|pnpm	scripts/java/check_frontend_deps.py
 the formatter version Spotless runs	scripts/java/formatter_lockfile.py
 sink file check|findsecbugs-crlf	scripts/java/jboss_logging_sinks.py tests/jboss_sinks_current.py

@@ -20,7 +20,7 @@
 # status 0, which scripts/lib/git_status/git records. The staged and unstaged
 # scans read changes as `git diff` shows them, so a path git treats as binary,
 # or one a textconv driver rewrites, is read only once committed, by the history
-# scan.
+# scan. An unstaged edit that assume-unchanged or skip-worktree hides is in none.
 # A tree with unresolved conflicts fails before any scan.
 # Never `gitleaks dir`: it reads ignored files too, such as a local env file
 # holding a real key, build output and installed dependencies.
@@ -107,13 +107,14 @@ unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
 # from color.ui or color.diff hide every line from gitleaks' parser; either
 # passes the scan. Other values of format.pretty, log.date, log.abbrevCommit
 # and diff.renames change fingerprints, so .gitleaksignore entries no longer
-# match. These override it, appended to any the caller set; git
+# match. A replace ref shows another commit in place of the one a push sends.
+# These override it, appended to any the caller set; git
 # reads them since 2.31 (older git ignores them, which matters only before the
 # first commit: the history scan fails on it anyway). The global configuration
 # (safe.directory, for one) still applies.
 n=${GIT_CONFIG_COUNT:-0}
 for kv in log.showRoot=true color.ui=never color.diff=never diff.noprefix=false core.quotePath=true \
-  format.pretty=medium log.date=default log.abbrevCommit=false diff.renames=true; do
+  format.pretty=medium log.date=default log.abbrevCommit=false diff.renames=true core.useReplaceRefs=false; do
   export "GIT_CONFIG_KEY_$n=${kv%%=*}" "GIT_CONFIG_VALUE_$n=${kv#*=}"
   n=$((n + 1))
 done

@@ -107,6 +107,9 @@ PATH=${PATH#*:}; rm -f "$3"; l=$(readlink "$2"); rm -f "$2"; exec ln -s "$l" "$3
   swapmv gnumv -fT
   swapmv bsdmv -fh
   swapmv plainmv none
+  fake noln ln 'echo "ln: no" >&2; exit 1'
+  fake nolnswap ln '[ "$1" != -sfn ] || { echo "ln: no" >&2; exit 1; }; PATH=${PATH#*:}; exec ln "$@"'
+  cp "$work/nomv/mv" "$work/nolnswap/mv"
   fake helpmv mv 'echo "$1 $(readlink "$3")" >>"${0%/*}/args"; echo "Usage: mv"; [ "$1" = -fh ]'
   fake norm rm 'case " $* " in *" .devkit."*) echo "rm: no" >&2; exit 1 ;; esac; PATH=${PATH#*:}; exec rm "$@"'
   fake killmv mv 'kill -TERM "$PPID"; exit 1'
@@ -458,6 +461,27 @@ case_bad_commit() { # rejected before any git call
   pin "file://$bare" "" v0.0.2 "$c2" # the cases after it pin v0.0.2, pass or fail
   return "$ok"
 }
+case_remote_chars() { # url or mirror outside printable ASCII: refused before any git call, the value not shown
+  local c ok=0
+  for c in $'\033[31m' $'\177' $'\t' $'\233' $'\302\233' $'\303\237'; do
+    pin "file://$bare$c" "" v0.0.2 "$c2"
+    run_with "$work/nogit" path
+    if ! one_line_error || [[ $err != "devkitw: devkit.toml: url and mirror may hold printable ASCII characters only" ]]; then
+      printf 'accepted in url: %q\n' "$c"
+      ok=1
+    fi
+    pin "file://$bare" "file://$bare$c" v0.0.2 "$c2"
+    LC_ALL=C.UTF-8 run_with "$work/nogit" path # where a byte that is no character ends sed's match
+    if ! one_line_error || [[ $err != "devkitw: devkit.toml: url and mirror may hold printable ASCII characters only" ]]; then
+      printf 'accepted in mirror: %q\n' "$c"
+      ok=1
+    fi
+  done
+  [ ! -e "$work/nogit/called" ] || ok=1
+  rm -f "$work/nogit/called"
+  pin "file://$bare" "" v0.0.2 "$c2" # the cases after it pin v0.0.2, pass or fail
+  return "$ok"
+}
 case_version_form() { # rejected before any git call; TAG_RE decides alike
   local v ok=0 TAG_RE TAG_SHAPE
   # shellcheck source=SCRIPTDIR/../scripts/lib/release_tag.sh
@@ -539,6 +563,15 @@ case_swap_gnu() { swapped_with gnumv -fT; }
 case_swap_bsd() { swapped_with bsdmv -fT -fh; }
 case_swap_plain() { swapped_with plainmv -fT -fh; }
 case_swap_help() { swapped_with helpmv -fT -fh; }
+case_swap_fails() { # neither mv nor ln swaps the link, or ln makes none: one line each, not ln's own
+  ln -sfn "$work/stale" "$proj/.devkit"
+  local ok=0
+  run_with "$work/nolnswap" path
+  one_line_error && [[ $err == "devkitw: cannot replace the .devkit link in $proj" ]] && no_link_left || ok=1
+  run_with "$work/noln" path
+  one_line_error && [[ $err == "devkitw: cannot create the .devkit link in $proj" ]] && no_link_left || ok=1
+  return "$ok"
+}
 case_swap_host() { over_stale "$work/empty"; } # no stand-in there
 case_swap_planted() { # a directory of the project's at a name made from our pid
   rm "$proj/.devkit"
@@ -796,6 +829,8 @@ t "5 new pin repoints the link" case_repoint
 t "6 .devkit that is a directory fails" case_not_a_link
 t "7a missing devkit.toml fails" case_no_toml
 t "7b malformed commit fails" case_bad_commit
+t "7b2 a url or mirror outside printable ASCII fails, its value not shown" \
+  case_remote_chars
 t "7c a version that is no release tag's form fails; each form passes" \
   case_version_form
 t "9 unknown argument exits 2" case_unknown_arg
@@ -816,6 +851,8 @@ t "13e a swap with this host's tools puts nothing in the old target" \
 t "13f an interrupted swap keeps the old link and leaves no temporary one" \
   case_swap_interrupted
 t "13g an mv that takes -h for help leaves the swap to ln" case_swap_help
+t "13g2 a link that cannot be replaced or created fails in one line" \
+  case_swap_fails
 t "13h a directory planted at .devkit.<pid> is not taken for the link" \
   case_swap_planted
 t "13i a temporary directory that cannot be removed does not fail the run" \

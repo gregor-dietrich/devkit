@@ -6,14 +6,15 @@
 # block), the push (the full ref, no followed tags) and its failure paths, the
 # replacement of control and C1 bytes in the git lines it repeats, and
 # scripts/untag.sh: its default, and its refusals (a name not release-shaped, a
-# failing ls-remote, a nested ref that only tail-matches). Per case, a fresh
-# bare origin and a clone of it; tags are really signed, with a throwaway SSH
-# key, except in the cases that sign through a stub OpenPGP or X.509 program and
-# those whose stub git drops -s. git reads no user or system config, ignore or
-# attributes file, and not the caller's template directory, and runs no
-# automatic gc or maintenance. Some cases put a stub git first on PATH. Prints
-# PASS/FAIL per case. Needs git 2.36 or later and ssh-keygen (OpenSSH 8.1 or
-# later).
+# failing ls-remote, a nested ref that only tail-matches). Both act on the
+# project under another repository's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
+# Per case, a fresh bare origin and a clone of it; tags are really signed,
+# with a throwaway SSH key, except in the cases that sign through a stub
+# OpenPGP or X.509 program and those whose stub git drops -s. git reads no
+# user or system config, ignore or attributes file, and not the caller's
+# template directory, and runs no automatic gc or maintenance. Some cases put
+# a stub git first on PATH. Prints PASS/FAIL per case. Needs git 2.36 or later
+# and ssh-keygen (OpenSSH 8.1 or later).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -287,6 +288,29 @@ case_untag_latest() { # untag defaults to the latest release, an rc sorting befo
   run ""
   [[ $rc == 0 && " $(tags "$origin")" != *" 1.0.0 "* && " $(tags "$clone")" != *" 1.0.0 "* ]] &&
     has_tag 1.0.0rc1
+}
+elsewhere() { # elsewhere LINE: run it with git's variables naming another repository, clean and at its origin's tip with a release tag, both left as they were
+  local other=$work/other theirs
+  rm -rf "$other" "$other.git"
+  git init -q --bare "$other.git"
+  git clone -q "$other.git" "$other" 2>/dev/null
+  git -C "$other" commit -q --allow-empty -m theirs
+  git -C "$other" tag 9.0.0
+  git -C "$other" push -q origin main 9.0.0
+  theirs=$(git -C "$other" for-each-ref; git -C "$other.git" for-each-ref)
+  run "$1" GIT_DIR="$other/.git" GIT_WORK_TREE="$other" GIT_INDEX_FILE="$other/.git/index"
+  [[ $(git -C "$other" for-each-ref; git -C "$other.git" for-each-ref) == "$theirs" ]]
+}
+case_elsewhere() {
+  fresh
+  seed 1.0.0
+  elsewhere "" && [[ $rc == 0 ]] && has_tag 1.0.1
+}
+case_untag_elsewhere() {
+  local script=untag.sh
+  fresh
+  seed 1.0.0
+  elsewhere "" && [[ $rc == 0 && -z $(tags "$origin")$(tags "$clone") ]]
 }
 case_untag_none() { # no release tag, no default, and an empty answer deletes nothing
   local script=untag.sh
@@ -576,6 +600,8 @@ t "refuses when origin's HEAD names no branch" case_no_remote_head
 t "a ref ending in /HEAD on origin is not taken for its HEAD" case_head_suffix
 t "untag defaults to the latest release tag, an rc before its final" case_untag_latest
 t "untag at end of input deletes nothing" case_untag_eof
+t "tag under another repository's GIT_DIR acts on the project" case_elsewhere
+t "untag under another repository's GIT_DIR acts on the project" case_untag_elsewhere
 t "untag refuses a failing ls-remote before deleting anything" case_untag_ls_remote_fails
 t "untag compares tag names whole: a nested ref is not the tag" case_untag_nested
 t "untag refuses a name that is not release-shaped and deletes nothing" case_untag_bad_shape

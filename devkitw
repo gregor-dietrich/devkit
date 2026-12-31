@@ -2,7 +2,7 @@
 # devkitw: fetch the devkit commit pinned in ./devkit.toml into a per-user
 # cache, point ./.devkit at it and print its path. A project commits this file
 # verbatim; `make lint-devkitw` notices a copy older than the pin's.
-# devkitw revision 6
+# devkitw revision 7
 # Usage, from the project root: ./devkitw [path]
 set -eu
 
@@ -26,14 +26,17 @@ esac
 # key NAME: the double-quoted value of NAME in the [devkit] table, else empty.
 key() {
   s='[[:space:]]*'
-  sed -n -e "/^$s\[devkit\]/,/^$s\[/!d" \
+  LC_ALL=C sed -n -e "/^$s\[devkit\]/,/^$s\[/!d" \
     -e "s/^$s$1$s=$s\"\([^\"]*\)\".*/\1/p" devkit.toml | head -n 1
 }
 url=$(key url) mirror=$(key mirror) version=$(key version) commit=$(key commit)
 if [ -z "$url" ] || [ -z "$version" ]; then
   die "devkit.toml: the [devkit] table needs url and version"
 fi
-printf '%s\n' "$commit" | grep -qx '[0-9a-f]\{40\}' ||
+# Messages name these two, so nothing in them may be an escape to a terminal.
+printf '%s\n' "$url$mirror" | LC_ALL=C grep -qx '[ -~]*' ||
+  die "devkit.toml: url and mirror may hold printable ASCII characters only"
+printf '%s\n' "$commit" | LC_ALL=C grep -qx '[0-9a-f]\{40\}' ||
   die "devkit.toml: commit must be 40 lowercase hex characters"
 # The form of a release tag: TAG_RE in scripts/lib/release_tag.sh.
 num='(0|[1-9][0-9]*)'
@@ -251,10 +254,12 @@ fi >&2 # only the path may reach stdout: not git's, nor a hook's
 if [ "$(readlink .devkit 2>/dev/null)" != "$dir" ]; then
   new=$(mktemp -d .devkit.XXXXXX 2>/dev/null) ||
     die "cannot create the .devkit link in $PWD"
-  ln -s "$dir" "$new/link"
+  ln -s "$dir" "$new/link" 2>/dev/null ||
+    die "cannot create the .devkit link in $PWD"
   mv -fT "$new/link" .devkit >/dev/null 2>&1 ||
     mv -fh "$new/link" .devkit >/dev/null 2>&1 || :
-  [ ! -L "$new/link" ] || ln -sfn "$dir" .devkit
+  [ ! -L "$new/link" ] || ln -sfn "$dir" .devkit 2>/dev/null ||
+    die "cannot replace the .devkit link in $PWD"
 fi
 
 printf '%s\n' "$dir"
