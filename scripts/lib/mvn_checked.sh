@@ -10,13 +10,14 @@
 # argument that starts with a double quote but does not end with one, which Maven 3.10.3 would
 # otherwise join every later word into, and a token in double quotes first on the command line (the
 # start sentinel) is a backstop behind the refusal of a double quote at a word's edge: it ends a
-# double quote MAVEN_ARGS opens should this check's split and the launcher's ever differ, or a
-# mavenrc rewrite MAVEN_ARGS after the check. A -- in any spelling Maven reads as one (after which
-# Maven takes every word for a goal: --, or one after an option's first letter or its =, as -B-- or
-# --quiet=--) among the call's arguments or the words of MAVEN_ARGS is refused. The words of
-# MAVEN_ARGS are the ones the launcher makes of it: it splits at spaces, tabs and newlines, lets a
-# single or double quote group a word, and removes the quotes, so -""X is -X and "-v" is -v. A word
-# of MAVEN_ARGS or a line of the .mvn/maven.config Maven will read (the file in the nearest
+# double quote MAVEN_ARGS opens should this check's split and the launcher's ever differ. The
+# launcher reads no mavenrc file (MAVEN_SKIP_RC), which it would source after this check, where one
+# can set what is refused here or end the call with 0. A -- in any spelling Maven reads as one
+# (after which Maven takes every word for a goal: --, or one after an option's first letter or its
+# =, as -B-- or --quiet=--) among the call's arguments or the words of MAVEN_ARGS is refused. The
+# words of MAVEN_ARGS are the ones the launcher makes of it: it splits at spaces, tabs and newlines,
+# lets a single or double quote group a word, and removes the quotes, so -""X is -X and "-v" is -v.
+# A word of MAVEN_ARGS or a line of the .mvn/maven.config Maven will read (the file in the nearest
 # directory with a .mvn directory, found as the launcher finds it from the working directory or the
 # POM or directory the first -f or --file among the call's own arguments names (the working
 # directory when the launcher cannot enter that directory), or in MAVEN_BASEDIR when set and not
@@ -31,8 +32,12 @@
 # text after it, or after another option's first letter or its =: -v, --v, -version, --projects=x,
 # -vx, -B-v, --quiet=-v), and the message names the option and where it was found, never the word
 # or its value. The call's own arguments are not checked for these: the scripts pass -N, -pl and
-# -f themselves. A -D word of MAVEN_ARGS or the config file is checked only for a double quote at
-# an edge, and -f (#314) and -l (docs/contract.md) there are not refused.
+# -f themselves. A -D of MAVEN_ARGS or the config file is refused when it sets java.home (the java
+# the test forks run) or maven.ext.class.path (an extension loaded from a path, which can end Maven
+# with 0 before any goal), written as -D or --define with one or two dashes, the name in the same
+# word, after = or in the next word; one joined to another option (-B-D name) is not looked for.
+# Otherwise a -D is checked only for a double quote at an edge. -f (#314), -l and a goal word there
+# are not refused (docs/contract.md).
 # The .mvn/jvm.config in raw_base (the lookup result or MAVEN_BASEDIR before falling back to pwd,
 # matching bin/mvn evaluating "$MAVEN_PROJECTBASEDIR/.mvn/jvm.config" directly, so an empty base
 # reads /.mvn/jvm.config) is also screened when a regular file or symlink to one (and an unreadable
@@ -61,11 +66,10 @@
 # and expands no glob (the glob rule does not apply). _JAVA_OPTIONS, OPENJ9_JAVA_OPTIONS and
 # IBM_JAVA_OPTIONS (late_vars) may not hold the -D properties java.class.path, classworlds.conf,
 # maven.home and maven.multiModuleProjectDirectory either: java applies them after the command line,
-# so they override bin/mvn's own words. A mavenrc the launcher sources after this check can still
-# set any of the variables. A JDK_ALTERNATE_VM with any value is refused too: java loads another
-# JVM library from it. Every split here is split_words, which does no I/O: a here-string needs a
-# temp file, and when bash cannot create it the read fails with errexit off, which would let the
-# words through unscreened.
+# so they override bin/mvn's own words. A JDK_ALTERNATE_VM with any value is refused too: java
+# loads another JVM library from it. Every split here is split_words, which does no I/O: a
+# here-string needs a temp file, and when bash cannot create it the read fails with errexit off,
+# which would let the words through unscreened.
 # failIfMissing=false lets what the file does not list (the project's own artifacts) through.
 # record=false keeps a record=true of MAVEN_ARGS, .mvn/maven.config or the call's arguments from
 # writing what the build resolves instead of verifying it. originAware=false keys the file by path,
@@ -168,6 +172,26 @@ refused_word() {
     fi
     return 1
 }
+# check_define WORD: refuses WORD when it sets one of the two properties below. A lone -D or --define
+# leaves the property to the next WORD (want_name).
+check_define() {
+    local name
+    if [[ $want_name == 1 ]]; then
+        name=$1 want_name=0
+    else
+        case $1 in
+            -D | --D | -define | --define) want_name=1; return 0 ;;
+            --D=* | -define=* | --define=*) name=${1#*=} ;;
+            -D*) name=${1#-D} name=${name#=} ;;
+            *) return 0 ;;
+        esac
+    fi
+    name=${name%%=*}
+    case ${name//[[:space:]]/} in # Maven trims the name
+        java.home) refuse "refuses -Djava.home in $src: surefire and failsafe would run the tests on the java it names. Remove it; JAVA_HOME sets the JDK of the whole build." ;;
+        maven.ext.class.path) refuse "refuses -Dmaven.ext.class.path in $src: Maven would load an extension from a path before any goal runs, which can end the build with success. Remove it; .mvn/extensions.xml declares an extension." ;;
+    esac
+}
 # check_word WORD: the rules for a word of MAVEN_ARGS or a line of the config file, found in src
 # (the name of the source, for the messages) as noun (word or line)
 check_word() {
@@ -177,6 +201,7 @@ check_word() {
         [[ $src != MAVEN_ARGS ]] || forced='take in the arguments a target forces or '
         refuse "refuses a $noun of $src that starts or ends with a double quote: Maven would join it with the arguments after it or strip the quote, which can ${forced}hide an option."
     fi
+    check_define "$1"
     [[ $1 == -* && $1 != -D* ]] || return 0
     refused_word "$1" || return 0
     case $kind in
@@ -445,7 +470,7 @@ check_jvm_var() {
 # caller, which exit ends.
 check_maven_args() {
     local word var base cfg content line
-    want_debug=0 src=MAVEN_ARGS noun=word
+    want_debug=0 want_name=0 src=MAVEN_ARGS noun=word
     # the launcher's split of MAVEN_ARGS
     split_words $' \t\n' "${MAVEN_ARGS:-}" "\"'"
     for word in "${parts[@]+"${parts[@]}"}"; do args_word "$word"; done
@@ -459,7 +484,7 @@ check_maven_args() {
     # canonicalizes the empty project directory against the JVM's, this script's
     [[ -n $base ]] || base=$(pwd)
     cfg=$base/.mvn/maven.config
-    noun=line
+    noun=line want_name=0
     src_label "$base" maven.config
     if [[ -f $cfg ]]; then
         # cat, not $(<file): under errexit, bash 5.2 ends the whole shell when that redirection fails,
@@ -480,6 +505,7 @@ check_maven_args() {
 # off above
 debug=$(LC_ALL=C; set -e; check_maven_args "$@") || exit 1
 [[ $debug != debug ]] || loggers=()
+export MAVEN_SKIP_RC=1
 exec "${MVN_LAUNCHER:?run through get_maven.sh}" \
     '"-Ddevkit.args.start"' \
     ${loggers[@]+"${loggers[@]}"} \

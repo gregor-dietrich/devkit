@@ -36,8 +36,7 @@ DROPPED_ENV = {
 def check_version(check: str) -> None:
     """Fail unless JAVA_VERSION is a major version the programs support; check names the check in the message."""
     version = os.environ.get("JAVA_VERSION", "")
-    # The parent's enforcer holds Maven's JVM to exactly JAVA_VERSION, which says nothing of JAVA: a mavenrc that
-    # sets JAVA_HOME makes it another java, and an older one fails in the program. So java is not asked.
+    # The parent's enforcer holds Maven's JVM to exactly JAVA_VERSION, and JAVA is that java. So java is not asked.
     if not re.fullmatch(r"[0-9]+", version):
         raise Failure(f"JAVA_VERSION must be a JDK major version such as 25, got {version!r}.")
     if int(version) < MIN_JAVA:

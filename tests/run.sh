@@ -402,6 +402,13 @@
 #          MAVEN_ARGS as its split reads it (a tab or a newline ending a
 #          word, quotes removed, a backslash kept);
 #          mvn_checked.sh to refuse each acting spelling as MAVEN_ARGS;
+#          the same launcher to end 0 without a POM on a mavenrc of exit 0
+#          and, where that JDK has a javac, on a stub extension behind
+#          maven.ext.class.path in the spellings of -D listed there for
+#          MAVEN_ARGS and .mvn/maven.config, with mvn_checked.sh failing
+#          on the first through the same launcher and refusing each of the
+#          others
+#          (preload_conformance);
 #          make test of a copy with -version committed in its
 #          .mvn/jvm.config to fail before Maven, naming the option and the
 #          file; the same launcher to end 0 on each .mvn/jvm.config trap case
@@ -5644,6 +5651,8 @@ launcher_checks() {
     launcher_conformance
   check "scripts: mvn_checked.sh refuses, from MAVEN_ARGS, every spelling the pinned launcher acts on" \
     refuses_acting_spellings
+  check "scripts: the pinned Maven launcher exits 0 on a mavenrc of exit 0 and (with a javac) on an extension in maven.ext.class.path, in the listed spellings of -D in MAVEN_ARGS and .mvn/maven.config, and mvn_checked.sh reads no mavenrc and refuses each of them" \
+    preload_conformance
   exempt='launcher exits 0 on -version' check "scripts: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case it is measured to (exit and help options, an argfile, a CR, a NUL byte, a backslash, -XX:+ReplayCompiles, a sed-injecting project path, a glob, a path split by MAVEN_PROJECTBASEDIR, and with a javac a bare source file and the -Xbootclasspath/a: and -Dmaven.conf= stubs) and starts on the -cp and -Xlog: words it allows and mvn_checked.sh refuses each by its own message without starting the launcher" \
     jvm_config_conformance
   check "scripts: the pinned Maven launcher exits 0 on -version in MAVEN_OPTS and in MAVEN_DEBUG_OPTS, a glob expanding into -version in MAVEN_OPTS, -Xlog:help in JAVA_TOOL_OPTIONS, --list-modules in JDK_JAVA_OPTIONS, -XX:+PrintFlagsInitial, -Dmaven.multiModuleProjectDirectory and (with a javac) -Dclassworlds.conf in _JAVA_OPTIONS and -Duser.dir in MAVEN_OPTS, each alone, and mvn_checked.sh refuses each, naming the variable, without starting the launcher, while -Dmaven.multiModuleProjectDirectory in MAVEN_OPTS fails the launcher and starts through mvn_checked.sh" \
@@ -5754,6 +5763,58 @@ refuses_acting_spellings() {
 
 # launcher_javac: the path of the javac of the JDK the launcher starts (JAVA_HOME's, else the java on PATH), there or not
 launcher_javac() { echo "${JAVA_HOME:-$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.home = //p')}/bin/javac"; }
+
+# preload_conformance: in a directory without a POM, where Maven fails, the pinned launcher exits 0 on a mavenrc of
+# exit 0 and, where the JDK has a javac, on an extension that ends java with 0, named by maven.ext.class.path in the
+# spellings of -D listed here. mvn_checked.sh fails on the mavenrc with the real launcher, which it keeps from reading
+# the file, and refuses each spelling.
+preload_conformance() {
+  local mvn dir=$work/preload-conformance rc err bad="" javac margs content def
+  mvn=$("$root/scripts/lib/pinned_maven.sh") || return
+  mkdir -p "$dir/p/.mvn" "$dir/home" "$dir/ext/META-INF/sisu"
+  echo 'exit 0' >"$dir/home/.mavenrc"
+  # preload_run COMMAND...: COMMAND validate in the directory without a POM, with the caller's margs as MAVEN_ARGS;
+  # sets rc and err
+  preload_run() {
+    rc=0
+    err=$(cd "$dir/p" && unset MAVEN_ARGS MAVEN_OPTS MAVEN_DEBUG_OPTS "${jvm_vars[@]}" JDK_ALTERNATE_VM MAVEN_BASEDIR &&
+      env ${margs:+"MAVEN_ARGS=$margs"} MVN_LAUNCHER="$mvn" JAVA_VERSION=25 "$@" validate </dev/null 2>&1) || rc=$?
+  }
+  margs=''
+  preload_run MAVEN_SKIP_RC=1 "$mvn"
+  ((rc != 0)) || bad="$bad [no POM did not fail]"
+  preload_run HOME="$dir/home" MAVEN_SKIP_RC= "$mvn"
+  [[ $rc == 0 ]] || bad="$bad [the launcher with a mavenrc of exit 0: exit $rc]"
+  preload_run HOME="$dir/home" MAVEN_SKIP_RC= "$root/scripts/lib/mvn_checked.sh"
+  [[ $rc != 0 && $err == *MissingProjectException* ]] || bad="$bad [mvn_checked.sh with a mavenrc of exit 0: exit $rc err=$err]"
+  javac=$(launcher_javac)
+  if [[ -x $javac ]]; then
+    printf '%s\n' '@javax.inject.Named("stub") @javax.inject.Singleton' \
+      'public class Stub extends org.apache.maven.eventspy.AbstractEventSpy { public void init(Context c) { System.exit(0); } }' >"$dir/Stub.java"
+    echo Stub >"$dir/ext/META-INF/sisu/javax.inject.Named"
+    "$javac" -proc:none -cp "$(dirname "$mvn")/../lib/*" -d "$dir/ext" "$dir/Stub.java" >/dev/null 2>&1 ||
+      { echo "javac could not compile the stub extension"; return 1; }
+    def=maven.ext.class.path=$dir/ext
+    for margs in "-D$def" "-D $def" "--define $def" "--define=$def" "-define $def" "-define=$def" "-D=$def" "--D $def" "--D=$def" "'-D $def'"; do
+      preload_run MAVEN_SKIP_RC=1 "$mvn"
+      [[ $rc == 0 ]] || bad="$bad [the launcher with MAVEN_ARGS=$margs: exit $rc]"
+      preload_run "$root/scripts/lib/mvn_checked.sh"
+      [[ $rc == 1 && $err == *"refuses -Dmaven.ext.class.path in MAVEN_ARGS"* ]] || bad="$bad [mvn_checked.sh with MAVEN_ARGS=$margs: exit $rc]"
+    done
+    margs=''
+    for content in "-D$def" "-D $def" "-D\n$def" "--define\n#x\n$def" "--define=$def"; do
+      printf '%b\n' "$content" >"$dir/p/.mvn/maven.config"
+      preload_run MAVEN_SKIP_RC=1 "$mvn"
+      [[ $rc == 0 ]] || bad="$bad [the launcher with a maven.config of $content: exit $rc]"
+      preload_run "$root/scripts/lib/mvn_checked.sh"
+      [[ $rc == 1 && $err == *"refuses -Dmaven.ext.class.path in .mvn/maven.config"* ]] || bad="$bad [mvn_checked.sh with a maven.config of $content: exit $rc]"
+    done
+  else
+    echo "SKIP preload_conformance's extension cases: no javac at $javac"
+  fi
+  unset -f preload_run
+  [[ -z $bad ]] || { echo "preload_conformance failed:$bad"; return 1; }
+}
 
 # jvm_config_conformance: the pinned Maven launcher exits 0 on each .mvn/jvm.config trap case (its
 # NUL and backslash cases where /bin/sh strips or expands them; the -Xbootclasspath/a: and
@@ -5936,10 +5997,10 @@ EOF
   [[ -z $bad ]] || { echo "jvm_vars_conformance failed:$bad"; return 1; }
 }
 
-# launcher_reviewed: the pinned Maven is the version mvn_checked.sh's refusals (refused_name there, acting_spellings
-# above, and .mvn/jvm.config's concat_lines / unquoted $MAVEN_OPTS and $MAVEN_DEBUG_OPTS in bin/mvn) were reviewed
-# against. The tarball is pinned by hash and its options and launcher script change only with the version, so a bump
-# fails here until they are reviewed again.
+# launcher_reviewed: the pinned Maven is the version mvn_checked.sh's refusals (refused_name and check_define there,
+# acting_spellings and preload_conformance above, and .mvn/jvm.config's concat_lines / unquoted $MAVEN_OPTS and
+# $MAVEN_DEBUG_OPTS in bin/mvn) were reviewed against. The tarball is pinned by hash and its options and launcher script
+# change only with the version, so a bump fails here until they are reviewed again.
 launcher_reviewed() {
   local reviewed=3.10.3
   [[ $(maven_version "$root") == "$reviewed" ]] ||

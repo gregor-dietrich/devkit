@@ -572,7 +572,7 @@ case_pre_push_environment() { # variables that can skip or deselect tests: warn,
   echo 'MAVEN_OPTS=-DskipTests' >"$HOME/.mavenrc"
   say git push -q origin main
   ok=0
-  [[ $rc == 0 && $out == *"WARNING: $HOME/.mavenrc exists, and Maven runs it (it can skip tests)."* ]] && logged "$both" || ok=1
+  [[ $rc == 0 && $out == *"WARNING: $HOME/.mavenrc exists, and a plain mvn runs it (it can skip tests)."* ]] && logged "$both" || ok=1
   rm -f "$HOME/.mavenrc"
   [[ $ok == 0 ]] || return 1
   g commit -q --no-verify --allow-empty -m skiprc
@@ -2505,14 +2505,14 @@ case_gate_environment() { # variables that can skip or deselect tests
   [[ $rc == 0 && $out == "make gate: recorded"* ]] || return 1
   rm -f "$(rec)"
   : >"$HOOK_LOG"
-  # Maven runs a mavenrc file unless MAVEN_SKIP_RC is non-empty. A machine-wide
+  # A plain mvn runs a mavenrc file unless MAVEN_SKIP_RC is non-empty. A machine-wide
   # one cannot be moved, so it is named first in the reason, as the gate does.
   local f lead="" ok=0
   for f in /usr/local/etc/mavenrc /etc/mavenrc; do
-    [[ ! -e $f ]] || lead="$lead$f exists, and Maven runs it (it can skip tests); "
+    [[ ! -e $f ]] || lead="$lead$f exists, and a plain mvn runs it (it can skip tests); "
   done
   echo 'MAVEN_OPTS=-DskipTests' >"$HOME/.mavenrc"
-  norecord "$lead$HOME/.mavenrc exists, and Maven runs it (it can skip tests)" MAVEN_SKIP_RC= || ok=1
+  norecord "$lead$HOME/.mavenrc exists, and a plain mvn runs it (it can skip tests)" MAVEN_SKIP_RC= || ok=1
   : >"$HOOK_LOG"
   gate MAVEN_SKIP_RC=1 # the launcher skips every rc file: recorded
   [[ $rc == 0 && $out == "make gate: recorded"* ]] || ok=1

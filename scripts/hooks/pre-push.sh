@@ -850,10 +850,10 @@ fi
 [[ -z "${PYTHONOPTIMIZE-}" ]] || echo "WARNING: PYTHONOPTIMIZE is set (it can strip asserts)."
 # As in gate.sh.
 [[ -z "${BASH_ENV-}" ]] || echo "WARNING: BASH_ENV is set (bash sources it in every recipe, where a function it defines can replace a command the tests run)."
-# Maven sources these unless MAVEN_SKIP_RC is non-empty; as in gate.sh.
+# A plain mvn sources these unless MAVEN_SKIP_RC is non-empty; as in gate.sh.
 if [[ -z "${MAVEN_SKIP_RC-}" ]]; then
     for rcfile in /usr/local/etc/mavenrc /etc/mavenrc "${HOME-}/.mavenrc"; do
-        [[ ! -e "$rcfile" ]] || echo "WARNING: $rcfile exists, and Maven runs it (it can skip tests)."
+        [[ ! -e "$rcfile" ]] || echo "WARNING: $rcfile exists, and a plain mvn runs it (it can skip tests)."
     done
 fi
 ! sets_properties "${HOME-}/.m2/settings.xml" || echo "WARNING: ${HOME-}/.m2/settings.xml sets profile properties (they can skip tests)."

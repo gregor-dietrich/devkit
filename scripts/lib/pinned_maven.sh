@@ -23,9 +23,9 @@
 # $MAVEN_OPTS on its exec line, which overrides a jvm.config -cp, and which does not hold for
 # _JAVA_OPTIONS, which java applies after the command line), its
 # reading of .mvn/maven.config against MavenCli.cli, and its refused spellings (refused_name,
-# scan_word's spellings of --, and tests/run.sh's acting_spellings and inert_spellings) against
-# CLIManager.parse, both in maven-embedder; then raise `reviewed=` in tests/run.sh's
-# launcher_reviewed.
+# scan_word's spellings of --, check_define's of -D, and tests/run.sh's acting_spellings,
+# inert_spellings and preload_conformance) against CLIManager.parse, both in maven-embedder; then
+# raise `reviewed=` in tests/run.sh's launcher_reviewed.
 set -euo pipefail
 
 version=3.10.3

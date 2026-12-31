@@ -906,12 +906,13 @@ fi
 [[ -z "${PYTHONOPTIMIZE-}" ]] || why "PYTHONOPTIMIZE is set (it can strip asserts)"
 # bash expands and sources BASH_ENV before every recipe and stage script.
 [[ -z "${BASH_ENV-}" ]] || why "BASH_ENV is set (bash sources it in every recipe, where a function it defines can replace a command the tests run)"
-# Maven's launcher sources these shell files unless MAVEN_SKIP_RC is non-empty,
+# Maven's launcher sources these shell files unless MAVEN_SKIP_RC is non-empty
+# (mvn_checked.sh sets it, a plain mvn in a project's own prerequisite does not),
 # and a settings.xml profile's <properties> can set maven.test.failure.ignore
 # like a -D.
 if [[ -z "${MAVEN_SKIP_RC-}" ]]; then
     for rcfile in /usr/local/etc/mavenrc /etc/mavenrc "${HOME-}/.mavenrc"; do
-        [[ ! -e "$rcfile" ]] || why "$rcfile exists, and Maven runs it (it can skip tests)"
+        [[ ! -e "$rcfile" ]] || why "$rcfile exists, and a plain mvn runs it (it can skip tests)"
     done
 fi
 ! sets_properties "${HOME-}/.m2/settings.xml" || why "${HOME-}/.m2/settings.xml sets profile properties (they can skip tests)"

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Hermetic tests for scripts/lib/mvn_checked.sh's JAVA_VERSION handling, logger keys, argument
-# order, refusal of -- (in every spelling Maven reads as one), of the Maven options in MAVEN_ARGS
-# and .mvn/maven.config that let a gate fail unseen, and of the JVM options and launcher hazards in
-# .mvn/jvm.config and in the JVM options variables: a stub MVN_LAUNCHER logs its arguments. No
-# Maven, no network. Every case runs in a scratch directory with MAVEN_BASEDIR at another, so the
-# launcher's walk up from the working directory never runs, unless the case sets MAVEN_BASEDIR empty
-# and names its own project directory. Prints PASS/FAIL per case.
+# order, MAVEN_SKIP_RC, refusal of -- (in every spelling Maven reads as one), of the Maven options
+# and -D properties in MAVEN_ARGS and .mvn/maven.config that let a gate fail unseen, and of the JVM
+# options and launcher hazards in .mvn/jvm.config and in the JVM options variables: a stub
+# MVN_LAUNCHER logs its arguments. No Maven, no network. Every case runs in a scratch directory with
+# MAVEN_BASEDIR at another, so the launcher's walk up from the working directory never runs, unless
+# the case sets MAVEN_BASEDIR empty and names its own project directory. Prints PASS/FAIL per case.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -180,6 +180,14 @@ secret_not_printed() {
   [[ $rc == 1 && $err == *"refuses --encrypt-master-password (-emp) in MAVEN_ARGS: "* && $err != *SECRET* && ! -s $LOG ]]
 }
 tn "the value of --encrypt-master-password=SECRET is not printed" secret_not_printed
+# define_refused MAVEN_ARGS NAME: refused as -DNAME, the value (SECRET) not printed
+define_refused() { refused "$1" "-D$2" compile && [[ $err != *SECRET* ]]; }
+for name in java.home maven.ext.class.path; do
+  for margs in "-D$name=SECRET" "-D $name=SECRET" "--define $name=SECRET" "--define=$name=SECRET" "-define $name=SECRET" \
+    "-define=$name=SECRET" "-D=$name=SECRET" "--D $name=SECRET" "--D=$name=SECRET" "-D$name" "'-D $name =SECRET'" "-Dk=v -B -D$name=SECRET"; do
+    tn "MAVEN_ARGS '$margs' is refused as -D$name" define_refused "$margs" "$name"
+  done
+done
 # quote_refused MAVEN_ARGS: exit 1 with the quote message, the launcher never run
 quote_refused() {
   MAVEN_ARGS=$1 run 25 "$script"
@@ -194,6 +202,16 @@ tn "an empty quoted MAVEN_ARGS word passes" argv_is yes "''" compile
 tn "options Maven accepts pass through MAVEN_ARGS" argv_is yes \
   "--fail-at-end -ff -V -B -q -e -o -U -ntp -T 1C -T1C -Pprod -P-prof -s x --settings=x -Dk=v -Dexec.args=-v -qv -ev -Pv -sv clean '-- x'" \
   compile
+tn "a -D of another name, or with a refused name in its value, passes through MAVEN_ARGS" argv_is yes \
+  '-Djava.home.x=1 -Dx=java.home=1 -D k=v --define k=v java.home -D x' compile
+rc_skipped() { # with an empty MAVEN_SKIP_RC, the launcher gets a 1
+  # shellcheck disable=SC2016 # the stub expands its own variables
+  printf '#!/bin/sh\nprintf "%%s\\n" "$MAVEN_SKIP_RC" >"$LOG"\n' >"$work/mvn-rc"
+  chmod +x "$work/mvn-rc"
+  MAVEN_SKIP_RC='' MVN_LAUNCHER=$work/mvn-rc run 25
+  [[ $rc == 0 && $(<"$LOG") == 1 ]]
+}
+tn "the launcher gets MAVEN_SKIP_RC=1 over an empty one, so it reads no mavenrc" rc_skipped
 tn "the call's own -N, -pl, -f and --fail-at-end are not refused" argv_is yes '' -N -pl x -f p --fail-at-end compile
 
 # mkproj FILE CONTENT: sets proj to a new directory in the scratch directory whose .mvn/FILE
@@ -227,6 +245,12 @@ done <<'EOF'
 -ep\n|--encrypt-password (-ep)
 #comment\n-N\n|--non-recursive (-N)
 \n\n-emp\n|--encrypt-master-password (-emp)
+-Djava.home=x\n|-Djava.home
+-B\n-Dmaven.ext.class.path=x\n|-Dmaven.ext.class.path
+-D maven.ext.class.path=x\n|-Dmaven.ext.class.path
+-D\nmaven.ext.class.path=x\n|-Dmaven.ext.class.path
+--define\n#comment\njava.home=x\n|-Djava.home
+--define=java.home=x\n|-Djava.home
 EOF
 cfg_quote() { # a .mvn/maven.config line wrapped in double quotes is refused for its quotes
   mkproj maven.config '"-v"\n'
@@ -337,6 +361,11 @@ tn "an empty .mvn/maven.config line passes" cfg_passes maven.config '\n-B\n\n'
 tn "a -D value that looks like an option passes in .mvn/maven.config" cfg_passes maven.config '-Dx=-v\n'
 tn "-T and 1C on separate .mvn/maven.config lines pass" cfg_passes maven.config '-T\n1C\n'
 tn "an empty .mvn/maven.config passes" cfg_passes maven.config ''
+define_across_sources() { # a lone -D ending MAVEN_ARGS does not reach into .mvn/maven.config
+  mkproj maven.config 'java.home=x\n'
+  cwd=$proj MAVEN_BASEDIR='' argv_is yes -D compile
+}
+tn "a lone -D at the end of MAVEN_ARGS leaves the first .mvn/maven.config line alone" define_across_sources
 
 # jvm_secret_refused CONTENT OPT SECRET: cfg_refused on a .mvn/jvm.config that also checks SECRET is not printed
 jvm_secret_refused() {
