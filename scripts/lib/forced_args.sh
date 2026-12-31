@@ -16,12 +16,12 @@
 # The names forced empty are pinned there too, as empty elements, which binds a bare mvn and an IDE.
 # The -D covers what those pins cannot: a module that inherits no devkit parent, and a module's own
 # list with combine.self="merge", which brings the plugin's ${property} back. pins_forced in
-# tests/run.sh holds the two lists equal. Pinned only: license.includedTypes (below) and
-# maven.test.dependency.excludes, no value of which is known to hide a red test. Forced only, as a
-# developer passes them to a bare mvn on purpose: test, it.test, groups, excludedGroups and the two
-# debug properties; and the four JUnit engine lists, as a pin would let a module's own nested lists
-# apply under the targets and leave an engine's tests out. spotlessFiles is pinned in the execution
-# spotless-check alone, for spotless:apply.
+# tests/run.sh holds the two lists equal. Pinned only: maven.compiler.proc and license.includedTypes
+# (below), and maven.test.dependency.excludes, no value of which is known to hide a red test. Forced
+# only, as a developer passes them to a bare mvn on purpose: test, it.test, groups, excludedGroups
+# and the two debug properties; and the four JUnit engine lists, as a pin would let a module's own
+# nested lists apply under the targets and leave an engine's tests out. spotlessFiles is pinned in
+# the execution spotless-check alone, for spotless:apply.
 # These names never belong here, because empty they break the build, warn or weaken the gate:
 # surefire's and failsafe's includesFile, excludesFile and systemPropertiesFile (empty emits a
 # warning; pinned to empty-list.txt), suiteXmlFiles (fail closed while the test classpath has no

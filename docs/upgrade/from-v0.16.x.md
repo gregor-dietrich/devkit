@@ -58,3 +58,16 @@
   when the compose project has this checkout's containers too. A project whose
   `COMPOSE_FILE` starts with a file in another directory is skipped too: run
   `docker compose down --remove-orphans` by hand instead.
+- In a Maven project, run `make clean` once after the bump: the parent now
+  ignores `maven.compiler.proc` from a `-D`, `.mvn/maven.config` or a project
+  property, and classes compiled with a value stay until then. A module that
+  needs one sets `<proc>` in its own maven-compiler-plugin `<configuration>`.
+- In a project with a `FRONTEND_DIR`, `make test` now fails when it changed,
+  added or deleted `package.json`, `pnpm-workspace.yaml` or a lockfile there.
+  Regenerate and commit them ([contract](../contract.md#vaadin-parent) has the
+  steps, among them deleting `node_modules`).
+- The tests of a module on devkit's Vaadin parent now build their dev bundle,
+  where they need one, on the Node of `vaadin.node.version` in the user's home,
+  no longer on one of `PATH`. A job that runs such tests without that Node
+  downloads it. A module that wants the Node of `PATH`, for its build too, sets
+  `vaadin.require.home.node` to `false`.

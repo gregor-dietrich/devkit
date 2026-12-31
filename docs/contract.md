@@ -452,18 +452,27 @@ include .devkit/make/python-uv.mk
   runs the frontend pin check, the tool-named annotations check, the check of
   [NullAway's packages](#nullaways-packages) and the unused-method check; in a
   uv project it runs ruff, vulture, the anchored-match gate and the copy-paste
-  gate. They run after the tests, so a red test shows first. Accepted: the
-  frontend pin check then reads the files as the tests left them, and a
-  `@QuarkusTest` that starts Vaadin's dev mode can rewrite `package.json`,
-  `pnpm-lock.yaml` and `pnpm-workspace.yaml` (#471), so it can pass on committed
-  files that `make install` or `make lint` rejects.
+  gate. They run after the tests, so a red test shows first.
+- `make test` fails when a run that selects the frontend changed, added or
+  deleted `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` or
+  `package-lock.json` in `FRONTEND_DIR`, before the frontend pin check reads
+  them. A `@QuarkusTest` that starts Vaadin's dev mode rewrites them when they
+  do not match what the build needs, and the Quarkus build step then skips its
+  own frozen install and passes. Regenerate the files and commit them
+  ([Vaadin parent](#vaadin-parent)). Accepted: a run compares the files only
+  with what it found itself, and Vaadin installs nothing while `node_modules` or
+  a bundle matches `package.json`, so a run can pass on stale files. `make
+  coverage` does not compare the files, and a red test ends `make test` before
+  it does. A Vaadin module that `FRONTEND_DIR` does not name is not compared.
 - To get every check, a project's CI runs, without `ONLY`, `make check`, `make
   lint-repo` and `make test`, and `make audit`, which needs the network, in a
   job of its own. A Maven project runs `make install` in place of `make check`:
-  it runs that first, and the frontend pin check on the committed files, before
-  any test can rewrite them. `make test` skips a Maven project's
-  integration tests unless it opts in ([Parent POM](#parent-pom)); `make
-  coverage` runs them, but does not replace `make test`.
+  it runs that first, and with it the Quarkus build step's frozen install, where
+  the frontend needs one, and the frontend pin check on the committed files,
+  before any test can rewrite them. Vaadin skips that install while a cached
+  `node_modules` or a bundle matches `package.json`. `make test` skips a Maven
+  project's integration tests unless it opts in ([Parent POM](#parent-pom));
+  `make coverage` runs them, but does not replace `make test`.
 - Shared helpers live in `scripts/lib/` and are sourced as
   `"$DEVKIT/scripts/lib/<name>.sh"`; the exception is `fetch.sh` and
   `pinned_maven.sh`, which source their siblings relative to themselves,
@@ -2435,10 +2444,10 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   | `dependency-check.failBuildOnCVSS` | `0`; read from the root pom only, where `make audit` runs dependency-check; `make audit` fails on a finding whose CVSS score is at or above it; `0` fails on every finding, scored or not, and above `0` a dependency-check finding with neither score nor severity passes, while an OSV finding without a score fails; `11` fails on none; like any property, a `-D` in `MAVEN_ARGS` or `.mvn/maven.config` sets it too |
   | `pmd.extraAssertMethodNames` | empty; comma-separated names, without spaces, of the project's own assertion helpers, which UnitTestShouldIncludeAssert accepts besides PMD's defaults (`assert*`, `verify*`, ...), e.g. `statusCode,greetingIs`; a value holding any character but ASCII letters, digits, `_`, `$`, commas and white space fails the build at `validate` (enforcer execution `devkit-pmd-assert-names`) |
   | `skipITs` | `true`; a module that opts its integration tests in sets `<skipITs>false</skipITs>` in its own maven-failsafe-plugin `<configuration>`, which a `-DskipITs=true` in `MAVEN_ARGS` or `.mvn/maven.config` does not beat, as it beats a property |
-  | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build and dev mode require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
+  | `vaadin.require.home.node` | `true`; Vaadin parent only: whether the Vaadin build, dev mode and the tests require the Node of the user's home (see [Vaadin parent](#vaadin-parent)) |
   | `vaadin.ci.build` | `true`; Vaadin parent only: Vaadin's `ci-build` for the Quarkus build step (see [Vaadin parent](#vaadin-parent)) |
-  | `vaadin.pnpm.enable` | `true`; Vaadin parent only: whether the Vaadin build and dev mode install with pnpm rather than npm, and which lockfile `check_frontend_deps.py` reads (see [Vaadin parent](#vaadin-parent)) |
-  | `vaadin.react.enable` | `true`; Vaadin parent only: whether the Vaadin build and dev mode include Vaadin's React integration; at `false` the module commits its frontend files (see [Vaadin parent](#vaadin-parent)) |
+  | `vaadin.pnpm.enable` | `true`; Vaadin parent only: whether the Vaadin build, dev mode and the tests install with pnpm rather than npm, and which lockfile `check_frontend_deps.py` reads (see [Vaadin parent](#vaadin-parent)) |
+  | `vaadin.react.enable` | `true`; Vaadin parent only: whether the Vaadin build, dev mode and the tests include Vaadin's React integration; at `false` the module commits its frontend files (see [Vaadin parent](#vaadin-parent)) |
   | `jvm.args` | empty; Quarkus parent only: Quarkus' own property, appended, space-separated, to the quarkus-maven-plugin's `<jvmArgs>` after the shared ones (see [Quarkus parent](#quarkus-parent)) |
   | `devkit.maven.range` | `[3.9.9,)`; the enforcer's Maven range for a bare or IDE build, which the pinned Maven under make meets at the default; an override is the project's call, lowering it at its own risk (Maven 3.9.8 built Quarkus projects that failed at runtime), and must still admit the pinned Maven |
   | `nullaway.annotated.packages` | `${project.groupId}`, which an override replaces, as a module's does an inherited one; package names, comma-separated, without whitespace (`parent_check` fails otherwise); must cover every main class that is not `@NullMarked`, or `make lint` and `make test` fail ([NullAway's packages](#nullaways-packages)) |
@@ -2884,6 +2893,8 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   user property is ignored under a bare `mvn` and an IDE too. A module's own
   `<configuration>` value, text or nested elements, replaces the pin. By user
   property, with the parameter where its name differs:
+  - compiler: `maven.compiler.proc` (`only` runs the annotation processors and
+    compiles no class, so SpotBugs has nothing to analyse);
   - Checkstyle: `checkstyle.excludes`, `checkstyle.resourceExcludes`,
     `checkstyle.violation.ignore` (`violationIgnore`) and
     `checkstyle.suppressions.location` (`suppressionsLocation`);
@@ -2932,13 +2943,13 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   They also pass a `-D` for the names below, empty where no value is given, so
   a `MAVEN_ARGS`, `.mvn/maven.config` or project value of one is ignored there
   (`scripts/lib/forced_args.sh`):
-  - the names the bullet above pins, but for `license.includedTypes` and
-    `maven.test.dependency.excludes`: `make lint` those of Checkstyle, SpotBugs,
-    PMD and Spotless, `make test` and `make coverage` all of them, with the
-    pinned list for the two `excludedEnvironmentVariables`. The `-D` covers what
-    a pin cannot: a module that inherits no devkit parent, and a module's own
-    list with `combine.self="merge"`, which brings the plugin's `${property}`
-    back;
+  - the names the bullet above pins, but for `maven.compiler.proc`,
+    `license.includedTypes` and `maven.test.dependency.excludes`: `make lint`
+    those of Checkstyle, SpotBugs, PMD and Spotless, `make test` and `make
+    coverage` all of them, with the pinned list for the two
+    `excludedEnvironmentVariables`. The `-D` covers what a pin cannot: a module
+    that inherits no devkit parent, and a module's own list with
+    `combine.self="merge"`, which brings the plugin's `${property}` back;
   - `make test` and `make coverage`: `test`, `it.test`, `groups`,
     `excludedGroups`, `maven.surefire.debug` and `maven.failsafe.debug`
     (surefire and failsafe append any value but `true` to the forked test JVM's
@@ -3014,7 +3025,7 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     moves the files the parent reads under it. The pins hold on every route, but
     not in a module that inherits no devkit parent, nor for a list merged as
     above: a value of a pinned name applies to those outside the targets, and
-    one of the two names that are not forced under the targets too. Under the
+    one of the three names that are not forced under the targets too. Under the
     targets too, a goal named in `MAVEN_ARGS` runs as `default-cli`, outside the
     execution-level pins (accepted, the bullet on `MAVEN_ARGS` above).
   - The hooks' pair of executions refuses a value that is not the derived
@@ -3290,12 +3301,13 @@ applies to a project that inherits it. It adds:
   `vaadin.pnpm.enable` and `vaadin.react.enable` (Parent POM), and the
   quarkus-maven-plugin `<systemProperties>` that hand the Node, package manager
   and React settings to the Quarkus build step (`vaadin.build.*`) and to dev
-  mode's dev server (`vaadin.*`). `vaadin.pnpm.enable` and
-  `vaadin.react.enable` also reach the tests' JVMs, through surefire's and
-  failsafe's `<systemPropertyVariables>`: a `@QuarkusTest` starts Vaadin's dev
-  mode. A module that stays on npm sets `vaadin.pnpm.enable` to `false` in its
-  `<properties>`, never on one command line: a Vaadin build deletes the other
-  package manager's lockfile.
+  mode's dev server (`vaadin.*`). The `vaadin.*` ones also reach the tests'
+  JVMs, through surefire's and failsafe's `<systemPropertyVariables>`: a
+  `@QuarkusTest` starts Vaadin's dev mode, and one that needs a dev bundle
+  builds it on the build's Node, which Vaadin downloads to the user's home when
+  it is not there. A module that stays on npm sets `vaadin.pnpm.enable` to
+  `false` in its `<properties>`, never on one command line: a Vaadin build
+  deletes the other package manager's lockfile.
 - The switch for Vaadin's React integration, `vaadin.react.enable`. That
   integration adds React's packages to every install of the frontend's packages
   and, once a commercial Vaadin component is on the module's classpath,
@@ -3335,10 +3347,12 @@ applies to a project that inherits it. It adds:
   `pmd-ruleset.xml` (Parent POM).
 
 To write the pnpm files of the frontend module, for a project that moves to
-pnpm, for a new `vaadin.version` or for another `vaadin.react.enable`, commit
-what is open, the devkit bump included, run `make check` so that `.devkit`
-resolves to the pin, then run from the project root, with a Maven that
-`devkit.maven.range` admits:
+pnpm, for a new `vaadin.version`, for another `vaadin.react.enable` or after
+`make test` reported rewritten files, commit what is open, the devkit bump
+included, and run `make check` so that `.devkit` resolves to the pin. Delete
+`node_modules` in the frontend directory: while it matches `package.json`,
+Vaadin skips the install and leaves a stale lockfile as it is. Then run from the
+project root, with a Maven that `devkit.maven.range` admits:
 
 ```sh
 mvn -Pproduction compile -Dvaadin.ci.build=false \

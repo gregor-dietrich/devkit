@@ -1,7 +1,5 @@
 #!/bin/bash
 
-# Sourced by scripts that verify a download against a pinned hash.
-
 # sha256_of FILE...: print the sha256 hex of FILE...'s bytes, concatenated in
 # order, with sha256sum (GNU) or shasum (macOS); fail when neither exists.
 sha256_of() {

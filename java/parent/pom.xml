@@ -431,6 +431,11 @@
             <useIncrementalCompilation>true</useIncrementalCompilation>
             <staleMillis>0</staleMillis>
             <parameters>true</parameters>
+            <!-- An empty pin (surefire's comment gives the form): maven.compiler.proc=only runs the
+                 annotation processors and compiles no class, so SpotBugs has nothing to report. Pinned
+                 only, since an empty -D passes javac an invalid -proc: flag. A module that needs another
+                 value sets its own <proc> in the plugin's configuration. -->
+            <proc combine.self="override" />
             <!-- A consumer that adds arguments or processor paths declares
                  combine.children="append" on the list; without it Maven merges the lists by
                  position and silently drops these. -->
@@ -544,7 +549,7 @@
                  bare mvn or an IDE too, and a module's own value, text or nested elements, replaces
                  the pin. Here jvm runs another java, additionalClasspathElements and
                  classpathDependencyExcludes change the test classpath, and the others drop tests.
-                 The targets force these names too (scripts/lib/forced_args.sh, which names the two
+                 The targets force these names too (scripts/lib/forced_args.sh, which names those
                  they do not). test, groups, excludedGroups and debugForkedProcess are forced only:
                  a developer passes them to a bare mvn. So are excludeJUnit5Engines and
                  includeJUnit5Engines: pinned, a module's own nested lists would apply under the

@@ -5,8 +5,8 @@
 # They read what the caller's libraries set (select_modules.sh, get_maven.sh) and, without ONLY, the classpath files its
 # build-classpath@unused-methods wrote.
 
-# Skip when the selection leaves the frontend out: the gate is about its committed manifest. In make test it reads the
-# files as the tests left them, which can rewrite them (docs/contract.md, "Scripts").
+# Skip when the selection leaves the frontend out: the gate is about its committed manifest. In make test, test.sh
+# has failed by now if this run rewrote those files (docs/contract.md, "Scripts").
 if [[ $FRONTEND_SELECTED == true ]]; then
     python3 -I "$DEVKIT/scripts/java/check_frontend_deps.py" "$FRONTEND_DIR"
 fi

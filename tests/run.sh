@@ -37,7 +37,7 @@
 #          git's automatic gc and maintenance off (and that the check rejects
 #          each gap), then tests/devkitw_test.sh,
 #          tests/select_modules_test.sh, tests/make_test.sh,
-#          tests/lint_in_test_test.sh,
+#          tests/lint_in_test_test.sh, tests/frontend_rewrite_test.sh,
 #          tests/devkit_makefile_test.sh,
 #          tests/kill_test.sh, tests/check_frontend_deps_test.sh,
 #          tests/pnpm_readers_test.sh, tests/parent_check_test.sh,
@@ -607,8 +607,8 @@
 #          compile, with no configuration of its own that sets the Node
 #          version, CI build, home Node, pnpm or React flag, with the parent's
 #          Node, CI, pnpm and React properties, all handed to
-#          quarkus-maven-plugin (the Quarkus build step and dev mode), and the
-#          pnpm and React ones to the JVMs of surefire and failsafe, beside
+#          quarkus-maven-plugin (the Quarkus build step and dev mode), and all
+#          but the CI one to the JVMs of surefire and failsafe, beside
 #          devkit.execution; neither builds natively or runs the frontend build,
 #          and each of those two checks fails without its flag, the second also
 #          on a parent that hands the pnpm property on as the React one; without
@@ -1021,6 +1021,7 @@ shell_tests() {
   check "select_modules tests" "$root/tests/select_modules_test.sh"
   check "make tests" "$root/tests/make_test.sh"
   check "lint in test tests" "$root/tests/lint_in_test_test.sh"
+  check "frontend rewrite tests" "$root/tests/frontend_rewrite_test.sh"
   check "devkit Makefile tests" "$root/tests/devkit_makefile_test.sh"
   check "kill tests" "$root/tests/kill_test.sh"
   check "check_frontend_deps tests" "$root/tests/check_frontend_deps_test.sh"
@@ -1536,7 +1537,7 @@ from pathlib import Path
 forced_only = {"test", "it.test", "groups", "excludedGroups", "maven.surefire.debug", "maven.failsafe.debug",
                "surefire.excludeJUnit5Engines", "surefire.includeJUnit5Engines",
                "failsafe.excludeJUnit5Engines", "failsafe.includeJUnit5Engines"}
-pinned_only = {"license.includedTypes", "maven.test.dependency.excludes"}
+pinned_only = {"license.includedTypes", "maven.compiler.proc", "maven.test.dependency.excludes"}
 lint_plugins = {"maven-checkstyle-plugin", "spotbugs-maven-plugin", "maven-pmd-plugin", "spotless-maven-plugin"}
 pom, args, snapshot = (Path(arg).read_text(encoding="utf-8") for arg in sys.argv[1:])
 local = lambda element: element.tag.rpartition("}")[2]
@@ -3940,6 +3941,53 @@ JAVA
     make_says pass "$opt" lint
 }
 
+# compiler_proc pinned|own: a monolith copy without tests, whose annotation processor claims every annotation (without
+# one, javac's warning about -proc:only fails the build), returns an array field, SpotBugs' EI_EXPOSE_REP. pinned: make
+# lint fails on it with maven.compiler.proc=only from every route. own: the module's own <proc> of only compiles no
+# class, so make lint passes.
+compiler_proc() {
+  local dir=$work/compiler-proc-$1 repo=$work/compiler-proc-m2-$1 bin=${JAVA_HOME:+$JAVA_HOME/bin/} own='' jar
+  local -x MAVEN_ARGS="-Dmaven.repo.local=$repo -Dmaven.repo.local.tail=$HOME/.m2/repository"
+  [[ $1 == pinned ]] || own='<proc>only</proc>'
+  jar=$repo/devkit/fixture/other/claim-proc/1.0/claim-proc-1.0
+  mkdir -p "${jar%/*}" "$dir-proc/META-INF/services" || return
+  cat >"$dir-proc/ClaimProcessor.java" <<'JAVA'
+package devkit.test;
+
+import java.util.Set;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+
+@SupportedAnnotationTypes("*")
+public final class ClaimProcessor extends AbstractProcessor {
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latest();
+    }
+
+    @Override
+    public boolean process(final Set<? extends TypeElement> annotations, final RoundEnvironment roundEnv) {
+        return true;
+    }
+}
+JAVA
+  "${bin}javac" -d "$dir-proc" "$dir-proc/ClaimProcessor.java" &&
+    printf 'devkit.test.ClaimProcessor\n' >"$dir-proc/META-INF/services/javax.annotation.processing.Processor" &&
+    "${bin}jar" cf "$jar.jar" -C "$dir-proc" . &&
+    printf '<project><modelVersion>4.0.0</modelVersion><groupId>devkit.fixture.other</groupId><artifactId>claim-proc</artifactId><version>1.0</version></project>\n' >"$jar.pom" &&
+    edited "$dir" src/main/java/devkit/fixture/Greeter.java 's/^}$/\n    private final int[] sizes = { 1 };\n\n    \/** Returns the sizes. *\/\n    public int[] sizes() {\n        return sizes;\n    }\n}/' &&
+    rm -r "$dir/src/test" && sed_into "$dir/devkit.toml" '/^\[\[java\.unused-methods/,$ d' &&
+    sed_into "$dir/pom.xml" "s|</project>|  <build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration>$own<annotationProcessorPaths combine.children=\"append\"><path><groupId>devkit.fixture.other</groupId><artifactId>claim-proc</artifactId><version>1.0</version></path></annotationProcessorPaths></configuration></plugin></plugins></build>\n&|" || return
+  if [[ $1 == own ]]; then
+    make_says pass "$dir" lint "Lint checks completed."
+  else
+    target_snapshot=$dir/none route_fails "$dir" lint EI_EXPOSE_REP -Dmaven.compiler.proc=only
+  fi
+}
+
 # pmd_error_copy DIR PMD_CONFIG: a monolith copy in DIR whose Greeter switches on a pattern, which javac compiles at
 # the module's release and PMD cannot parse at the targetJdk of 17 that the module's own maven-pmd-plugin
 # <configuration> names; PMD_CONFIG joins that configuration.
@@ -5237,6 +5285,10 @@ negatives() {
     checkstyle_resources test
   check "java-monolith: Checkstyle's excludeGeneratedSources=true does not weaken it on generated sources under target/generated-sources/annotations, which fails make lint across routes, while the module's own configuration passes" \
     checkstyle_generated_checks
+  check "java-monolith: maven.compiler.proc=only does not leave a module without tests, but with an annotation processor, uncompiled: SpotBugs' EI_EXPOSE_REP fails make lint across routes" \
+    compiler_proc pinned
+  check "java-monolith: control: a module's own maven-compiler-plugin <proc> of only compiles no class, so make lint passes on the same SpotBugs break" \
+    compiler_proc own
   MAVEN_ARGS="-Dspotbugs.failOnError=false -Dspotbugs.failThreshold=High -Dspotbugs.maxAllowedViolations=99 -Dspotbugs.maxRank=1 -Dspotbugs.effort=Min -Dspotbugs.threshold=High -Dspotbugs.onlyAnalyze=none.Such -Dspotbugs.visitors=FindReturnRef -Dspotbugs.omitVisitors=DumbMethods -Dspotbugs.chooseVisitors=-DumbMethods -Dspotbugs.includeFilterFile=$w/include-none.xml -Dspotbugs.includeFilterFiles=$w/include-none.xml -Dspotbugs.excludeFilterFile=$w/exclude-all.xml -Dspotbugs.excludeFilterFiles=$w/exclude-all.xml ${spotbugs_extra[*]}" \
     check "java-monolith: SpotBugs' failOnError, failThreshold, maxAllowedViolations, maxRank, effort, threshold, onlyAnalyze, visitors, filter files, excludeFilterFile, excludeBugs files, userPrefs, jvmArgs and pluginList do not weaken it, which fails make lint" \
     make_says fail "$work/negative-spotbugs" lint "DM_CONVERT_CASE"
@@ -7783,7 +7835,7 @@ java_part() {
     platform_pins_reject "${library_pins}9999|" ".version, 9999"
   check "vaadin parent: the platform pin check rejects a pin without the exclusions the platform sets" \
     platform_pins_reject '/<exclusions>/,/<\/exclusions>/d' "without the exclusions the platform sets: ['org.checkerframework:checker-qual']"
-  exempt='hands vaadin\.pnpm\.enable on' check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI, pnpm and React properties resolved and handed to quarkus-maven-plugin, the pnpm and React ones to the tests' JVMs beside devkit.execution" \
+  exempt='hands vaadin\.pnpm\.enable on' check "vaadin parent: -Pproduction on java-quarkus' ui binds vaadin-maven-plugin at vaadin.version, prepare-frontend and build-frontend at compile, the parent's Node, CI, pnpm and React properties resolved and handed to quarkus-maven-plugin, all but the CI one to the tests' JVMs beside devkit.execution" \
     production_active
   check "vaadin parent: the production profile check fails without -Pproduction, where pluginManagement holds vaadin-maven-plugin once, at vaadin.version" \
     production_inactive
@@ -8142,7 +8194,7 @@ platform_pins_caught_up() {
 # holds POM's Node, CI, pnpm and React properties. Neither the plugin nor that execution sets nodeVersion, ciBuild,
 # requireHomeNodeExec, pnpmEnable or reactEnable in a <configuration>, which would override the properties the plugin's
 # parameters are bound to. quarkus-maven-plugin hands all of them, resolved, to the Quarkus build step (vaadin.build.*)
-# and all but the CI one to dev mode, surefire and failsafe the pnpm and React ones to the tests' JVMs, beside the
+# and all but the CI one to dev mode, as surefire and failsafe hand them to the tests' JVMs, beside the
 # devkit.execution of java/parent/pom.xml. Several share the default true, so POM's own text must name the right property
 # for each key. Fails naming what differs.
 production_pom() {
@@ -8170,14 +8222,13 @@ for name in ("vaadin.node.version", "vaadin.ci.build", "vaadin.require.home.node
     got = effective.findtext(f"m:properties/m:{name}", "", ns)
     got == prop(pom, name) or fail(f"the effective pom sets {name} to {got!r}, not {prop(pom, name)!r}")
 # (key handed on, the property whose value it carries)
-tests = [(name, name) for name in ("vaadin.pnpm.enable", "vaadin.react.enable")]
-dev = [(name, name) for name in ("vaadin.node.version", "vaadin.require.home.node")] + tests
+handed = [(name, name) for name in ("vaadin.node.version", "vaadin.require.home.node", "vaadin.pnpm.enable", "vaadin.react.enable")]
 build = [("vaadin.build.node-version", "vaadin.node.version"), ("vaadin.build.ci-build", "vaadin.ci.build"),
          ("vaadin.build.require-home-node-exec", "vaadin.require.home.node"),
          ("vaadin.build.pnpm-enable", "vaadin.pnpm.enable"), ("vaadin.build.react-enabled", "vaadin.react.enable")]
-for artifact, section, keys in (("maven-surefire-plugin", "systemPropertyVariables", tests),
-                                ("maven-failsafe-plugin", "systemPropertyVariables", tests),
-                                ("quarkus-maven-plugin", "systemProperties", build + dev)):
+for artifact, section, keys in (("maven-surefire-plugin", "systemPropertyVariables", handed),
+                                ("maven-failsafe-plugin", "systemPropertyVariables", handed),
+                                ("quarkus-maven-plugin", "systemProperties", build + handed)):
     for key, name in keys:
         declared, got = ([p.findtext(f"m:configuration/m:{section}/m:{key}", None, ns)
                           for p in root.iterfind(path, ns) if p.findtext("m:artifactId", "", ns) == artifact]

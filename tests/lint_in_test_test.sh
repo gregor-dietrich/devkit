@@ -53,7 +53,7 @@ devkit_tree() {
   ln -s "$root/make" "$stub/make"
   ln -s "$stub" "$proj/.devkit"
   for file in java/{lint.sh,test.sh,check_frontend_deps.py} python/{lint.sh,test.sh} \
-    lib/{class_checks,select_modules,get_maven,forced_args,tree,python,get_venv}.sh; do
+    lib/{class_checks,select_modules,get_maven,forced_args,tree,sha256,python,get_venv}.sh; do
     cp -p "$root/scripts/$file" "$stub/scripts/$file"
   done
   cp "$root/java/parent/pom.xml" "$pom"

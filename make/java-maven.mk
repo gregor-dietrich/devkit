@@ -60,7 +60,7 @@ lint-code: ## Run the quality-gate plugins, the frontend pin check and the check
 format: ## Run format-md, then format Java sources with spotless
 	@"$(DEVKIT)/scripts/java/format.sh"
 
-test: ## Run the Maven test suite (mvn verify), then the frontend pin check and the checks of the class files
+test: ## Run the Maven test suite (mvn verify), check that it left the frontend files alone, then the frontend pin check and the checks of the class files
 	@"$(DEVKIT)/scripts/java/test.sh"
 
 coverage: ## Run all tests incl. ITs with JaCoCo; write .coverage.md
