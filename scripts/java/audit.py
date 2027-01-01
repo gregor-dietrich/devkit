@@ -64,10 +64,10 @@ TABLE = "[java.audit] in devkit.toml"
 ENTRY = "[[java.audit.skipped]]"
 SKIPPED = f"{ENTRY} in devkit.toml"
 KEYS = ("skipped", "accepted")
-ENTRY_KEYS = {"module", "reason"}
+ENTRY_KEYS = ("module", "reason")
 ACCEPTED = "[[java.audit.accepted]]"
 ACCEPTED_IN = f"{ACCEPTED} in devkit.toml"
-ACCEPTED_KEYS = {"package", "id", "reason"}
+ACCEPTED_KEYS = ("package", "id", "reason")
 ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9.-]+")  # GHSA-..., CVE-...; as scripts/python/audit.py reads it
 ACCEPTED_EXAMPLE = (
     '[[java.audit.accepted]]\npackage = "com.example:lib"\nid = "GHSA-xxxx-xxxx-xxxx"\n'
@@ -162,18 +162,8 @@ def entries() -> dict[str, str]:
         raise Failure(
             f"{TABLE} sets unknown key(s) {', '.join(map(printable, stray))}; it reads only {' and '.join(KEYS)}."
         )
-    skipped = table.get("skipped", [])
-    if not isinstance(skipped, list) or not all(isinstance(entry, dict) for entry in skipped):
-        raise Failure(f"{SKIPPED} must be an array of tables, each with a module and a reason, e.g.\n{EXAMPLE}")
     found: dict[str, str] = {}
-    for number, entry in enumerate(skipped, 1):
-        if stray := sorted(entry.keys() - ENTRY_KEYS):
-            raise Failure(
-                f"{SKIPPED} entry {number} sets unknown key(s) {', '.join(map(printable, stray))};"
-                " it reads only module and reason."
-            )
-        if missing := sorted(ENTRY_KEYS - entry.keys()):
-            raise Failure(f"{SKIPPED} entry {number} sets no {', '.join(missing)}; it needs module and reason.")
+    for number, entry in java_config.records(table, "skipped", SKIPPED, ENTRY_KEYS, EXAMPLE):
         module, reason = entry["module"], entry["reason"]
         if not isinstance(module, str) or not MODULE_RE.fullmatch(module):
             raise Failure(f"{SKIPPED} entry {number}: module must be groupId:artifactId, not {module!r}.")
@@ -195,24 +185,12 @@ def accepted_entries() -> list[Accepted]:
     """The accepted advisories devkit.toml lists, under the rules of scripts/python/audit.py's entries. Not shared with
     it: that file reads another table, raises another Failure and compares a package by its PEP 503 name, here
     exactly."""
-    accepted = java_config.java_table("audit").get("accepted", [])
-    if not isinstance(accepted, list) or not all(isinstance(entry, dict) for entry in accepted):
-        raise Failure(
-            f"{ACCEPTED_IN} must be an array of tables, each with package, id and reason, e.g.\n{ACCEPTED_EXAMPLE}"
-        )
     found: dict[tuple[str, str], int] = {}
     result: list[Accepted] = []
-    for number, entry in enumerate(accepted, 1):
-        if stray := sorted(entry.keys() - ACCEPTED_KEYS):
-            raise Failure(
-                f"{ACCEPTED_IN} entry {number} sets unknown key(s) {', '.join(map(printable, stray))};"
-                " it reads only package, id and reason."
-            )
-        if missing := sorted(ACCEPTED_KEYS - entry.keys()):
-            raise Failure(
-                f"{ACCEPTED_IN} entry {number} sets no {', '.join(missing)}; it needs package, id and reason."
-            )
-        package, advisory, reason = (entry[key] for key in ("package", "id", "reason"))
+    for number, entry in java_config.records(
+        java_config.java_table("audit"), "accepted", ACCEPTED_IN, ACCEPTED_KEYS, ACCEPTED_EXAMPLE
+    ):
+        package, advisory, reason = (entry[key] for key in ACCEPTED_KEYS)
         if not isinstance(package, str) or not MODULE_RE.fullmatch(package):
             raise Failure(f"{ACCEPTED_IN} entry {number}: package must be groupId:artifactId, not {package!r}.")
         if not isinstance(advisory, str) or not ID_RE.fullmatch(advisory):
@@ -712,23 +690,16 @@ def unresolved(project: Module, graph: dict[str, set[str]]) -> bool:
     return len(graph.get(project.name, set())) < len(declared)
 
 
-def report_of(path: str) -> tuple[list[Finding], set[tuple[str, str]]]:
-    """osv-scanner's findings and the (package, version) pairs it lists (--all-packages lists the packages without one
-    too)."""
+def packages_of(path: str) -> list[tuple[str, str, dict[str, Any]]]:
+    """The name, version and entry of each package osv-scanner's report lists; frontend_licenses.py reads its report
+    with it too."""
     report = read_json(path, "osv-scanner's report")
     results = report.get("results") if isinstance(report, dict) else None
     if not isinstance(results, list) or not all(
         isinstance(r, dict) and isinstance(r.get("packages", []), list) for r in results
     ):
         raise Unjudged("osv-scanner's report has no list of results; its format changed under devkit.")
-    found: dict[tuple[str, str, frozenset[str]], Finding] = {}
-    listed: set[tuple[str, str]] = set()
-
-    def strings(value: object) -> tuple[str, ...]:
-        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-            raise Unjudged("osv-scanner's report holds a malformed advisory; its format changed under devkit.")
-        return tuple(value)
-
+    packages: list[tuple[str, str, dict[str, Any]]] = []
     for result in results:
         for entry in result.get("packages", []):
             package = entry.get("package") if isinstance(entry, dict) else None
@@ -740,27 +711,43 @@ def report_of(path: str) -> tuple[list[Finding], set[tuple[str, str]]]:
                 raise Unjudged(
                     "osv-scanner's report lists a package without a name or version; its format changed under devkit."
                 )
-            name, version = package["name"], package["version"]
-            listed.add((name, version))
-            grouped: set[str] = set()
-            for group in entry.get("groups", []):
-                ids, aliases = strings(group.get("ids")), strings(group.get("aliases"))
-                severity = group.get("max_severity")
-                score = number(severity) if isinstance(severity, str) and severity else None
-                if not isinstance(severity, str) or (severity and score is None):
-                    raise Unjudged(
-                        f"osv-scanner's report gives {printable(name)} {printable(version)} a max_severity that is no "
-                        "number; its format changed under devkit."
-                    )
-                grouped |= {*ids, *aliases}
-                found[(name, version, frozenset(ids))] = Finding(name, version, ids, aliases, score)
-            for vuln in entry.get("vulnerabilities", []):
-                if not isinstance(vuln, dict) or not isinstance(vuln.get("id"), str):
-                    raise Unjudged("osv-scanner's report holds a malformed advisory; its format changed under devkit.")
-                if vuln["id"] not in grouped:  # in no group: it has no score, so it fails
-                    found[(name, version, frozenset([vuln["id"]]))] = Finding(
-                        name, version, (vuln["id"],), strings(vuln.get("aliases", [])), None
-                    )
+            packages.append((package["name"], package["version"], entry))
+    return packages
+
+
+def report_of(path: str) -> tuple[list[Finding], set[tuple[str, str]]]:
+    """osv-scanner's findings and the (package, version) pairs it lists (--all-packages lists the packages without one
+    too)."""
+    packages = packages_of(path)
+    found: dict[tuple[str, str, frozenset[str]], Finding] = {}
+    listed: set[tuple[str, str]] = set()
+
+    def strings(value: object) -> tuple[str, ...]:
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise Unjudged("osv-scanner's report holds a malformed advisory; its format changed under devkit.")
+        return tuple(value)
+
+    for name, version, entry in packages:
+        listed.add((name, version))
+        grouped: set[str] = set()
+        for group in entry.get("groups", []):
+            ids, aliases = strings(group.get("ids")), strings(group.get("aliases"))
+            severity = group.get("max_severity")
+            score = number(severity) if isinstance(severity, str) and severity else None
+            if not isinstance(severity, str) or (severity and score is None):
+                raise Unjudged(
+                    f"osv-scanner's report gives {printable(name)} {printable(version)} a max_severity that is no "
+                    "number; its format changed under devkit."
+                )
+            grouped |= {*ids, *aliases}
+            found[(name, version, frozenset(ids))] = Finding(name, version, ids, aliases, score)
+        for vuln in entry.get("vulnerabilities", []):
+            if not isinstance(vuln, dict) or not isinstance(vuln.get("id"), str):
+                raise Unjudged("osv-scanner's report holds a malformed advisory; its format changed under devkit.")
+            if vuln["id"] not in grouped:  # in no group: it has no score, so it fails
+                found[(name, version, frozenset([vuln["id"]]))] = Finding(
+                    name, version, (vuln["id"],), strings(vuln.get("aliases", [])), None
+                )
     return sorted(found.values()), listed
 
 

@@ -112,11 +112,11 @@ likelier to be caught and withdrawn before it ships: a plugin or tool version in
 `jackson3.version` in `java/vaadin/pom.xml`, maven-help-plugin and
 maven-dependency-plugin in `scripts/java/check_frontend_deps.py`, the Maven
 `scripts/lib/pinned_maven.sh` pins, gitleaks in `scripts/secrets.sh`,
-osv-scanner in `scripts/java/osv.sh`, ruff in `scripts/lint_python.sh`, a
-closure in `markdown/`, `jscpd/`, `tests/pnpm-yaml/` or `tests/pyright/`, an
-action's commit, the jobs' image or the java jobs' JDK in `.gitea/workflows/`,
-and a fixture's `junit.version`, `assertj.version` or `uv.lock` in
-`tests/fixtures/`.
+osv-scanner in `scripts/lib/get_osv_scanner.sh`, ruff in
+`scripts/lint_python.sh`, a closure in `markdown/`, `jscpd/`, `tests/pnpm-yaml/`
+or `tests/pyright/`, an action's commit, the jobs' image or the java jobs' JDK
+in `.gitea/workflows/`, and a fixture's `junit.version`, `assertj.version` or
+`uv.lock` in `tests/fixtures/`.
 A release staged and voted on before it reaches Maven Central, as Apache's are,
 is published when it reaches Central, not when its files were uploaded for the
 vote or when the vote passed: Central's `maven-metadata.xml` `lastUpdated` gives

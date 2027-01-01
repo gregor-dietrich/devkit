@@ -185,10 +185,11 @@ def load_min_pins(toml_path: Path) -> dict[str, str]:
     if not isinstance(frontend, dict) or "min-pins" not in frontend:
         raise ValueError(f"Missing {table}. {remedy}")
     frontend_map = cast(dict[str, Any], frontend)
-    stray = sorted(key for key in frontend_map if key != "min-pins")
+    stray = sorted(frontend_map.keys() - {"min-pins", "licenses"})  # licenses: frontend_licenses.py reads it
     if stray:
         raise ValueError(
-            f"Unknown key(s) under [frontend] in {toml_path}: {', '.join(stray)}; only [frontend.min-pins] is read."
+            f"Unknown key(s) under [frontend] in {toml_path}: {', '.join(stray)}; "
+            "only [frontend.min-pins] and [frontend.licenses] are read."
         )
     pins = frontend_map["min-pins"]
     if not isinstance(pins, dict):

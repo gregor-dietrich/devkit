@@ -146,7 +146,7 @@ expect "check-config prints an unknown key through printable()" 1 '[java.audit]
 expect "check-config rejects an audit that is not a table" 1 '[java]
 audit = 1' -- check-config -- "[java.audit] in devkit.toml must be a table."
 expect "check-config rejects skipped that is not an array of tables" 1 '[java.audit]
-skipped = "my.app:a"' -- check-config -- "[[java.audit.skipped]] in devkit.toml must be an array of tables, each with a module and a reason, e.g."
+skipped = "my.app:a"' -- check-config -- "[[java.audit.skipped]] in devkit.toml must be an array of tables, each with module and reason, e.g."
 expect "check-config rejects an unknown key of [java]" 1 '[java]
 other = 1' -- check-config -- "[java] in devkit.toml sets unknown key(s) other; it reads only audit and unused-methods."
 expect "check-config accepts the other [java] table beside" 0 '[java.unused-methods]' -- check-config -- "0 skipped modules"

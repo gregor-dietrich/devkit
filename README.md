@@ -157,8 +157,8 @@ that you trust, for example with the input `mvn-mirrors` of
 needs pnpm in a Maven project that commits a `pnpm-lock.yaml`, as one on the
 Vaadin parent does by default, and, in every Maven project, curl and access to
 `github.com` (once, for the pinned osv-scanner) and
-`osv-vulnerabilities.storage.googleapis.com` (on every run). Windows is not
-targeted.
+`osv-vulnerabilities.storage.googleapis.com` (on every run), and to
+`api.deps.dev` in one with a `FRONTEND_DIR`. Windows is not targeted.
 
 On a fresh clone, run any `make` target once: a bare `mvn`, an optional
 `./mvnw` or an IDE's Maven import fails until the wrapper has created

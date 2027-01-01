@@ -61,7 +61,7 @@
 #          tests/python_clean_test.sh, tests/python_audit_test.sh,
 #          tests/python_audit_judge_test.sh,
 #          tests/java_clean_test.sh, tests/java_audit_test.sh,
-#          tests/java_audit_judge_test.sh,
+#          tests/java_audit_judge_test.sh, tests/frontend_licenses_test.sh,
 #          tests/unused_methods_test.sh,
 #          tests/duplication_test.sh, tests/anchored_match_test.sh,
 #          tests/markdown_isolation_test.sh, tests/closure_audit_test.sh,
@@ -599,6 +599,12 @@
 #          advisories, and still named in a module with maven.deploy.skip;
 #          narrowing -D of cyclonedx-maven-plugin in MAVEN_ARGS, and its
 #          output and exclusion settings set there, changing nothing.
+#          Expect scripts/java/frontend_licenses.sh, with the network for the
+#          scanner and deps.dev, to fail a lockfile's highcharts, LGPL package,
+#          missing version and git dependency until they are accepted, to read
+#          both documents of a pnpm-lock.yaml, and to pass a lockfile of a dev,
+#          an optional, an aliased and a bundled package once the LGPL is
+#          allowed.
 #          Expect help:evaluate with -Dnative on java-quarkus' api to show the
 #          Quarkus parent's native profile (skipITs false,
 #          quarkus.native.enabled true) and a module's own skipITs to win over
@@ -686,7 +692,7 @@
 #          curl, tar, sha256sum or shasum, node with npm and the network (the
 #          default DEVKIT_MAVEN_MIRROR list, of which Maven Central alone
 #          suffices, github.com, osv-vulnerabilities.storage.googleapis.com,
-#          the npm registry);
+#          api.deps.dev, the npm registry);
 #          ~/.m2 is used as is, and never installed into (the fixture builds
 #          resolve into it, and the Vaadin plugin check resolves
 #          vaadin-maven-plugin's jar, which no build does); the ui dev start
@@ -1062,6 +1068,7 @@ shell_tests() {
   check "java clean tests" "$root/tests/java_clean_test.sh"
   check "java audit tests" "$root/tests/java_audit_test.sh"
   check "java audit judge tests" "$root/tests/java_audit_judge_test.sh"
+  check "frontend licenses tests" "$root/tests/frontend_licenses_test.sh"
   check "unused_methods tests" "$root/tests/unused_methods_test.sh"
   check "duplication tests" "$root/tests/duplication_test.sh"
   check "anchored_match tests" "$root/tests/anchored_match_test.sh"
@@ -6455,6 +6462,87 @@ audit_checks() {
   MAVEN_ARGS="-DoutputDirectory=/nonexistent -DoutputFormat=xml -DoutputName=other -DoutputReactorProjects=true -Dcyclonedx.skip=true -Dcyclonedx.skipAttach=false -DexcludeTypes=jar -DexcludeGroupId=commons-collections -DexcludeArtifactId=core,app" \
     check "java-multimodule: make audit with cyclonedx-maven-plugin's output and exclusion settings are forced: the finding stays" \
     audit_osv findings "$work/audit-osvdeployskip" "commons-collections:commons-collections 3.2.1: "
+  check "make audit: osv-scanner names highcharts, an LGPL package, a version that does not exist and a git dependency of an npm lockfile until devkit.toml allows or accepts them, and reads both documents of a two-document lockfile" \
+    frontend_licenses_live
+}
+
+# frontend_licenses_live: scripts/java/frontend_licenses.sh itself, with the pinned scanner and what deps.dev says. The second
+# document of the pnpm-lock.yaml holds the offender, and the count of the pass shows that the first was read too. The
+# clean lockfile passes once allowed: a dev package with advisories, an optional one, an alias and a bundled one.
+frontend_licenses_live() {
+  local dir=$check_dir/licenses out package name license
+  local -a scan=(env "DEVKIT=$root" "$root/scripts/java/frontend_licenses.sh") offenders=(
+    'highcharts non-standard' 'isobject UNKNOWN' 'https://example.invalid/a/b UNKNOWN'
+    'mariadb LGPL-2.1-or-later')
+  mkdir -p "$dir/npm" "$dir/pnpm" "$dir/clean" && : >"$dir/devkit.toml" && cd "$dir" || return
+  cat >npm/package-lock.json <<'JSON'
+{"name": "x", "version": "1.0.0", "lockfileVersion": 3, "packages": {
+  "": {"name": "x", "version": "1.0.0"},
+  "node_modules/isarray": {"version": "2.0.5", "resolved": "https://registry.npmjs.org/isarray/-/isarray-2.0.5.tgz"},
+  "node_modules/highcharts": {"version": "12.0.0", "resolved": "https://registry.npmjs.org/highcharts/-/highcharts-12.0.0.tgz"},
+  "node_modules/isobject": {"version": "999.0.0", "resolved": "https://registry.npmjs.org/isobject/-/isobject-999.0.0.tgz"},
+  "node_modules/from-git": {"version": "1.0.0", "resolved": "git+ssh://git@example.invalid/a/b.git#0123456789012345678901234567890123456789"},
+  "node_modules/mariadb": {"version": "3.4.0", "resolved": "https://registry.npmjs.org/mariadb/-/mariadb-3.4.0.tgz"}
+}}
+JSON
+  cat >clean/package-lock.json <<'JSON'
+{"name": "x", "version": "1.0.0", "lockfileVersion": 3, "packages": {
+  "": {"name": "x", "version": "1.0.0"},
+  "node_modules/mariadb": {"version": "3.4.0", "resolved": "https://registry.npmjs.org/mariadb/-/mariadb-3.4.0.tgz"},
+  "node_modules/lodash": {"version": "4.17.20", "dev": true, "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz"},
+  "node_modules/fsevents": {"version": "2.3.3", "optional": true, "resolved": "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz"},
+  "node_modules/renamed": {"name": "inherits", "version": "2.0.4", "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz"},
+  "node_modules/renamed/node_modules/ms": {"version": "2.1.3", "inBundle": true}
+}}
+JSON
+  cat >pnpm/pnpm-lock.yaml <<'YAML'
+---
+lockfileVersion: '9.0'
+importers:
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      isarray: {specifier: 2.0.5, version: 2.0.5}
+packages:
+  isarray@2.0.5:
+    resolution: {integrity: sha512-xHjhDr3cNBK0BzdUJSPXZntQUx/mwMS5Rw4A7lPJ90XGAO6ISP/ePDNuo0vhqOZU+UD5JoodwCAAoZQd3FeAKw==}
+snapshots:
+  isarray@2.0.5: {}
+---
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      highcharts: {specifier: 12.0.0, version: 12.0.0}
+packages:
+  highcharts@12.0.0:
+    resolution: {integrity: sha512-AAAA}
+snapshots:
+  highcharts@12.0.0: {}
+YAML
+  if out=$("${scan[@]}" npm 2>&1); then printf 'passed:\n%s\n' "$out"; return 1; fi
+  for package in "${offenders[@]}"; do
+    read -r name license <<<"$package"
+    [[ $out == *"ERROR: $name "*": license $license"[\ ,]* ]] || { printf 'no %s in:\n%s\n' "$package" "$out"; return 1; }
+  done
+  [[ $out != *'ERROR: isarray '* ]] || { printf '%s\n' "$out"; return 1; }
+  if out=$("${scan[@]}" pnpm 2>&1) || [[ $out != *'ERROR: highcharts 12.0.0: license non-standard '* ]]; then
+    printf '%s\n' "$out"
+    return 1
+  fi
+  for package in "${offenders[@]}"; do
+    read -r name license <<<"$package"
+    printf '[[frontend.licenses.accepted]]\npackage = "%s"\nlicense = "%s"\nreason = "accepted by the test"\n' "$name" "$license"
+  done >devkit.toml
+  { out=$("${scan[@]}" npm 2>&1) && [[ $out == *'Frontend licenses: 5 packages of npm/package-lock.json, none outside'* ]]; } ||
+    { printf '%s\n' "$out"; return 1; }
+  printf '[frontend.licenses]\nallowed = ["LGPL-2.1-or-later"]\n' >devkit.toml
+  { out=$("${scan[@]}" clean 2>&1) && [[ $out == *'Frontend licenses: 5 packages of clean/package-lock.json, none outside the allowed licenses.'* ]]; } ||
+    { printf '%s\n' "$out"; return 1; }
+  # the accepted entries that match nothing here would be stale
+  printf '[[frontend.licenses.accepted]]\npackage = "highcharts"\nlicense = "non-standard"\nreason = "accepted by the test"\n' >devkit.toml
+  { out=$("${scan[@]}" pnpm 2>&1) && [[ $out == *'Frontend licenses: 2 packages of pnpm/pnpm-lock.yaml, none outside'* ]]; } ||
+    { printf '%s\n' "$out"; return 1; }
 }
 
 # audit_osv clean|findings DIR TEXT...: make audit in DIR, with a dummy NVD_API_KEY and dependency-check's update off (MAVEN_ARGS the
@@ -9327,7 +9415,7 @@ each Checkstyle case	docs/contract.md tests/fixtures/checkstyle-cases/*
 +unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar	scripts/java/ClassFiles.java scripts/java/UnusedMethods.java scripts/java/unused_methods.py scripts/java/ToolNamedAnnotations.java scripts/java/tool_named_annotations.py scripts/java/UnmarkedClasses.java scripts/java/nullaway_packages.py scripts/lib/class_checks.sh java/config/nullaway-packages.txt
 unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar	tests/fixtures/unused-methods/* tests/fixtures/tool-named-annotations/* tests/fixtures/unmarked-classes/*
 +unused methods|unused_methods|tool-named|unmarked classes|NullAway|@NullMarked|skipMain|devkit\.toml entry|test-jar|audit|OSV|judge|effective-pom	scripts/java/java_config.py scripts/java/java_program.py
-audit|OSV|judge|effective-pom|gate properties|gate_properties	scripts/java/audit.sh scripts/java/audit.py scripts/java/osv.sh
+audit|OSV|judge|effective-pom|gate properties|gate_properties	scripts/java/audit.sh scripts/java/audit.py scripts/java/osv.sh scripts/lib/get_osv_scanner.sh scripts/java/frontend_licenses.sh scripts/java/frontend_licenses.py
 make coverage|coverage report	scripts/java/coverage.sh scripts/java/coverage.py scripts/java/failed_tests.py
 make check|^scripts: the pinned Maven launcher reads	scripts/java/check.sh scripts/java/version_check.py scripts/hooks.sh scripts/hooks/*
 make format|no source changed|null bug|find-sec-bugs|Spotless|spotless	scripts/java/format.sh

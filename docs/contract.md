@@ -42,6 +42,16 @@ commit = "<40-hex commit the tag resolves to>"
 "some-package" = "1.2.3"
 # quote names containing @, / or .: "@scope/name" = "1.2.3"
 
+# Optional: SPDX licenses npm packages may have beyond devkit's list (Scripts).
+[frontend.licenses]
+allowed = ["Python-2.0"]
+
+# Optional, one per npm package accepted under another license.
+[[frontend.licenses.accepted]]
+package = "@example/forms"             # package and license as make audit prints them
+license = "UNKNOWN"
+reason = "our own package, from a private registry"
+
 # Optional, one per unused method a Maven project accepts (Unused methods).
 [[java.unused-methods.accepted]]
 method = "com.example.Clock#fixedForTests(java.time.Instant)"   # as the error line prints it
@@ -290,7 +300,7 @@ include .devkit/make/python-uv.mk
   value (`MODULES += a` with `MODULES=b` inherited yields `b a`). An empty
   `COVERAGE_FLOOR` fails `check` and `test`; an empty `JAVA_VERSION` fails
   every Maven target (`scripts/lib/mvn_checked.sh`); an empty `FRONTEND_DIR`
-  means no frontend, so the frontend pin check is skipped silently: set it in
+  means no frontend, so its checks are skipped and nothing fails: set it in
   the Makefile with `:=`; a `MODULES` left empty in a workspace is caught by
   `make check` only. `common.mk` strips `MODULES` of the
   blanks a trailing comment leaves (`java-maven.mk` strips `FRONTEND_DIR` and
@@ -509,8 +519,9 @@ include .devkit/make/python-uv.mk
   `"<package>" = "<x.y.z>"` requires the project to declare the package, the
   lockfile, when there is one, to hold it, and every version of it in those
   files to be stable and at or above the minimum. It fails when the table is
-  absent, when a minimum is not a stable `x.y.z`, and on any other key under
-  `[frontend]`; an empty table checks nothing. devkit itself names no package.
+  absent, when a minimum is not a stable `x.y.z`, and on any key under
+  `[frontend]` other than `min-pins` and `licenses`, which `make audit` reads;
+  an empty table checks nothing. devkit itself names no package.
   It also checks every `@vaadin/*` version in those files against the Vaadin
   release's manifests (the core manifest, gaps filled from the dev bundle).
   - The frontend module's `vaadin.pnpm.enable`, which it asks Maven for, says
@@ -631,16 +642,16 @@ include .devkit/make/python-uv.mk
 - A Maven project's `make audit` checks the dependencies against two sources, as
   each misses advisories the other has: the OSV database, by Maven coordinates,
   and the NVD, by matching names. Both look at the build one set of Maven
-  arguments gives. OSV comes first; when it reports a finding, dependency-check
-  still runs and the target fails at the end. Accepted: `make audit` is for
-  mistakes, not for a project that sets out to deceive it, for example with a
-  parent published under other coordinates than its pom holds.
+  arguments gives. OSV comes before dependency-check, which still runs when OSV
+  reports a finding; the target then fails at the end. Accepted: `make audit` is
+  for mistakes, not for a project that sets out to deceive it, for example with
+  a parent published under other coordinates than its pom holds.
   - For OSV, cyclonedx-maven-plugin's `makeAggregateBom` writes a list of every
     module's dependencies (an SBOM) to a temporary directory, and a pinned
     osv-scanner compares it, without a network, with the database of Maven
     advisories that `make audit` downloads each time from
     `osv-vulnerabilities.storage.googleapis.com`. It prints the date of that
-    database. The list of dependencies does not leave the machine.
+    database. The list of Maven dependencies does not leave the machine.
   - A finding with a score at or above the root pom's
     `dependency-check.failBuildOnCVSS` fails, and so does one without a score.
     Above `10` none does.
@@ -656,17 +667,45 @@ include .devkit/make/python-uv.mk
     `dependency-check-suppression.xml`; so is an advisory it reports on another
     package too, as an entry covers its own package only, in every version. An
     `osv-scanner.toml` in the project is not read.
-  - A check that cannot be made stops the target before dependency-check runs,
-    for example when the scanner or the database cannot be downloaded, or when
-    the SBOM lacks a module or some of its dependencies because Maven could not
-    resolve them. A module that declares a relocated dependency beside its new
-    coordinates fails the same way, as both resolve to one artifact; the
+  - An OSV check that cannot be made stops the target before dependency-check
+    runs, for example when the scanner or the database cannot be downloaded, or
+    when the SBOM lacks a module or some of its dependencies because Maven could
+    not resolve them. A module that declares a relocated dependency beside its
+    new coordinates fails the same way, as both resolve to one artifact; the
     redundant declaration has to go.
   - A module that `[[java.audit.skipped]]` accepts (below) is left out of the
     SBOM too. The plugin leaves modules out by artifactId, so another module
     with the same artifactId fails.
   - Dependencies in test scope are left out, as for dependency-check. So is one
     with a scope of its own that is not Maven's; dependency-check sees that one.
+- Where `FRONTEND_DIR` is set, `make audit` also checks the license of every npm
+  package that directory's `pnpm-lock.yaml`, or else its `package-lock.json`,
+  lists, for every platform. The pinned osv-scanner asks `api.deps.dev` for the
+  licenses, which gets the names and versions of these packages, private ones
+  included. Allowed are `0BSD`, `Apache-2.0`, `BlueOak-1.0.0`, `BSD-2-Clause`,
+  `BSD-3-Clause`, `CC-BY-4.0`, `CC0-1.0`, `ISC`, `MIT`, `MIT-0`, `MPL-2.0` and
+  `Zlib`, and the SPDX ids in `allowed` under `[frontend.licenses]`; of an `OR`
+  one side is enough, of an `AND` both are needed.
+  - Any other package fails, also one under a text of its own (`non-standard`,
+    as commercial licenses are) or whose license deps.dev does not know
+    (`UNKNOWN`: a private, git or just published package), unless a
+    `[[frontend.licenses.accepted]]` entry accepts it with its `package` and
+    `license` as printed and a non-blank `reason`. An entry covers every
+    version, and one that matches nothing fails, also where there is no
+    lockfile.
+  - The check runs before OSV. A failure, or a check that cannot be made, does
+    not stop the target, which goes on to OSV and fails at the end. A lockfile
+    that lists no package cannot be checked.
+  - It goes by the license the package declares, also where a license file it
+    ships says otherwise. A script the pages load from another site at run time
+    is not seen.
+  - Accepted: a package from the project's own files (`link:`, `file:`), a
+    module `FRONTEND_DIR` does not name and a frontend with neither lockfile are
+    not checked. `make audit` says so for the last, and where `FRONTEND_DIR` is
+    empty while a module has a `pnpm-lock.yaml`. A package from a private
+    registry is judged by the npmjs package of the same name and version, where
+    there is one. A change from one license text of its own to another is not
+    seen.
 - For the NVD, `make audit` runs OWASP dependency-check's `aggregate`
   goal once over the whole project, writing one report, by default
   `target/dependency-check-report.html` at the root. The goal runs at the
@@ -2415,10 +2454,11 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   allows only the names the parent lists in `includedLicenses`, compared
   exactly: a dependency under any other fails the build, and one passes when any
   one of its licenses is listed, since Maven reads a pom's licenses as
-  alternatives. Three things are never checked: the npm packages of a Vaadin
-  frontend, since the plugin reads Maven dependencies only; with `failOnMissing`
-  off, a dependency with no license, which passes (the plugin keys it "Unknown
-  license", which is listed); and a system-scope dependency. The
+  alternatives. Three things the plugin never checks: the npm packages of a
+  Vaadin frontend, whose licenses `make audit` checks ([Scripts](#scripts));
+  with `failOnMissing` off, a dependency with no license, which passes (the
+  plugin keys it "Unknown license", which is listed); and a system-scope
+  dependency. The
   "Unknown license" entry lets `failOnMissing` report a dependency with no
   license; a project that replaces the list keeps it, or such a dependency
   fails as forbidden instead. The parent sets no `excludedLicenses`: every name
@@ -3371,10 +3411,11 @@ applies to a project that inherits it. It adds:
   integration adds React's packages to every install of the frontend's packages
   and, once a commercial Vaadin component is on the module's classpath,
   `@vaadin/react-components-pro`, which brings the commercially licensed web
-  components and Highcharts. A module without React views, and without
-  components built on Vaadin's `ReactAdapterComponent`, switches it off by
-  setting the property to `false` in its `<properties>`, never on one command
-  line: a build with the other value rewrites the frontend files. At `false`
+  components and Highcharts, which fail `make audit`'s license check. A module
+  without React views, and without components built on Vaadin's
+  `ReactAdapterComponent`, switches it off by setting the property to `false` in
+  its `<properties>`, never on one command line: a build with the other value
+  rewrites the frontend files. At `false`
   Vaadin does not use the bundles it ships prebuilt, which contain React, but
   builds its own, which needs Node and the npm registry. So the module commits
   the frontend files the command below writes, without which `make install`
@@ -3572,8 +3613,9 @@ altered in the local repository, fails the build with
   path already in the file.
 - A plain `mvn` outside the targets is not checked, and neither is anything
   downloaded outside Maven (dependency-check's vulnerability data,
-  `make audit`'s osv-scanner, which has a sha256 pin of its own, and its OSV
-  database, which changes daily and has none,
+  `make audit`'s osv-scanner, which has a sha256 pin of its own, its OSV
+  database, which changes daily and has none, and the licenses it gets from
+  `api.deps.dev`, which have none either,
   `-Dnative`'s native-image toolchain or builder image, and a Vaadin module's
   Node at `vaadin.node.version`, the pnpm that Vaadin runs through npx, at a
   version of its own choice, and the npm packages its frontend build

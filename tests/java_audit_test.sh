@@ -42,6 +42,9 @@
 # Maven. With the file only below a module, in target/, in node_modules or in a
 # nested checkout, pnpm is not run. A find that does not run is refused. A
 # curl stub sits first on PATH, so no case can reach the network.
+# The license cases: where FRONTEND_DIR is set, frontend_licenses.sh scans the frontend's lockfile before the first
+# Maven run (the scanner stub logs the license scan apart), and its failure fails the target however it ends, after
+# OSV and dependency-check; the script's own statuses are checked by calling it.
 # Prints PASS/FAIL per check. No Maven, no network.
 set -euo pipefail
 
@@ -115,7 +118,8 @@ cat >"$work/bin/mvn" <<'MVN'
 echo decoy >>"$MVN_LOG"
 exit 1
 MVN
-# the curl stub: logs its arguments and the key it sees to $CURL_LOG; fails when CURL_FAIL is set; for `--help all` prints
+# the curl stub: logs its arguments and the key it sees to $CURL_LOG; fails when CURL_FAIL is set; interrupts its process
+# group at the scanner's download when CURL_INT is set; for `--help all` prints
 # nothing; for a download writes the response header (-D) and serves the zip CURL_ZIP, else the default one
 cat >"$work/bin/curl" <<'CURL'
 #!/bin/bash
@@ -126,17 +130,20 @@ for arg; do
   prev=$arg
 done
 [[ -z ${CURL_FAIL-} ]] || exit 22
+# an interrupt during the scanner's download, sent to the whole process group as a terminal sends it
+[[ -z ${CURL_INT-} || " $* " != *osv-scanner/releases/* ]] || { kill -INT 0; exit 1; }
 [[ -n ${target-} ]] || exit 0
 [[ -z ${headers-} ]] || printf 'HTTP/2 200\r\nlast-modified: Fri, 18 Dec 2026 23:48:30 GMT\r\n\r\n' >"$headers"
 cp "${CURL_ZIP:-$DB_ZIP}" "$target"
 CURL
 chmod +x "$mvn_bin/mvn" "$work/bin/mvn" "$work/bin/curl"
 
-# osv.sh's pinned scanner, seeded into the tools cache under its version and platform: a stub that logs to $SCAN_LOG what it
-# sees (arguments, working directory, the key, the database directory, the size of its --config file, how many Maven runs
-# came before it), exits 127 when its SBOM is missing, else writes the report REPORT_FILE names (default: no finding)
-# and exits SCAN_RC
-osv_version=$(sed -n 's/^version=//p' "$root/scripts/java/osv.sh")
+# the pinned scanner of get_osv_scanner.sh, seeded into the tools cache under its version and platform: a stub that logs to
+# $SCAN_LOG what it sees (arguments, working directory, the key, the size of its --config file, how many Maven runs came
+# before it, the database directory), exits 127 when its SBOM is missing, else writes the report REPORT_FILE names
+# (default: no finding) and exits SCAN_RC. The license scan (--licenses) logs to $SCAN_LOG.licenses, the lockfile it reads
+# included, writes the report LICENSE_REPORT names (default: one MIT package) and exits LICENSE_RC
+osv_version=$(sed -n 's/^version=//p' "$root/scripts/lib/get_osv_scanner.sh")
 case $(uname -m) in x86_64) osv_arch=amd64 ;; aarch64 | arm64) osv_arch=arm64 ;; *) osv_arch=$(uname -m) ;; esac
 scanner=$XDG_CACHE_HOME/devkit/tools/osv-scanner-$osv_version-$(uname -s | tr '[:upper:]' '[:lower:]')_$osv_arch/osv-scanner
 mkdir -p "${scanner%/*}"
@@ -147,9 +154,19 @@ for arg; do
   case $prev in --output-file) report=$arg ;; --config) config=$arg ;; esac
   prev=$arg
 done
+seen() {
+  printf 'args=%s\ncwd=%s\nkey=%s\n' "$*" "$PWD" "${NVD_API_KEY-unset}"
+  printf 'offline=%s\n' "${OSV_SCANNER_OFFLINE-unset}"
+  printf 'config-size=%s\nmaven-runs=%s\n' "$(wc -c <"$config" | tr -d ' ')" "$(cat "$MVN_LOG.n" 2>/dev/null || echo 0)"
+}
+if [[ " $* " == *' --licenses='* ]]; then
+  { seen "$@" && printf 'lockfile=%s\n' "$(cat "${*: -1}")"; } >>"$SCAN_LOG.licenses"
+  cp "${LICENSE_REPORT:-$REPORT_MIT}" "$report"
+  exit "${LICENSE_RC:-0}"
+fi
 {
-  printf 'args=%s\ncwd=%s\nkey=%s\ndb=%s\n' "$*" "$PWD" "${NVD_API_KEY-unset}" "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY-}"
-  printf 'config-size=%s\nmaven-runs=%s\n' "$(wc -c <"$config" | tr -d ' ')" "$(cat "$MVN_LOG.n")"
+  seen "$@"
+  printf 'db=%s\n' "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY-}"
   printf 'database=%s\n' "$([[ -f $OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/Maven/all.zip ]] && echo present || echo absent)"
 } >>"$SCAN_LOG"
 [[ -f ${*: -1} ]] || exit 127
@@ -160,6 +177,7 @@ chmod +x "$scanner"
 # fixtures: the database (a zip with one entry), an SBOM of the default effective POM's project with one dependency, osv-scanner's
 # report for it without and with a finding (scored 7.5, above the default threshold 0)
 export DB_ZIP=$work/db.zip SBOM_DEFAULT=$work/sbom.json REPORT_CLEAN=$work/report-clean.json REPORT_FINDING=$work/report-finding.json
+export REPORT_MIT=$work/report-mit.json REPORT_OFFENDER=$work/report-offender.json
 python3 -I - "$work" <<'PY'
 import json, sys, zipfile
 w = sys.argv[1]
@@ -171,6 +189,9 @@ package = {"package": {"name": "lib:x", "version": "1.0", "ecosystem": "Maven", 
 for name, extra in (("clean", {}), ("finding", {"vulnerabilities": [{"id": "GHSA-aaaa-bbbb-cccc", "aliases": ["CVE-2026-1"]}],
                     "groups": [{"ids": ["GHSA-aaaa-bbbb-cccc"], "aliases": ["GHSA-aaaa-bbbb-cccc", "CVE-2026-1"], "max_severity": "7.5"}]})):
     json.dump({"results": [{"source": {"path": "bom.json", "type": "sbom"}, "packages": [{**package, **extra}]}]}, open(f"{w}/report-{name}.json", "w"))
+for name, package, version, extra in (("mit", "isarray", "2.0.5", {"licenses": ["MIT"]}),
+                                      ("offender", "highcharts", "12.0.0", {"licenses": ["non-standard"], "license_violations": ["non-standard"]})):
+    json.dump({"results": [{"packages": [{"package": {"name": package, "version": version, "ecosystem": "npm"}, **extra}]}]}, open(f"{w}/report-{name}.json", "w"))
 PY
 printf 'not a zip' >"$work/notzip"
 
@@ -199,7 +220,8 @@ new_project() {
 # directory $SUB names below it); leaves the exit status in $rc,
 # stderr in $err, stdout in $out (a file), the fake Maven's log in $log (empty
 # when it did not run), the curl stub's in $curl_log and the scanner stub's in $scan_log; every temporary directory
-# is made in $work/tmp, which is empty again after a run that cleaned up.
+# is made in $work/tmp, which is empty again after a run that cleaned up. $license_log is the scanner stub's log of the
+# license scan.
 # NVD_API_KEY comes only from the arguments; a PATH=... argument replaces the
 # default PATH, which holds the decoy mvn and the curl stub first (the stub
 # cases pass their stub's directory before those).
@@ -213,11 +235,13 @@ run_audit() {
   : >"$log"
   : >"$curl_log"
   : >"$scan_log"
+  license_log=$scan_log.licenses
+  : >"$license_log"
   rm -f "$log.n" "$log".supp*
   rm -rf "$work/tmp"
   mkdir "$work/tmp"
   rc=0
-  err=$(cd "$work/$name" && env -u NVD_API_KEY PATH="$work/bin:$PATH" JAVA_VERSION=25 MVN_LOG="$log" CURL_LOG="$curl_log" SCAN_LOG="$scan_log" TMPDIR="$work/tmp" \
+  err=$(cd "$work/$name" && env -u NVD_API_KEY -u FRONTEND_DIR PATH="$work/bin:$PATH" JAVA_VERSION=25 MVN_LOG="$log" CURL_LOG="$curl_log" SCAN_LOG="$scan_log" TMPDIR="$work/tmp" \
     DEVKIT="$root" PROJECT_ROOT="$work/$name${SUB:+/$SUB}" "$@" "$root/scripts/java/audit.sh" 2>&1 >"$out") || rc=$?
 }
 
@@ -851,5 +875,164 @@ check "-DsuppressionFile between a tab and a newline in MAVEN_ARGS: refused nami
 printf -- '-B\n# -DsuppressionFile=x.xml\n-Dfoo=a -DsuppressionFile=b\n' >"$work/suppargs/.mvn/maven.config"
 run_audit suppargs NVD_API_KEY=from-env
 check "a commented-out -DsuppressionFile, and one inside another argument's line, in .mvn/maven.config: Maven reads neither, exits 0" exited 0
+
+# the frontend's npm licenses (scripts/java/frontend_licenses.sh), where FRONTEND_DIR is set: before the first Maven run; a
+# failure lets OSV and dependency-check run and fails the target at the end
+offender_line='ERROR: highcharts 12.0.0: license non-standard (no SPDX id), not allowed in devkit.toml'
+licenses_failed='ERROR: make audit fails: the frontend license check failed (above, before Maven ran).'
+# license_args: the license scan's one command line, with what allowlist prints for the project
+license_args() {
+  local allowed
+  allowed=$(cd "$work/lic" && python3 -I "$root/scripts/java/frontend_licenses.py" allowlist) && [[ $allowed == *,Python-2.0 ]] &&
+    grep -qxF "args=scan source --licenses=$allowed --x-disable-plugins vulnmatch/osvdev --format json --all-packages --config empty.toml --output-file report.json -L $1" "$license_log"
+}
+# in_private_directory: the license scan ran once, in a directory of its own, which the run made and removed
+in_private_directory() { [[ $(grep -c '^args=' "$license_log") == 1 ]] && grep -q "^cwd=$work/tmp/" "$license_log" && no_temp; }
+license_not_run() { [[ ! -s $license_log ]]; }
+# failed_at_end: exit 1, dependency-check ran and completed, the last line says the license check failed
+failed_at_end() { rc_is 1 && log_has "$plugin:aggregate" && grep -qF 'Dependency-check completed.' "$out" && [[ $(last_line) == "$licenses_failed" ]]; }
+
+new_project lic
+printf '[frontend.licenses]\nallowed = ["Python-2.0"]\n' >>"$work/lic/devkit.toml"
+echo 'package-lock of lic' >"$work/lic/package-lock.json"
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=.
+check "licenses: a clean check passes and dependency-check runs" ran_audit
+check "licenses: it prints the judgement, naming the lockfile" \
+  grep -qxF 'Frontend licenses: 1 package of ./package-lock.json, none outside the allowed licenses.' "$out"
+check "licenses: the scanner's arguments, with the project's allowed license" license_args package-lock.json
+check "licenses: without a pnpm-lock.yaml it reads package-lock.json" grep -qxF 'lockfile=package-lock of lic' "$license_log"
+check "licenses: the scanner ran before Maven" grep -qx 'maven-runs=0' "$license_log"
+check "licenses: the scanner's config is empty" grep -qx 'config-size=0' "$license_log"
+check "licenses: the key is in no environment of the scanner" no_key_in "$license_log"
+check "licenses: the scanner ran in a temporary directory, which is gone" in_private_directory
+echo 'pnpm-lock of lic' >"$work/lic/pnpm-lock.yaml"
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. PATH="$work/stubs/goodpnpm:$work/bin:$PATH" PNPM_LOG="$pnpm_log"
+check "licenses: a pnpm-lock.yaml beside package-lock.json is the one read" grep -qxF 'lockfile=pnpm-lock of lic' "$license_log"
+check "licenses: the pnpm-lock.yaml is the -L argument" license_args pnpm-lock.yaml
+rm "$work/lic/pnpm-lock.yaml"
+run_audit lic NVD_API_KEY=from-env
+check "licenses: without FRONTEND_DIR dependency-check runs" ran_audit
+check "licenses: without FRONTEND_DIR no license scan" license_not_run
+
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. LICENSE_REPORT="$REPORT_OFFENDER" LICENSE_RC=1
+check "licenses: an offender fails the target after dependency-check ran, the last line saying so" failed_at_end
+check "licenses: an offender is named" err_has "$offender_line"
+check "licenses: an offender alone: OSV is not said to have failed" not_grep 'OSV check failed' <(printf '%s\n' "$err")
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. LICENSE_RC=127
+check "licenses: a scanner that exits 127, with a clean report, fails the target after dependency-check ran" failed_at_end
+check "licenses: a scanner that exits 127 is said so" err_has "osv-scanner failed (exit 127"
+both_failed() { rc_is 1 && log_has "$plugin:aggregate" && [[ $err == *"ERROR: make audit fails: the OSV check failed"*$'\n'"$licenses_failed" ]]; }
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. LICENSE_REPORT="$REPORT_OFFENDER" LICENSE_RC=1 REPORT_FILE="$REPORT_FINDING" SCAN_RC=1
+check "licenses: an offender and an OSV finding: both named at the end" both_failed
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. LICENSE_RC=127 REPORT_FILE="$REPORT_FINDING" SCAN_RC=1
+check "licenses: a scanner that exits 127 and an OSV finding: both named at the end" both_failed
+# the other ways the target ends name the license failure too
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. LICENSE_RC=127 SCAN_RC=127
+check "licenses: an OSV scan that stops the target names the license failure too" stopped_with_2 "dependency-check was not run" "$licenses_failed"
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. LICENSE_RC=127 MVN_AGG_FAIL=1
+dc_and_licenses_named() { rc_is 3 && err_has "ERROR: dependency-check failed (exit 3" && [[ $(last_line) == "$licenses_failed" ]]; }
+check "licenses: a failing dependency-check keeps its status and names the license failure too" dc_and_licenses_named
+
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=nowhere
+check "licenses: a FRONTEND_DIR that is no directory fails the target after dependency-check ran" failed_at_end
+check "licenses: a FRONTEND_DIR that is no directory is said so" err_has "FRONTEND_DIR names no directory this user can enter"
+mkdir "$work/lic/bare"
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=bare
+check "licenses: no lockfile passes" ran_audit
+check "licenses: no lockfile is said so" \
+  grep -qxF 'Frontend licenses: bare has no pnpm-lock.yaml or package-lock.json, so the licenses of its npm packages are not checked.' "$out"
+check "licenses: no lockfile: no license scan" license_not_run
+mkdir "$work/lic/-a:b,c"
+echo 'lockfile of an odd directory' >"$work/lic/-a:b,c/pnpm-lock.yaml"
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=-a:b,c
+check "licenses: a directory with a leading dash, a colon and a comma: its lockfile is read" \
+  grep -qxF 'lockfile=lockfile of an odd directory' "$license_log"
+check "licenses: a directory with a leading dash, a colon and a comma: the scanner gets the bare name" license_args pnpm-lock.yaml
+
+printf '[frontend.licenses]\nallowed = ["Python-2.0"]\n[[frontend.licenses.accepted]]\npackage = "a"\nlicense = "UNKNOWN"\nreason = "r"\n' \
+  >>"$work/lic/devkit.toml.accepted"
+cp "$work/lic/devkit.toml" "$work/lic/devkit.toml.saved"
+printf '[devkit]\nversion = "v%s"\n' "$version" | cat - "$work/lic/devkit.toml.accepted" >"$work/lic/devkit.toml"
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=bare
+check "licenses: accepted entries without a lockfile fail the target after dependency-check ran" failed_at_end
+check "licenses: accepted entries without a lockfile are said so" err_has "accepts 1 package license, but bare has no pnpm-lock.yaml"
+cp "$work/lic/devkit.toml.saved" "$work/lic/devkit.toml"
+
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. MVN_EFFECTIVE_FAIL=1 LICENSE_RC=127
+maven_failed_and_licenses_named() {
+  rc_is 1 && err_has "ERROR: Maven could not write the effective POM" && ! log_has "$plugin:aggregate" && [[ $(last_line) == "$licenses_failed" ]]
+}
+check "licenses: a failing first Maven run names the license failure last" maven_failed_and_licenses_named
+
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. OSV_SCANNER_OFFLINE=true
+offline_unset() { grep -qx offline=unset "$license_log" && grep -qx offline=unset "$scan_log"; }
+check "licenses: an OSV_SCANNER_OFFLINE of the caller reaches neither scan" offline_unset
+
+# an interrupt during the scanner's download: audit.sh in a process group of its own, which the curl stub signals
+own_group='import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setsid(); os.execv(sys.argv[1], sys.argv[1:])'
+mv "${scanner%/*}" "${scanner%/*}.away"
+run_audit lic NVD_API_KEY=from-env FRONTEND_DIR=. CURL_INT=1 python3 -c "$own_group"
+rm -rf "${scanner%/*}"
+mv "${scanner%/*}.away" "${scanner%/*}"
+interrupted() { rc_is 1 && grep -qF osv-scanner/releases/ "$curl_log" && maven_not_run && no_temp; }
+check "licenses: an interrupt during the license step's download ends the target before Maven" interrupted
+
+not_set='Frontend licenses: FRONTEND_DIR is not set, so the licenses of the npm packages in the modules'\'' pnpm-lock.yaml are not checked.'
+run_pnpm goodpnpm
+check "licenses: without FRONTEND_DIR, a module's pnpm-lock.yaml is said to be unchecked" grep -qxF "$not_set" "$out"
+check "licenses: without FRONTEND_DIR, a module's pnpm-lock.yaml: dependency-check runs" ran_audit
+run_audit env NVD_API_KEY=from-env
+check "licenses: without FRONTEND_DIR and without a pnpm-lock.yaml nothing is said of licenses" not_grep 'Frontend licenses' "$out"
+
+# the script's own statuses: 1 where the project has to act, 2 where the check was not made
+# run_licenses [ENV=VALUE...] DIR: frontend_licenses.sh DIR in project lic; leaves $rc and $err
+run_licenses() {
+  license_log=$work/direct.licenses
+  : >"$license_log"
+  rm -rf "$work/tmp"
+  mkdir "$work/tmp"
+  rc=0
+  err=$(cd "$work/lic" && env "${@:1:$#-1}" DEVKIT="$root" PATH="$work/bin:$PATH" MVN_LOG="$work/direct.mvn" SCAN_LOG="$work/direct" \
+    TMPDIR="$work/tmp" "$root/scripts/java/frontend_licenses.sh" "${!#}" 2>&1 >/dev/null) || rc=$?
+}
+run_licenses NVD_API_KEY=from-env .
+check "licenses script: a clean check exits 0" rc_is 0
+check "licenses script: the scanner does not see the key" no_key_in "$license_log"
+run_licenses LICENSE_REPORT="$REPORT_OFFENDER" LICENSE_RC=1 .
+check "licenses script: an offender exits 1" rc_is 1
+run_licenses LICENSE_RC=127 .
+check "licenses script: a scanner that exits 127 exits 2" rc_is 2
+check "licenses script: a scanner that exits 127: every temporary directory is gone" no_temp
+run_licenses nowhere
+check "licenses script: no directory exits 1" rc_is 1
+mkdir "$work/lic/dangling"
+ln -s nothing "$work/lic/dangling/pnpm-lock.yaml"
+run_licenses dangling
+check "licenses script: a pnpm-lock.yaml that links to nothing exits 2" rc_is 2
+echo 'a package-lock' >"$work/lic/dangling/package-lock.json"
+run_licenses dangling
+check "licenses script: a pnpm-lock.yaml that links to nothing beside a package-lock.json exits 2" rc_is 2
+check "licenses script: a pnpm-lock.yaml that links to nothing: the package-lock.json is not scanned instead" license_not_run
+if [[ $(id -u) != 0 ]]; then # root enters a directory whatever its mode
+  mkdir "$work/lic/closed"
+  chmod a-x "$work/lic/closed"
+  run_licenses closed
+  chmod u+x "$work/lic/closed"
+  check "licenses script: a directory that cannot be entered exits 1" rc_is 1
+fi
+mkdir "$work/lic/notafile" "$work/lic/notafile/pnpm-lock.yaml"
+run_licenses notafile
+check "licenses script: a lockfile that cannot be copied exits 2" rc_is 2
+check "licenses script: a lockfile that cannot be copied: every temporary directory is gone" no_temp
+mv "${scanner%/*}" "${scanner%/*}.away"
+run_licenses CURL_FAIL=1 .
+mv "${scanner%/*}.away" "${scanner%/*}"
+check "licenses script: a scanner that cannot be installed exits 2" rc_is 2
+printf '[frontend.licenses]\nallowed = "MIT"\n' >"$work/lic/devkit.toml"
+mv "${scanner%/*}" "${scanner%/*}.away"
+run_licenses CURL_FAIL=1 .
+mv "${scanner%/*}.away" "${scanner%/*}"
+check "licenses script: an invalid [frontend.licenses] exits 1, before the scanner's download" rc_is 1
+check "licenses script: an invalid [frontend.licenses]: no scan" license_not_run
 
 [[ $fails == 0 ]]

@@ -24,10 +24,11 @@
 # `audit` reads NVD_API_KEY from the environment, else from .env.build, which
 # git must ignore where it answers for the directory (docs/contract.md,
 # "Scripts"), and fails without one. It checks the build's dependencies against
-# two sources: osv-scanner over the SBOM cyclonedx-maven-plugin writes (its
-# findings print first; it needs no key and sees none), then OWASP
-# dependency-check, which still runs after an OSV finding; either one fails the
-# target.
+# two sources: osv-scanner over the SBOM cyclonedx-maven-plugin writes (it needs
+# no key and sees none), then OWASP dependency-check, which still runs after an
+# OSV finding; either one fails the target. Where FRONTEND_DIR is set it first
+# checks the licenses of the frontend's npm packages against [frontend.licenses]
+# of devkit.toml; a failure there does not stop the two, but fails the target.
 
 # An inherited FRONTEND_DIR or JAVA_VERSION never counts (see common.mk's
 # PROJECT_ROOT); a command-line value, and `make -e`, still do. Only these
@@ -66,7 +67,7 @@ test: ## Run the Maven test suite (mvn verify), check that it left the frontend 
 coverage: ## Run all tests incl. ITs with JaCoCo; write .coverage.md
 	@"$(DEVKIT)/scripts/java/coverage.sh"
 
-audit: ## Check the dependencies against OSV and the NVD (NVD_API_KEY or .env.build)
+audit: ## Check the dependencies against OSV and the NVD (NVD_API_KEY or .env.build) and, with FRONTEND_DIR, its npm packages' licenses
 	@"$(DEVKIT)/scripts/java/audit.sh"
 
 clean: ## mvn clean, plus logs and frontend build output that git ignores

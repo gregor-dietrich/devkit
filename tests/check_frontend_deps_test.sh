@@ -246,7 +246,10 @@ project 1.2.3 1.2.3 $'[frontend]\nmin-pins = "x"'
 expect "a min-pins that is not a table fails" 1 "[frontend.min-pins] in $proj/devkit.toml must be a table" \
   core_jar dev_jar
 project 1.2.3 1.2.3 $'[frontend]\nother = 1\n\n[frontend.min-pins]'
-expect "a stray key under [frontend] fails" 1 "under [frontend] in" core_jar dev_jar
+expect "a stray key under [frontend] fails" 1 \
+  "devkit.toml: other; only [frontend.min-pins] and [frontend.licenses] are read." core_jar dev_jar
+project 1.2.3 1.2.3 $'[frontend.licenses]\nallowed = ["Python-2.0"]\n\n[frontend.min-pins]'
+expect "[frontend.licenses] beside min-pins passes" 0 "$passed" core_jar dev_jar
 project 1.2.2 1.2.3 "$pins"
 resolve=fail expect "a minimum's error still shows when the bundle step fails" 1 \
   "somepkg is 1.2.2 in package.json" core_jar

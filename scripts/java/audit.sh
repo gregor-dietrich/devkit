@@ -136,7 +136,11 @@ fi
 python3 -I "$DEVKIT/scripts/java/audit.py" check-config
 help=$(help_plugin "$DEVKIT")
 tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
+# A failed license check lets OSV and dependency-check run and fails the target however it ends, which the EXIT trap
+# says last. An interrupt ends the run, also where the step it hit exits with a status of its own.
+licenses=0
+trap 'rm -rf -- "$tmp"; ((licenses == 0)) || echo "ERROR: make audit fails: the frontend license check failed (above, before Maven ran)." >&2' EXIT
+trap 'exit 1' HUP INT TERM
 effective=$tmp/effective-pom.xml sbom=$tmp/sbom/bom.json suppressions=$tmp/dependency-check-suppression.xml
 excluded=$(python3 -I "$DEVKIT/scripts/java/audit.py" excluded)
 forced=(-DfailBuildOnCVSS=0 -DfailOnError=true -DskipRuntimeScope=false -DskipProvidedScope=false -DskipSystemScope=false
@@ -146,6 +150,12 @@ forced=(-DfailBuildOnCVSS=0 -DfailOnError=true -DskipRuntimeScope=false -DskipPr
     -DsuppressionFile="$suppressions"
     -DoutputFormat=json -DoutputName=bom -DoutputDirectory="${sbom%/*}" -DoutputReactorProjects=false
     -Dcyclonedx.skip=false -Dcyclonedx.skipAttach=true -DexcludeTypes= -DexcludeGroupId= -DexcludeArtifactId="$excluded")
+# The frontend's npm licenses come first: they need no Maven run.
+if [[ -n ${FRONTEND_DIR:-} ]]; then
+    "$DEVKIT/scripts/java/frontend_licenses.sh" "$FRONTEND_DIR" || licenses=$?
+elif [[ -n $pom ]]; then
+    echo "Frontend licenses: FRONTEND_DIR is not set, so the licenses of the npm packages in the modules' pnpm-lock.yaml are not checked."
+fi
 # The first run judges before the long analysis, so a refusal costs seconds, and writes the SBOM in the same Maven
 # run, so both goals see one model. check-poms comes before OSV, whose downloads a refused build never reaches.
 # The second runs the help plugin and dependency-check in one Maven run, so both goals see one model, and judges
@@ -157,9 +167,9 @@ forced=(-DfailBuildOnCVSS=0 -DfailOnError=true -DskipRuntimeScope=false -DskipPr
 }
 python3 -I "$DEVKIT/scripts/java/audit.py" check-poms "$effective"
 
-# OSV runs first: its judgement writes the suppressions dependency-check reads. 1 (findings) lets dependency-check
-# run, so one run lists both sources' findings, and fails the target at the end; anything but 0 or 1 is that
-# scan not judged, which stops here.
+# OSV runs before dependency-check: its judgement writes the suppressions dependency-check reads. 1 (findings) lets
+# dependency-check run, so one run lists both sources' findings, and fails the target at the end; anything but 0 or 1
+# is that scan not judged, which stops here.
 osv=0
 "$DEVKIT/scripts/java/osv.sh" "$effective" "$sbom" "$suppressions" || osv=$?
 rm -f "$effective"
@@ -200,7 +210,5 @@ done
     exit 1
 }
 echo "Dependency-check completed. Report: ${found[*]}"
-((osv == 0)) || {
-    echo "ERROR: make audit fails: the OSV check failed (above, before dependency-check ran)." >&2
-    exit 1
-}
+((osv == 0)) || echo "ERROR: make audit fails: the OSV check failed (above, before dependency-check ran)." >&2
+((osv == 0 && licenses == 0)) || exit 1

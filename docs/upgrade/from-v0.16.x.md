@@ -90,5 +90,14 @@
   no longer on one of `PATH`. A job that runs such tests without that Node
   downloads it. A module that wants the Node of `PATH`, for its build too, sets
   `vaadin.require.home.node` to `false`.
+- In a project with a `FRONTEND_DIR`, `make audit` now fails on an npm package
+  whose license devkit's list does not hold, commercial ones included. Run it
+  with the bump. Replace each package it names, add its SPDX license to
+  `allowed` under `[frontend.licenses]` in `devkit.toml`, or accept it with a
+  `[[frontend.licenses.accepted]]` entry (`.devkit/docs/contract.md`,
+  "Scripts").
+- The job that runs `make audit` in such a project needs access to
+  `api.deps.dev` (port 443), which gets the names and versions of the frontend's
+  packages, private ones included.
 - The license allowlist gains `0BSD`. A project that appended an
   `<includedLicense>` for it can drop that entry.

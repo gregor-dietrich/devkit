@@ -60,9 +60,12 @@ break a gate silently.
   (`scripts/devkitw.sh`); what fetches, verifies and seals a tool
   (`scripts/lib/get_uv.sh`, `scripts/lib/node_closure.sh`,
   `scripts/lib/fetch.sh`, `scripts/lib/pinned_maven.sh`, which pins the
-  Maven every Java target runs, `scripts/java/osv.sh`, which pins the
-  osv-scanner `make audit` runs and decides whether a scan that did not happen
-  can pass, `scripts/lint_python.sh`, which pins the ruff that lints devkit's
+  Maven every Java target runs, `scripts/lib/get_osv_scanner.sh`, which pins the
+  osv-scanner `make audit` runs, `scripts/java/osv.sh`, which decides whether a
+  scan that did not happen can pass, `scripts/java/frontend_licenses.sh` and
+  `scripts/java/frontend_licenses.py`, which decide the same for the license
+  scan and which licenses a frontend's npm packages may have,
+  `scripts/lint_python.sh`, which pins the ruff that lints devkit's
   own Python and decides whether a type check that skipped a file can pass,
   `scripts/lib/sha256.sh`,
   `scripts/lib/sealed_dir.sh`,
@@ -81,8 +84,8 @@ break a gate silently.
   which holds the NVD key, is read, `scripts/java/audit.py`, which judges the
   project's plugin settings, the modules it leaves out and the OSV findings,
   and writes the suppressions dependency-check gets, and
-  `scripts/java/java_config.py`, which reads the accepted entries of both Java
-  checks);
+  `scripts/java/java_config.py`, which reads the accepted entries of these
+  checks, of the license scan and of the unused-methods check);
   what pins the Maven plugin closure (`java/checksums/`,
   `scripts/maven_checksums.sh`,
   `scripts/lib/get_maven.sh`, `scripts/lib/mvn_checked.sh`,
