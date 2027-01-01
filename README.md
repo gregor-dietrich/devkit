@@ -149,7 +149,11 @@ gate (jscpd), `make test` needs them for that gate, and `make format` for
 and verify the pinned gitleaks once. So does the first target of a Maven
 project on a machine, which fetches and verifies the pinned Maven the same
 way (`DEVKIT_MAVEN_MIRROR`: [Parent POM](docs/contract.md#parent-pom));
-every Java target runs that Maven, never `mvn` on `PATH`. `make audit` also
+every Java target runs that Maven, never `mvn` on `PATH`. The plugins and
+dependencies Maven downloads do not follow `DEVKIT_MAVEN_MIRROR`: where
+Central's rate limit (429) fails a CI job, also give Maven a mirror of Central
+that you trust, for example with the input `mvn-mirrors` of
+`actions/setup-java` (v6.2.0 or later). `make audit` also
 needs pnpm in a Maven project that commits a `pnpm-lock.yaml`, as one on the
 Vaadin parent does by default, and, in every Maven project, curl and access to
 `github.com` (once, for the pinned osv-scanner) and

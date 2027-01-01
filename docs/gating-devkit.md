@@ -141,6 +141,9 @@ fixtures also lock certifi at or above `CERTIFI_FLOOR`, which that test checks.
 `version_check.py` reports a newer release whatever its age; a younger one
 waits, and a Quarkus release off the LTS line stays out.
 
+A bump of the java jobs' JDK first checks the new build's signature, as the
+comment above its download in `.gitea/workflows/ci.yml` describes.
+
 A plugin bump regenerates `tests/gate_properties.txt`, the user properties of
 the gate goals in the pinned plugin jars, with `python3 -I
 tests/gate_properties_current.py --write java/checksums/checksums.sha256
