@@ -57,6 +57,8 @@ printf '%s\n' 'SHELL := /bin/bash' '.PHONY: lint-repo test' 'lint-repo test:' \
   $'\t@echo "$@ index=$${GIT_INDEX_FILE-unset} dir=$${GIT_DIR-unset}" >>"$$HOOK_LOG"' \
   $'\t@[ "$${FAIL-}" != "$@" ] || { echo "INTENDED $@ FAILURE"; exit 23; }' \
   $'\t@[ "$@" != test ] || eval "$${DURING-}"' >"$src/Makefile"
+# The listing target make gate and pre-push run: common.mk's own rule.
+sed -n '/^gate-makefiles:/,/^$/p' "$root/make/common.mk" >>"$src/Makefile"
 echo one >"$src/file"
 git -C "$src" add -A
 git -C "$src" commit -q -m one
@@ -1238,8 +1240,9 @@ unwarned() { # true, with a SKIP line, when a machine-wide mavenrc makes "no war
   f=$(sysrc) || return 1
   echo "SKIP: $f exists; not asserting the absence of a warning" >&2
 }
-settings_xml() { # settings_xml KIND: writes $HOME/.m2/settings.xml
-  mkdir -p "$HOME/.m2"
+settings_xml() { # settings_xml KIND [FILE]: writes FILE, $HOME/.m2/settings.xml by default
+  local file=${2-$HOME/.m2/settings.xml}
+  mkdir -p "$(dirname "$file")"
   case $1 in
     props) echo '<settings><profiles><profile><id>p</id><properties><skipTests>true</skipTests></properties></profile></profiles></settings>' ;;
     act_none) echo '<settings><activeProfiles><activeProfile>p</activeProfile></activeProfiles></settings>' ;;
@@ -1250,7 +1253,7 @@ settings_xml() { # settings_xml KIND: writes $HOME/.m2/settings.xml
     benign) printf '%s\n' '<settings><mirrors><mirror><id>m</id><url>https://example.invalid</url></mirror></mirrors>' \
       '<!-- <profiles><profile><id>p</id>' '<properties><skipTests>true</skipTests></properties>' \
       '</profile></profiles> -->' '</settings>' ;;
-  esac >"$HOME/.m2/settings.xml"
+  esac >"$file"
 }
 norecord() { # norecord REASON [VAR=value...]: passes, runs both stages, records nothing
   local why=$1
@@ -1390,7 +1393,7 @@ case_gate_linked_mvn_during() { # an ignored link at .mvn that appears during th
     DURING='echo /.mvn >>.git/info/exclude && ln -s /nowhere .mvn'
 }
 # Committed POM profiles that activate on the environment or on a file.
-pom_pre="the project's POMs depend on ambient state:" pom_post="(they can skip tests)"
+pom_pre="the project's POMs depend on ambient state:" pom_post="(they can skip tests or switch a gate off)"
 fx() { # fx PATH: an <activation> on a file that exists
   echo "<file><exists>$1</exists></file>"; }
 pf() { # pf PATH: a POM holding one profile, activated by that file
@@ -1425,6 +1428,144 @@ yesrec() { # yesrec [VAR=value...]: recorded
   : >"$HOOK_LOG"
   gate "$@"
   [[ $rc == 0 && $out == "make gate: recorded"* ]]
+}
+mk_pre="make reads makefiles that are not regular files of the project git tracks:" mk_post="(they can change what the gate runs)"
+mk_lines() { # mk_lines LINE...: a fresh clone with the LINEs committed at the end of its Makefile
+  fresh
+  printf '%s\n' "$@" >>"$clone/Makefile"
+  g commit -q --no-verify -am makefile
+}
+untracked() { # untracked FILE...: creates the empty files, which git ignores
+  local f
+  for f; do ignored "$f" && : >"$clone/$f" || return 1; done
+}
+no_target() { # a GNUmakefile git ignores, with the stages' targets and without gate-makefiles
+  echo /GNUmakefile >>"$clone/.git/info/exclude"
+  sed '/^gate-makefiles:/,$d' "$clone/Makefile" >"$clone/GNUmakefile"
+}
+devkit_common() { # an empty common.mk where the clone's .devkit link leads
+  mkdir -p "$work/cache/$pin/make" && : >"$work/cache/$pin/make/common.mk"
+}
+mkno() { # mkno NAMES: no record, naming the makefiles NAMES
+  : >"$HOOK_LOG"
+  norecord "$mk_pre $1 $mk_post"
+}
+# shellcheck disable=SC2016 # the backticks are literal
+mk_unlisted='the makefiles make reads could not be listed (`make gate-makefiles` has to print them)'
+# shellcheck disable=SC2016 # make expands these, not this shell
+mk_delegated() { # a GNUmakefile git ignores hands other goals to the Makefile, whose own list is clean
+  fresh
+  no_target
+  printf '%%: force\n\t@$(MAKE) -f Makefile $@\nforce: ;\n' >>"$clone/GNUmakefile"
+  : >"$HOOK_LOG"
+  gate # make also says it has nothing to do for the GNUmakefile itself
+  [[ $rc == 0 && $out == *"NOTE: make gate passed but did not record HEAD: $mk_unlisted." && ! -e $(rec) ]] && logged "$both"
+}
+mk_git_dir() { mk_lines '-include .git/local.mk' && : >"$clone/.git/local.mk" && mkno .git/local.mk; }
+mk_dir_link() { # reached through an ignored link to a tracked directory
+  mk_lines '-include conf/settings.mk' && mkdir "$clone/conf-dev" && : >"$clone/conf-dev/settings.mk" &&
+    g add -A && g commit -q --no-verify -m conf && ln -s conf-dev "$clone/conf" && echo /conf >>"$clone/.git/info/exclude" &&
+    mkno conf/settings.mk
+}
+mk_spaced() { # both words of the name are tracked, one as a directory
+  mk_lines 'include docs?local.mk' && mkdir "$clone/docs" && : >"$clone/docs/README" && : >"$clone/local.mk" &&
+    g add -A && g commit -q --no-verify -m words && untracked 'docs local.mk' && mkno docs
+}
+mk_lowercase() { # make reads makefile before Makefile
+  fresh
+  if [[ -e $clone/MAKEFILE ]]; then
+    echo "SKIP a lowercase makefile (this file system ignores case)" >&2
+    return 0
+  fi
+  echo /makefile >>"$clone/.git/info/exclude"
+  cp "$clone/Makefile" "$clone/makefile" && mkno makefile
+}
+submodule_mk() { # submodule_mk NAME: a fresh clone including sm/NAME, sm a submodule that tracks tracked.mk
+  fresh
+  local sub=$work/case/sub
+  git init -q "$sub" && : >"$sub/tracked.mk" && git -C "$sub" add -A && git -C "$sub" commit -q -m s &&
+    g -c protocol.file.allow=always submodule -q add "$sub" sm &&
+    echo "include sm/$1" >>"$clone/Makefile" && g commit -q --no-verify -am sm
+}
+mk_submodule_ignored() {
+  local dir
+  submodule_mk local.mk && dir=$(git -C "$clone/sm" rev-parse --absolute-git-dir) && mkdir -p "$dir/info" &&
+    echo /local.mk >>"$dir/info/exclude" && : >"$clone/sm/local.mk" && mkno sm/local.mk
+}
+mk_submodule_flagged() { # an edit git status does not show, and strictly_clean reads no submodule's flags
+  submodule_mk tracked.mk && git -C "$clone/sm" update-index --skip-worktree tracked.mk &&
+    echo 'X := 1' >"$clone/sm/tracked.mk" && mkno sm/tracked.mk
+}
+# shellcheck disable=SC2016 # make expands these, not this shell
+mk_env_name() { # an exported variable named like one of the screen's locals reaches the listing as it does the stages
+  mk_lines '-include $(names).mk' && untracked local.mk && : >"$HOOK_LOG" && norecord "$mk_pre local.mk $mk_post" names=local
+}
+mk_submodule_tracked() { submodule_mk tracked.mk && yesrec && logged "$both"; }
+# shellcheck disable=SC2016 # make expands these, not this shell
+mk_makeflags() { # the stages run with MAKEFLAGS cleared, so the listing does too
+  mk_lines 'ifdef LOCAL' '-include .env' 'endif' && untracked .env && yesrec MAKEFLAGS=LOCAL=1 && logged "$both"
+}
+# shellcheck disable=SC2016 # make expands these, not this shell
+mk_shell_value() { # a $(shell $(MAKE)) keeps its value: -s would drop the echoed command from it
+  fresh
+  mkdir "$clone/sub"
+  printf 'version:\n\techo 1.0\n' >"$clone/sub/Makefile"
+  printf '%s\n' 'V := $(shell $(MAKE) --no-print-directory -C sub version)' 'ifeq ($(filter echo,$(V)),)' '$(error version is $(V))' 'endif' >>"$clone/Makefile"
+  g add -A && g commit -q --no-verify -m sub && yesrec && logged "$both"
+}
+case_gate_makefiles_refused() {
+  mk_delegated && mk_git_dir && mk_dir_link && mk_spaced && mk_lowercase && mk_submodule_ignored && mk_submodule_flagged && mk_env_name || return 1
+  mk_lines '-include local.mk' && untracked local.mk && mkno local.mk || return 1
+  fresh
+  echo /GNUmakefile >>"$clone/.git/info/exclude"
+  cp "$clone/Makefile" "$clone/GNUmakefile"
+  mkno GNUmakefile || return 1
+  fresh
+  no_target
+  : >"$HOOK_LOG"
+  norecord "$mk_unlisted" || return 1
+  fresh
+  echo /local.mk >>"$clone/.git/info/exclude"
+  mv "$clone/Makefile" "$clone/local.mk" && ln -s local.mk "$clone/Makefile" && g add -A && g commit -q --no-verify -m link || return 1
+  mkno Makefile || return 1
+  mk_lines 'include ../outside.mk' && : >"$work/case/outside.mk" && mkno ../outside.mk || return 1
+  mk_lines 'include my?local.mk' && untracked 'my local.mk' && mkno 'my, local.mk' || return 1
+  mk_lines '-include .env' && untracked .env && mkno .env || return 1
+  mk_lines 'include ct*.mk' && untracked $'ct\001l.mk' && mkno 'ct?l.mk' || return 1
+  # The project's own make/common.mk is not devkit's.
+  devkit_common && mk_lines 'include make/common.mk' && untracked make/common.mk && mkno make/common.mk
+}
+# shellcheck disable=SC2016 # make expands these, not this shell
+case_gate_makefiles_recorded() { # and the listing runs no stage recipe: each stage logs once
+  mk_lines '-include missing.mk' && yesrec && logged "$both" || return 1
+  fresh
+  echo 'X := 1' >"$clone/local.mk"
+  echo 'include local.mk' >>"$clone/Makefile"
+  g add -A && g commit -q --no-verify -m local && yesrec && logged "$both" || return 1
+  # Read only when test is not a goal: the listing names the stages' goals.
+  mk_lines 'ifeq ($(filter test,$(MAKECMDGOALS)),)' '-include .env' 'endif' && untracked .env && yesrec && logged "$both" || return 1
+  fresh
+  : >"$work/case/outside.mk"
+  yesrec MAKEFILES="$work/case/outside.mk" && logged "$both" || return 1
+  # Output of the Makefile's own around the marker line.
+  mk_lines '$(info before)' 'export LATE = $(info after)' && : >"$HOOK_LOG" && gate && logged "$both" || return 1
+  [[ $rc == 0 && $out == *$'\nmake gate: recorded'* ]] || return 1
+  mk_submodule_tracked && mk_makeflags && mk_shell_value || return 1
+  # devkit's own files, through the link .devkit is.
+  devkit_common && mk_lines 'include .devkit/make/common.mk' && yesrec && logged "$both"
+}
+# shellcheck disable=SC2016 # make expands these, not this shell
+case_pre_push_makefiles() { # the hook warns on the same makefiles, and still gates
+  pushed() { install && : >"$HOOK_LOG" && say env "$@" git push -q origin main && [[ $rc == 0 ]] && logged "$both"; }
+  mk_lines '-include local.mk' && untracked local.mk && pushed || return 1
+  [[ $out == *"WARNING: $mk_pre local.mk $mk_post."* ]] || return 1
+  fresh
+  no_target
+  g commit -q --no-verify --allow-empty -m two && pushed || return 1
+  [[ $out == *'WARNING: could not list the makefiles make reads (`make gate-makefiles` has to print them); the gate runs anyway.'* ]] || return 1
+  mk_lines 'ifeq ($(filter test,$(MAKECMDGOALS)),)' '-include .env' 'endif' && untracked .env || return 1
+  : >"$work/case/outside.mk"
+  pushed MAKEFILES="$work/case/outside.mk" && [[ $out != *makefiles* ]]
 }
 # shellcheck disable=SC2016 # the ${...} are literal Maven expressions
 case_gate_pom_env() { # profiles activated by an environment variable
@@ -1720,6 +1861,122 @@ case_gate_pom_text() { # processing instructions and .mvn/maven.config
   norecord "$link_pre: .mvn/maven.config $link_post; $pom_pre .mvn/maven.config names the POM to build $pom_post" || return 1
   pomproj pom.xml '<project/>' .mvn/maven.config '-fae'
   yesrec
+}
+# Settings files .mvn/maven.config names.
+settings_pre=".mvn/maven.config: settings file" settings_post="sets profile properties or activates a profile it does not define, and is not a regular file of the project git tracks"
+mvnconf() { # mvnconf TEXT: commits TEXT (with %b escapes) as .mvn/maven.config
+  mkdir -p "$clone/.mvn"
+  printf '%b\n' "$1" >"$clone/.mvn/maven.config"
+  g add .mvn/maven.config && g commit -q --no-verify --allow-empty -m config
+  rm -f "$(rec)"
+}
+named_files() { # a project without POMs: s.xml and " s.xml" ignored with profile properties, mirrors.xml ignored without, ok.xml committed with them
+  fresh
+  ignored s.xml ' s.xml' mirrors.xml
+  settings_xml props "$clone/s.xml"
+  settings_xml props "$clone/ s.xml"
+  settings_xml benign "$clone/mirrors.xml"
+  settings_xml props "$clone/ok.xml"
+  g add ok.xml && g commit -q --no-verify -m ok
+}
+settings_unread="depends on a property or cannot be read"
+# shellcheck disable=SC2016 # the ${...} are literal Maven expressions
+set_session_root() {
+  named_files
+  mvnconf '-s\n${session.rootDirectory}/s.xml'
+  nr "$settings_pre \${session.rootDirectory}/s.xml $settings_post"
+}
+set_git_dir() {
+  named_files
+  settings_xml props "$clone/.git/s.xml"
+  mvnconf '-s\n.git/s.xml'
+  nr "$settings_pre .git/s.xml $settings_post"
+}
+set_dir_link() { # reached through an ignored link to a tracked directory
+  named_files
+  settings_xml props "$clone/cfg/s.xml"
+  g add cfg && g commit -q --no-verify -m cfg && ln -s cfg "$clone/lnk" && echo /lnk >>"$clone/.git/info/exclude" || return 1
+  mvnconf '-s\nlnk/s.xml'
+  nr "$settings_pre lnk/s.xml $settings_post"
+}
+set_missing() {
+  named_files
+  mvnconf '-s\nmissing.xml'
+  nr "$settings_pre missing.xml $settings_unread"
+}
+# shellcheck disable=SC2016 # the ${...} are literal Maven expressions
+set_ok_session() {
+  named_files
+  mvnconf '-s\n${session.rootDirectory}/ok.xml'
+  yesrec
+}
+set_long_options() { # Maven's other long options that start with s name no settings file, and take no value
+  local spec
+  named_files
+  for spec in '--show-version' '--strict-checksums' '-show-version\ns.xml'; do
+    mvnconf "$spec"
+    yesrec || return 1
+  done
+}
+# shellcheck disable=SC2016 # the ${...} are literal Maven expressions
+case_gate_settings_named() {
+  local spec opt
+  named_files
+  for opt in s gs settings global-settings; do
+    for spec in "-$opt\ns.xml" "--$opt\ns.xml" "-$opt=s.xml" "--$opt=s.xml"; do
+      mvnconf "$spec"
+      nr "$settings_pre s.xml $settings_post" || return 1
+    done
+  done
+  # Joined, CRLF, CR alone, blank and comment lines before the value, and a second file after one that does not count.
+  for spec in '-ss.xml' '-s\r\ns.xml\r' '-s\rs.xml' '-s\n\n# c\ns.xml' '-B\n-gs\nok.xml\n-s\ns.xml'; do
+    mvnconf "$spec"
+    nr "$settings_pre s.xml $settings_post" || return 1
+  done
+  mvnconf '-s s.xml' # Maven keeps the space in the path
+  nr "$settings_pre  s.xml $settings_post" || return 1
+  settings_xml act_none "$clone/s.xml"
+  mvnconf '-s\ns.xml'
+  nr "$settings_pre s.xml $settings_post" || return 1
+  ln -s s.xml "$clone/link.xml" && g add link.xml && g commit -q --no-verify -m link || return 1
+  mvnconf '-s\nlink.xml'
+  nr "$settings_pre link.xml $settings_post" || return 1
+  settings_xml props "$work/case/out.xml"
+  mvnconf "-s\n$work/case/out.xml"
+  nr "$settings_pre $work/case/out.xml $settings_post" || return 1
+  settings_xml props "$HOME/s.xml"
+  mvnconf '-s\n${user.home}/s.xml'
+  nr "$settings_pre \${user.home}/s.xml $settings_post" || return 1
+  rm "$HOME/s.xml"
+  mvnconf '-s\n${env.X}/s.xml'
+  nr "$settings_pre \${env.X}/s.xml $settings_unread" || return 1
+  # Recorded: no properties, a tracked file and a commented-out option.
+  for spec in '-s\nmirrors.xml' '-s\nok.xml' '#-s=s.xml\n-B' '#-s\n#s.xml'; do
+    mvnconf "$spec"
+    yesrec || return 1
+  done
+  set_session_root && set_git_dir && set_dir_link && set_missing && set_ok_session && set_long_options
+}
+case_gate_settings_named_during() { # a named file written during the run
+  fresh
+  echo /s.xml >>"$clone/.git/info/exclude"
+  settings_xml benign "$clone/s.xml"
+  mvnconf '-s\ns.xml'
+  : >"$HOOK_LOG"
+  norecord "the project's POMs depend on ambient state that appeared during the run: $settings_pre s.xml $settings_post $pom_post" \
+    DURING='echo "<properties>" >s.xml'
+}
+case_pre_push_settings_named() { # the hook warns on the same files, and still gates
+  named_files
+  mvnconf '-s\ns.xml'
+  install
+  : >"$HOOK_LOG"
+  say git push -q origin main
+  [[ $rc == 0 && $out == *"WARNING: $pom_pre $settings_pre s.xml $settings_post $pom_post."* ]] && logged "$both" || return 1
+  mvnconf '-s\nmirrors.xml'
+  : >"$HOOK_LOG"
+  say git push -q origin main
+  [[ $rc == 0 && $out != *"settings file"* ]] && logged "$both"
 }
 case_gate_maven_config_fifo() { # a FIFO at .mvn/maven.config is not opened, as Maven skips it (git lists no FIFO, so the tree stays clean)
   local status=0
@@ -2395,7 +2652,7 @@ case_notice_inert_parity() { # the stale-base notice's inert is pin-notice.sh's,
   [[ -n $a && $(grep -c '^inert() {$' <<<"$a") == 1 && $(grep -c '^inert() {$' <<<"$b") == 1 && $a == "$b" ]]
 }
 case_jvm_screen_parity() { # the hook stays self-contained, so the three copies (gate.sh, the hook, mvn_checked.sh's regexes) must not drift
-  local strip names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file collect_env check_path check_activation ambient_profiles env_hits pom_scan linked_mvn) a b alt line f
+  local strip names=(jvm_option strip_comments sets_properties activates_project_profile trim ignored_mvn ignored_pytest pytest_skips inert printable pathspec_git strictly_clean clean_filters identifier xml_texts normalize_tags note_ambient read_pom ambient_file candidate_ambient resolve_pom reactor_poms maven_config_file ambient_settings collect_env check_path check_activation ambient_profiles env_hits pom_scan linked_mvn ambient_makefiles project_file) a b alt line f
   alt=$(IFS='|' && echo "${names[*]}")
   local extract="/^(file_re|exit_re|jvm_re|help_re|dq)=/p;/^($alt)\\(\\)/,/^}/p"
   a=$(sed -En "$extract" "$root/scripts/gate.sh")
@@ -3068,7 +3325,7 @@ t "pre-push ignores a deletion-only push" case_pre_push_deletion
 t "pre-push installed directly exits 0 on zero refs" case_pre_push_no_refs
 t "pre-push.devkit with zero refs runs the gate" case_pre_push_side_no_refs
 t "pre-push ignores ONLY and says so" case_pre_push_only
-t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, linked_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's and its variable lists are gate.sh's, and forced_args.sh's, the parent POM's and get_maven.sh's copies of them match" case_jvm_screen_parity
+t "gate.sh, hooks.sh and the rendered hooks' preamble hold the six -p and BASH_FUNC_ strip lines verbatim, and gate.sh and pre-push the JVM options screen, the settings.xml checks, ignored_mvn, linked_mvn, ignored_pytest, pytest_skips, inert, printable, pathspec_git, strictly_clean, clean_filters, ambient_settings, ambient_makefiles, project_file and the POM profile scan identically, and, as a third copy, mvn_checked.sh's JVM options regexes (exit, file and help) match gate.sh's and its variable lists are gate.sh's, and forced_args.sh's, the parent POM's and get_maven.sh's copies of them match" case_jvm_screen_parity
 t "pin-notice.sh and stale-base-notice.sh define inert identically, indentation aside" case_notice_inert_parity
 t "make tag, make branch and make release hold strictly_clean's status override verbatim" case_status_override_copies
 t "make gate imports no exported shell function and sources no BASH_ENV in its own shell, so none hides an untracked file, and no stage sees an exported one; it records nothing under BASH_ENV, readonly function or not" case_gate_functions
@@ -3083,7 +3340,9 @@ t "make hooks renders complete hooks and make check-hooks compares them with an 
 t "pre-push warns on variables, BASH_ENV, JVM options, a mavenrc, a settings.xml with properties, ~/.m2/extensions.xml and ignored .mvn/ files that can skip or deselect tests, and still gates" case_pre_push_environment
 t "pre-push warns on a settings.xml activeProfile it does not define and on ignored .mvn/ files, not on a directory at ~/.m2/extensions.xml" case_pre_push_home_files
 t "pre-push warns on a link at .mvn or at a .mvn/ file Maven reads, not on one under .mvn/wrapper/, and still gates" case_pre_push_linked_mvn
+t "pre-push warns on a makefile make reads that is no regular file of the project git tracks, and on a listing that fails, not on the ones make gate records with, and still gates" case_pre_push_makefiles
 t "pre-push warns on POM profiles activated by an environment variable or an untracked file, in modules and parents too, a module named with a \\ too, a relativePath with a \\ and a trailing separator too, and still gates" case_pre_push_poms
+t "pre-push warns on an ignored settings file .mvn/maven.config names that sets profile properties, not on a mirrors-only one, and still gates" case_pre_push_settings_named
 t "pre-push warns on ignored files pytest reads, not on a venv's or a nested repository's, and still gates" case_pre_push_ignored_pytest
 t "pre-push shows a C1 byte in an ignored pytest file name or an ignored .mvn/ file name as ?, in C and UTF-8 locales" case_pre_push_inert
 t "pre-push shows a C1 byte in a pushed ref name in the not-HEAD warning as ?, in C and UTF-8 locales" case_pre_push_not_head_inert
@@ -3141,6 +3400,8 @@ t "make gate records nothing while git ignores a .mvn/ file Maven reads, but doe
 t "make gate records nothing for an ignored .mvn/ file that appeared during the run" case_gate_ignored_mvn_during
 t "make gate records nothing with a link at .mvn or at a .mvn/ file Maven reads, wherever it leads, but does with one under .mvn/wrapper/" case_gate_linked_mvn
 t "make gate records nothing for a link at .mvn that appeared during the run" case_gate_linked_mvn_during
+t "make gate records nothing for a makefile make reads that is ignored (in a submodule or named through a variable too), a link or reached through one, below .git, outside the project or named with a space, or when make cannot list them, as with a makefile that delegates to another make" case_gate_makefiles_refused
+t "make gate records with a missing, tracked (in a submodule too) or devkit makefile, one no stage reads or MAKEFILES or MAKEFLAGS would add, around other output and a \$(shell \$(MAKE)), and its listing runs no stage recipe" case_gate_makefiles_recorded
 t "make gate records nothing while git ignores a file pytest reads, but does for a venv's conftest.py, a nested repository, a committed file and a project with no tracked root pyproject.toml" case_gate_ignored_pytest
 t "make gate counts a conftest.py above a project directory, fails closed on a project directory name with a newline and on a failing listing, and drops __pycache__, a quoted path in a venv and directory-pattern venvs" case_gate_ignored_pytest_screen
 t "make gate counts an ignored venv marker beside tracked files and test modules, and a project under BASHOPTS=nocasematch, and drops a skipped directory's or an untracked environment's" case_gate_ignored_pytest_files
@@ -3174,6 +3435,8 @@ t "make gate counts an untracked POM, a module with a property or outside the tr
 t "make gate keeps a ? note when its inert filter fails, and so refuses the record" case_gate_inert_fails
 t "make gate shows ASCII controls and C1 bytes in POM text and file names as ?, in C and UTF-8 locales" case_gate_inert
 t "make gate counts a processing instruction and a -f in .mvn/maven.config" case_gate_pom_text
+t "make gate records nothing for a settings file .mvn/maven.config names, in every spelling, that sets profile properties or activates an undefined profile and is no regular file git tracks in the project, or that depends on a property or cannot be read, but does for one without either, a tracked one, a commented-out one and other long options starting with s" case_gate_settings_named
+t "make gate records nothing for a named settings file written during the run" case_gate_settings_named_during
 t "make gate records with a FIFO at .mvn/maven.config, which it does not open (Maven skips it)" case_gate_maven_config_fifo
 t "make gate refuses to record when the POM scan fails, and pre-push warns" case_gate_pom_scan_failure
 t "make gate records nothing without a HEAD reflog" case_gate_no_reflog

@@ -309,9 +309,10 @@ include .devkit/make/python-uv.mk
   hook import no exported shell function and pass none on, so an exported one
   reaches none of the recipes they run (see [Git hooks](#git-hooks)).
 - Targets: `common.mk` owns `help`, `check`, `check-devkit`, `check-hooks`,
-  `hooks`, `gate`, `lint-repo`, `lint-devkitw`, `lint-recipes`, `lint-pins`,
-  `lint-decisions`, `lint-secrets`, `lint-md`, `format-md`, `branch`, `rebase`,
-  `tag`, `untag`.
+  `hooks`, `gate`, `gate-makefiles`, `lint-repo`, `lint-devkitw`,
+  `lint-recipes`, `lint-pins`, `lint-decisions`, `lint-secrets`, `lint-md`,
+  `format-md`, `branch`, `rebase`, `tag`, `untag`. `gate-makefiles` is internal:
+  it prints the makefiles make read, for `make gate` and `pre-push`.
   `java-maven.mk` owns `check-java`, `install`, `lint`, `lint-code`, `format`,
   `test`, `coverage`, `audit`, `clean`, `kill`. `python-uv.mk` owns
   `check-python`, `install`, `lint`, `lint-code`, `format`, `test`, `audit`,
@@ -1229,9 +1230,10 @@ one is missing or stale. A hook it did not write is never overwritten.
   (Maven reads them whether git tracks them or not; `.mvn/wrapper/` does
   not count), a symlink at one of the three or at `.mvn` itself, wherever it
   leads (git tracks the link, so its target can differ per machine while the
-  tree stays clean), a file pytest reads that git ignores (see below), and a
-  committed POM profile that depends on ambient state (see
-  below), which are often set on purpose.
+  tree stays clean), a makefile that is not a regular file of the project git
+  tracks (see below), a file pytest reads that git ignores (see below), and a
+  committed POM profile or a settings file named in `.mvn/maven.config` that
+  depends on ambient state (see below), which are often set on purpose.
   A JVM option that can skip tests is a word of the variable, found after
   every `"` and `'` is removed, at its start or after whitespace. Java strips
   quotes inside the JVM's own variables (`JDK_JAVA_OPTIONS`,
@@ -1285,6 +1287,18 @@ one is missing or stale. A hook it did not write is never overwritten.
   - `.mvn/maven.config` selects another root POM (`-f`, `--file`) or cannot
     be read; like Maven, the scan reads that file only when it is a regular
     file or a link to one;
+  - `.mvn/maven.config` names a settings file (`-s`, `--settings`, `-gs`,
+    `--global-settings`) that defines profile properties or activates a profile
+    it does not define, as for `~/.m2/settings.xml` above, and that is not a
+    regular file of the project git tracks: it is ignored, untracked, outside
+    the project, below `.git`, or a symlink or reached through one. One that
+    holds only mirrors, proxies or servers does not count, nor does one
+    committed in the project or in a submodule. What a committed one takes from
+    the machine, in a profile's `<activation>` or a `${env.X}`, is not looked
+    at, unlike a POM's `<activation>`. A path counts unread when it uses a
+    property other than `${user.home}` and `${session.rootDirectory}` or names
+    no readable file. An option joined to another one (`-B-s`) is not looked
+    for;
   - a POM holds a processing instruction other than its XML declaration;
   - an `<activation>` names an environment variable (`env.X` or `!env.X`)
     that is set and not empty (Maven reads an empty one as unset here), a
@@ -1304,7 +1318,8 @@ one is missing or stale. A hook it did not write is never overwritten.
 
   Whitespace and attributes in the tags are read as Maven reads them. The
   scan is a static reading, not Maven's model builder: forms only a
-  deliberate setup reaches are accepted misses (#150): a symlink, XML
+  deliberate setup reaches are accepted misses (#150): a symlinked POM or
+  activation path, XML
   entities and CDATA, an attribute value holding `>`, a POM reached only
   through a parent outside the project, a variable whose value is only
   newlines, a non-UTF-8 POM naming a non-ASCII path and a path with an
@@ -1316,6 +1331,37 @@ one is missing or stale. A hook it did not write is never overwritten.
   properties are the machine's, which `pre-push` runs on too, not ambient: a
   profile they activate does not count, and a `-D` one is a JVM option
   above.
+
+  The makefiles are those the gate's own `make lint-repo test` reads: the
+  `Makefile`, or the `GNUmakefile` or `makefile` make prefers to it, and every
+  file they include. One counts when git ignores it or does not track it, when
+  it lies outside the project or below `.git`, and when it is a symlink,
+  wherever it leads, or is reached through one: it can set a profile variable or
+  add a prerequisite on one machine only. Devkit's own, included through
+  `.devkit/make/`, do not count, nor does a file tracked in a submodule or an
+  `-include` of a file that does not exist. An ignored `.env` included as a
+  makefile counts too; include one that only some targets need under a condition
+  on the goal, so that the gate does not read it:
+
+  ```make
+  ifneq ($(filter dev,$(MAKECMDGOALS)),)
+  -include .env
+  endif
+  ```
+
+  Both ask make for the list, with the goals `lint-repo test gate-makefiles`.
+  Only a condition that tests for a goal with `filter`, as above, reads as in
+  the gate. One that filters the gate's goals out, or a list of the goals the
+  project allows, has to name `gate-makefiles` as well, and one that compares
+  the whole list can hide a makefile. A name with a space usually counts, as
+  make's list cannot be split at it. Accepted, as not seen: a makefile that only
+  a recursive make or a recipe (`$(eval include .env)`) reads, one that hands
+  its goals to a make started with a cleared environment, such as in a
+  container, and those read before a makefile sets `MAKEFILE_LIST`. When make
+  gives no list, `make gate` records nothing and `pre-push` warns: for example
+  in a checkout whose pin is older than the installed hook, or where a
+  `GNUmakefile` includes none of devkit's files or hands its goals to another
+  make.
 
   The files pytest reads whether git tracks them or not count only in a project
   with a tracked root `pyproject.toml`. A pyproject directory is the nearest
@@ -1462,8 +1508,11 @@ one is missing or stale. A hook it did not write is never overwritten.
   git ignores none of `.mvn/maven.config`,
   `.mvn/extensions.xml` and `.mvn/jvm.config`, none of the three nor `.mvn` is a
   symlink, none of the pytest files above is one git ignores, no POM in scope
+  and no settings file `.mvn/maven.config` names
   depends on ambient state, as above (all four checked at the start and again at
-  the end of the run, as the tree state is). Recording never
+  the end of the run, as the tree state is), and every makefile is a regular
+  file of the project git tracks, as above (checked at the start only: make
+  reads them all before it runs a goal's recipe). Recording never
   changes the exit status, and a passing run that records nothing says why.
   `pre-push` skips its gate only while HEAD equals the record, the tree is
   still strictly clean (read as above) and no clean filter or `ident` attribute

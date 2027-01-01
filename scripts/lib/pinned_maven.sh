@@ -22,7 +22,8 @@
 # MavenCli reading maven.ext.class.path; bin/mvn's own -classpath and -D words coming after
 # $MAVEN_OPTS on its exec line, which overrides a jvm.config -cp, and which does not hold for
 # _JAVA_OPTIONS, which java applies after the command line), its
-# reading of .mvn/maven.config against MavenCli.cli, and its refused spellings (refused_name,
+# reading of .mvn/maven.config against MavenCli.cli (scripts/gate.sh's ambient_settings reads the
+# same lines for -s and -gs, and lists Maven's other long options that start with s), and its refused spellings (refused_name,
 # scan_word's spellings of --, check_define's of -D, and tests/run.sh's acting_spellings,
 # inert_spellings and preload_conformance) against CLIManager.parse, both in maven-embedder; then
 # raise `reviewed=` in tests/run.sh's launcher_reviewed.

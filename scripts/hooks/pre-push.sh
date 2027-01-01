@@ -15,9 +15,11 @@
 # under bash -p without the exported shell functions. It warns, but does not
 # refuse, on the variables and files (BASH_ENV, an ignored .mvn/ file Maven
 # reads or a link in its place, an ignored file pytest reads, a POM profile
-# activated by an environment variable or a file and an ignored POM among them)
-# `make gate` will not record under, since those are often set on purpose. That
-# list is duplicated in scripts/gate.sh.
+# activated by an environment variable or a file, an ignored POM, an untracked
+# settings file .mvn/maven.config names that sets profile properties or
+# activates a profile it does not define, and an untracked makefile make reads
+# among them) `make gate` will not record under, since those are often set on
+# purpose. That list is duplicated in scripts/gate.sh.
 #
 # git sends the ref lines on one stdin, which an up-to-date push leaves empty.
 # Installed as `pre-push` itself, zero lines therefore means nothing to push.
@@ -33,6 +35,17 @@
 # Duplicated in scripts/gate.sh.
 pathspec_git() {
     GIT_LITERAL_PATHSPECS=0 GIT_GLOB_PATHSPECS=0 GIT_NOGLOB_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 git "$@"
+}
+
+# project_file PATH: PATH, as written from the top level, is a regular file git
+# tracks in the project or in a submodule of it: not a link nor reached through
+# one (git drops a/.. as text, so link/../x goes by x), nor below .git or outside
+# the project, nor flagged skip-worktree or assume-unchanged (any tag but H),
+# which strictly_clean does not see in a submodule. git fails for a path outside,
+# so a failure counts as no.
+# Duplicated in scripts/gate.sh.
+project_file() {
+    [[ -f "$1" && ! -L "$1" && "$(pathspec_git ls-files -v --recurse-submodules -- ":(literal)$1" 2> /dev/null)" == 'H '* ]]
 }
 
 # strictly_clean: no change, untracked file or dirty submodule (ignored files
@@ -163,6 +176,30 @@ linked_mvn() {
     mvn_linked=""
     for path in .mvn .mvn/maven.config .mvn/extensions.xml .mvn/jvm.config; do
         [[ ! -L $path ]] || mvn_linked="${mvn_linked:+$mvn_linked, }$path"
+    done
+}
+
+# ambient_makefiles: sets mk_ambient to those (a line each) of the makefiles
+# make reads for the stages that are not a project_file, devkit's own (the same
+# file as .devkit/make/<base name>) apart; a name holding a space splits into
+# words. make lists them through the target gate-makefiles (make/common.mk)
+# with the stages' cleared environment; -o takes both stages as done, so no
+# stage recipe runs. A condition that tests for a stage's goal reads as in the
+# stages; one that filters those goals out, or compares the whole list, also
+# sees gate-makefiles. Fails when make does and when it lists nothing.
+# Duplicated in scripts/gate.sh.
+ambient_makefiles() {
+    mk_ambient=""
+    # Before the locals: one would hide the exported variable of its name from make (see env_hits).
+    mk_listing=$(env -u ONLY -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEFILES \
+        make --no-print-directory -o lint-repo -o test lint-repo test gate-makefiles 2> /dev/null < /dev/null) || return 1
+    local line name names=()
+    while IFS= read -r line; do
+        [[ $line != 'devkit-makefiles: '* ]] || read -ra names <<< "$line"
+    done <<< "$mk_listing"
+    [[ ${#names[@]} -gt 1 ]] || return 1 # the first word is the marker
+    for name in "${names[@]:1}"; do
+        [[ "$name" -ef .devkit/make/${name##*/} ]] || project_file "$name" || mk_ambient="${mk_ambient:+$mk_ambient$'\n'}$name"
     done
 }
 
@@ -590,6 +627,47 @@ maven_config_file() {
     return 1
 }
 
+# ambient_settings: notes (note_ambient) each settings file that
+# .mvn/maven.config names for -s or -gs (or their long forms) that counts: it
+# sets profile properties (sets_properties) or activates a profile it does not
+# define (activates_project_profile), and is no project_file; and one that
+# cannot be read or whose path holds a property other than ${user.home} or
+# ${session.rootDirectory}. Read as Maven reads it: an argument a line, ending
+# at LF or CR, empty lines and # lines skipped, nothing trimmed. An option
+# joined to another (-B-s) is an accepted miss.
+# Duplicated in scripts/gate.sh.
+# shellcheck disable=SC2016 # the ${...} are literal Maven expressions
+ambient_settings() {
+    local content line opt path nl=$'\n' next=""
+    [[ -f .mvn/maven.config ]] || return 0
+    content=$(<.mvn/maven.config) || return 0 # maven_config_file notes it
+    content=${content//$'\r'/$nl}
+    while IFS= read -r line; do
+        [[ -n "$line" && "$line" != '#'* ]] || continue
+        if [[ -z "$next" ]]; then
+            [[ "$line" == -* ]] || continue
+            opt=${line#-}
+            opt=${opt#-}
+            case "$opt" in
+                s | settings | gs | global-settings) next=1 && continue ;;
+                s=* | settings=* | gs=* | global-settings=*) line=${opt#*=} ;;
+                show-version | strict-checksums) continue ;;
+                s*) line=${opt#s} ;;
+                *) continue ;;
+            esac
+        fi
+        next=""
+        path=${line//'${user.home}'/"${HOME-}"}
+        path=${path//'${session.rootDirectory}'/.}
+        if [[ "$path" == *'${'* || ! -f "$path" || ! -r "$path" ]]; then
+            note_ambient ".mvn/maven.config: settings file $line depends on a property or cannot be read"
+            continue
+        fi
+        sets_properties "$path" || activates_project_profile "$path" || continue
+        project_file "$path" || note_ambient ".mvn/maven.config: settings file $line sets profile properties or activates a profile it does not define, and is not a regular file of the project git tracks"
+    done <<< "$content"
+}
+
 # collect_env KIND NAME POM: adds an environment check to pom_envchecks, a
 # line each, for env_hits to run once ambient_profiles has returned.
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
@@ -693,30 +771,33 @@ check_activation() {
 # could differ from a fresh checkout of HEAD in a clean environment (what makes
 # tests run or not is Maven's, and a profile can skip them): a POM git does not
 # track (reactor_poms), a <module> holding ${ or resolving outside the top
-# level, a processing instruction, a .mvn/maven.config naming the POM to build,
-# and in each <activation> a <name> or <value> holding ${, a <name> of env.N or
-# !env.N, an <exists> or <missing> path that names ${env.N}, that depends on
-# another ${...} property (model, -D or unknown), that is a form the scan does
-# not resolve (a backslash, a .. component, a trailing slash), or that exists
-# without git tracking it. A relative path, ${basedir} or
-# ${project.rootDirectory} is tried in the directory of every in-scope POM, a
-# superset of the projects Maven evaluates it for. Lines name the POM and the
-# name or path as written, never a value. The environment checks are only
-# collected here, in pom_envchecks: env_hits runs them (see there). Fails when
-# reactor_poms or git does. Accepted misses, which only a deliberate setup
-# reaches and which are tracked in #150: a symlink in either direction (a
+# level, a processing instruction, a .mvn/maven.config naming the POM to build
+# or a settings file that counts (ambient_settings), and in each <activation> a
+# <name> or <value> holding ${, a <name> of env.N or !env.N, an <exists> or
+# <missing> path that names ${env.N}, that depends on another ${...} property
+# (model, -D or unknown), that is a form the scan does not resolve (a backslash,
+# a .. component, a trailing slash), or that exists without git tracking it. A
+# relative path, ${basedir} or ${project.rootDirectory} is tried in the
+# directory of every in-scope POM, a superset of the projects Maven evaluates it
+# for. Lines name the POM and the name or path as written, never a value. The
+# environment checks are only collected here, in pom_envchecks: env_hits runs
+# them (see there). Fails when reactor_poms or git does.
+# Accepted misses, which only a deliberate setup reaches and which are tracked
+# in #150: a POM or activation path through a symlink in either direction (a
 # tracked link to an ignored file, an ignored link to a tracked directory or a
-# path through one), XML entities and CDATA, an attribute value holding >, a
-# POM reached only through a parent outside the top level, a variable whose
-# value is only newlines, a non-UTF-8 POM naming a non-ASCII path, and a path
-# with an internal newline. Exported make variables (PROJECT_ROOT, DEVKIT,
-# HOME ...) over-count a profile named after them.
+# path through one), XML entities and
+# CDATA, an attribute value holding >, a POM reached only through a parent
+# outside the top level, a variable whose value is only newlines, a non-UTF-8
+# POM naming a non-ASCII path, and a path with an internal newline. Exported
+# make variables (PROJECT_ROOT, DEVKIT, HOME ...) over-count a profile named
+# after them.
 # Duplicated in scripts/gate.sh, which refuses to record instead of warning.
 ambient_profiles() {
     local top dirs pom dir activation
     pom_ambient="" pom_envchecks="" pom_file_yes=$'\n' pom_file_no=$'\n'
     if maven_config_file; then note_ambient ".mvn/maven.config names the POM to build"; fi
     top=$(pwd -P) || return 1
+    ambient_settings
     reactor_poms "$top" || return 1
     [[ -n "$pom_list" ]] || return 0
     dirs=""
@@ -884,13 +965,16 @@ linked_mvn
 # nothing, the gate runs anyway.
 ignored_pytest || pytest_ignored=""
 [[ -z "$pytest_ignored" ]] || echo "WARNING: git ignores files pytest reads: $(printable "$pytest_ignored") (they can deselect tests or skew coverage)."
-# The project's POMs, as in gate.sh: a profile activated by an environment
-# variable or a file, or a POM git ignores. A scan that fails warns, and the gate
-# runs anyway.
+# The project's POMs, as in gate.sh. A scan that fails warns, and the gate runs
+# anyway.
 pom_scan || echo "WARNING: could not scan the project's POMs; the gate runs anyway."
-[[ -z "$pom_ambient" ]] || echo "WARNING: the project's POMs depend on ambient state: ${pom_ambient//$'\n'/, } (they can skip tests)."
-
+[[ -z "$pom_ambient" ]] || echo "WARNING: the project's POMs depend on ambient state: ${pom_ambient//$'\n'/, } (they can skip tests or switch a gate off)."
+# Before the listing below, which runs make: a Makefile can first fetch the pinned devkit there.
 echo "pre-push: make lint-repo test (skip once with 'git push --no-verify')"
+# The makefiles make reads, as in gate.sh; a listing that fails warns, and the gate runs anyway.
+# shellcheck disable=SC2016 # the backticks are literal
+ambient_makefiles || echo 'WARNING: could not list the makefiles make reads (`make gate-makefiles` has to print them); the gate runs anyway.'
+[[ -z "$mk_ambient" ]] || echo "WARNING: make reads makefiles that are not regular files of the project git tracks: $(printable "$mk_ambient") (they can change what the gate runs)."
 # A push from inside a make recipe hands that make's flags down in MAKEFLAGS;
 # GNU make 4 also reads them from GNUMAKEFLAGS.
 unset ONLY MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEFILES

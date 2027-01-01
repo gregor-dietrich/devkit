@@ -20,7 +20,8 @@
 # make lint alone runs every repository gate, then the language gates, past a
 # failure, then an added prerequisite, and fails; lint-repo, lint with another
 # goal and make gate stop at the first failure; lint-code runs no repository
-# gate. A recipe that replaces one of devkit's fails lint-repo and make gate,
+# gate. gate-makefiles prints the makefiles make read, and make help leaves it
+# out. A recipe that replaces one of devkit's fails lint-repo and make gate,
 # naming the target and nothing else, also from an included file, under a
 # condition on the goals, with a MAKEFILES file or make flags in the
 # environment, through another spelling of the include or a .devkit that is not
@@ -120,6 +121,15 @@ expect "devkit's recipe does not run after it" lacks "devkit test ran"
 write_makefile "test: extra" "extra:" $'\t@echo "extra ran"'
 run_make help
 expect "make help lists test exactly once" lists_once test
+
+# gate-makefiles, which gate.sh and pre-push read; GNU make 3.81 puts a second space first.
+write_makefile
+run_make gate-makefiles
+lists_makefiles() { made_ok && grep -qxE 'devkit-makefiles: +Makefile \.devkit/make/common\.mk \.devkit/make/python-uv\.mk' <<<"$out"; }
+expect "make gate-makefiles prints the makefiles make read" lists_makefiles
+run_make help
+hidden() { made_ok && ! grep -q 'gate-makefiles' <<<"$out"; }
+expect "make help leaves gate-makefiles out" hidden
 
 # Recipes run under bash, even with SHELL in the environment.
 write_makefile

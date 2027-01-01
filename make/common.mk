@@ -31,7 +31,7 @@ ifeq ($(MAKECMDGOALS),lint)
 MAKEFLAGS += --keep-going
 endif
 
-.PHONY: help check check-devkit check-hooks hooks gate lint lint-repo lint-devkitw \
+.PHONY: help check check-devkit check-hooks hooks gate gate-makefiles lint lint-repo lint-devkitw \
 	lint-recipes lint-pins lint-decisions lint-secrets lint-md format format-md branch rebase tag untag
 
 help: ## list the available targets
@@ -57,6 +57,12 @@ hooks: ## install the git hooks (pre-commit: lint-repo; pre-push: lint-repo and 
 
 gate: ## run the push gate (lint-repo, test) and record a passing clean HEAD, which pre-push then skips
 	@"$(DEVKIT)/scripts/gate.sh"
+
+# Internal, so no `##`: gate.sh and pre-push screen the makefiles it lists. $(info), so that no shell
+# sees a file name. Only from the top make: one a project's makefile hands its goals to has not read
+# that makefile.
+gate-makefiles:
+	@: $(if $(filter 0,$(MAKELEVEL)),$(info devkit-makefiles: $(MAKEFILE_LIST)))
 
 # No `##` here: the language profile's `lint` and `format` rules carry the
 # descriptions. format's also carries the recipe, which runs after this
