@@ -142,22 +142,27 @@ include .devkit/make/java-maven.mk
   reachable `url` that serves both but whose fetch fails ("fetch from … failed",
   no mirror fallback either), every remote unreachable or without them, no
   `ssh-keygen` of OpenSSH 8.1 or later, a `.devkit` that exists and is not
-  a symlink, and a `.devkit` link it cannot create or replace. It never falls
-  back to another version. A fetch failure's line carries git's own message for
-  it: at most the last 2000 bytes of what git wrote to stderr, on that one line,
-  each run of ASCII control characters (line ends included) and spaces becoming
-  one space, each byte 0x80-0x9F (a C1 control to an 8-bit terminal) replaced
-  too, along with the rest of the UTF-8 character it is part of (U+0080-U+009F,
-  but also printable ones such as `€`, `ß` or a curly quote; outside valid
-  UTF-8, non-ASCII bytes next to it may go too), trimmed, and `git fetch exited
-  N` when nothing is left. A fetch that GNU's or uutils' `timeout` stopped
-  (below) reads `timed out after 300 seconds` first, in place of `git fetch
-  exited 124`; one that busybox's stopped carries the shell's own note (such as
-  `Terminated`) after what git wrote. When every remote tried failed, the line
-  names each with its own message, separated by semicolons. A fetched tag that
-  is not a tag of a commit is named as such, with its remote. Where `ssh-keygen`
-  fails for another reason than a bad signature, the line is "ssh-keygen failed
-  verifying tag …" with its first message.
+  a symlink, a `.devkit` link it cannot create or replace, and a cache it cannot
+  create or write ("cannot write the cache …", with the last 2000 bytes of the
+  failing command's own message, or its exit status; "cannot move the fetched
+  devkit into …" for the last step). Where the cache fills up earlier, during
+  the fetch or the signature check, the line may instead name a failed fetch, or
+  be the failing command's own. It never falls back to another version. A fetch
+  failure's line carries git's own message for it: at most the last 2000 bytes
+  of what git wrote to stderr, on that one line, each run of ASCII control
+  characters (line ends included) and spaces becoming one space, each byte
+  0x80-0x9F (a C1 control to an 8-bit terminal) replaced too, along with the
+  rest of the UTF-8 character it is part of (U+0080-U+009F, but also printable
+  ones such as `€`, `ß` or a curly quote; outside valid UTF-8, non-ASCII bytes
+  next to it may go too), trimmed, and `git fetch exited N` when nothing is
+  left. A fetch that GNU's or uutils' `timeout` stopped (below) reads `timed out
+  after 300 seconds` first, in place of `git fetch exited 124`; one that
+  busybox's stopped carries the shell's own note (such as `Terminated`) after
+  what git wrote. When every remote tried failed, the line names each with its
+  own message, separated by semicolons. A fetched tag that is not a tag of a
+  commit is named as such, with its remote. Where `ssh-keygen` fails for another
+  reason than a bad signature, the line is "ssh-keygen failed verifying tag …"
+  with its first message.
 - A cache miss verifies the tag with `ssh-keygen -Y verify` (principal
   `devkit-release`, namespace `git`) against the allowed-signers line
   `devkitw` carries. It reads no git signing configuration and needs no gpg.
@@ -559,10 +564,13 @@ include .devkit/make/python-uv.mk
 - A Maven project's `make clean` runs `mvn clean` on the selection, then removes
   each selected module's `logs` and, when the frontend is selected,
   `FRONTEND_DIR`'s `node_modules` and `src/main/frontend/generated`, each only
-  when git ignores the directory, not just the files in it, and tracks nothing
-  in it. Otherwise, and always outside a git work tree, it leaves the directory
-  in place and says so in one line: it may hold more than build output. devkit
-  never removes `package.json`, `package-lock.json`, `pnpm-lock.yaml` or
+  when git ignores the directory, not just the files in it, and it holds neither
+  a file git tracks nor a checkout (anything named `.git`). Otherwise, when it
+  cannot search the directory (find's own message shows why), and always outside
+  a git work tree, it leaves the directory in place and says so in one line: it
+  may hold more than build output. `mvn clean` asks none of this: it deletes
+  `target/` whole, with any checkout nested in it. devkit never removes
+  `package.json`, `package-lock.json`, `pnpm-lock.yaml` or
   `pnpm-workspace.yaml`; what a clean goal bound in the project's own POM
   removes is the project's.
 - A Maven project's `make kill` stops the project's own Quarkus and Maven JVMs,
@@ -1013,16 +1021,18 @@ them therefore counts as none, or as part of a repository it lies in.
   - `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML` are ignored. git runs with
     `log.showRoot=true`, `color.ui=never`, `color.diff=never`,
     `diff.noprefix=false`, `core.quotePath=true`, `format.pretty=medium`,
-    `log.date=default`, `log.abbrevCommit=false`, `diff.renames=true` and
-    `core.useReplaceRefs=false` over the user's and the repository's
-    configuration, which could otherwise hide the root commit or every line from
-    gitleaks, or change the fingerprints `.gitleaksignore` is matched against.
-    The last one keeps git from showing what `git replace` put in place of a
-    commit that a push still sends. git before 2.31 ignores these overrides,
-    which matters only before the first commit. Settings given with `git -c`,
-    which an alias hands down, are dropped, a `safe.directory` among them: set
-    that in the global or system configuration, whose other settings apply, as
-    the repository's do. A `GIT_INDEX_FILE` is kept only where it names a file
+    `log.date=default`, `log.abbrevCommit=false`, `diff.renames=true`,
+    `core.useReplaceRefs=false` and `core.fsmonitor=false` over the user's and
+    the repository's configuration, which could otherwise hide the root commit
+    or every line from gitleaks, or change the fingerprints `.gitleaksignore` is
+    matched against. Without `core.useReplaceRefs=false`, git would show what
+    `git replace` put in place of a commit that a push still sends; without
+    `core.fsmonitor=false`, an fsmonitor hook that misses an edit would hide it
+    until it is committed. git before 2.31 ignores these overrides, which
+    matters only before the first commit. Settings given with `git -c`, which an
+    alias hands down, are dropped, a `safe.directory` among them: set that in
+    the global or system configuration, whose other settings apply, as the
+    repository's do. A `GIT_INDEX_FILE` is kept only where it names a file
     directly in the git directory of `$PROJECT_ROOT`: the index `git commit -a`
     or `git commit <path>` hands a project's own hook is read; devkit's
     `pre-commit` drops it.
@@ -3745,12 +3755,14 @@ run the tools from `.venv`.
 - `make clean` removes `__pycache__`, `.pytest_cache`, `.ruff_cache`,
   `.coverage` and `.coverage.*` below the project root, skipping the root's
   `.git` and `.devkit`, every `.venv` and `node_modules`, and any directory
-  holding a `.git` (a nested checkout). It also removes each `dist` and
-  `*.egg-info` directory there, but only when git ignores the directory, not
-  just the files in it, and tracks nothing in it. Otherwise, and always outside
-  a git work tree, it leaves the directory in place, the caches in it included,
-  and says so in one line: it may hold more than build output. A directory it
-  removes goes whole, with any checkout nested inside it.
+  holding a `.git` (a nested checkout). A cache goes whole, with any checkout
+  deeper in it. It also removes each `dist` and `*.egg-info` directory there,
+  but only when git ignores the directory, not just the files in it, and it
+  holds neither a file git tracks nor a checkout (anything named `.git`).
+  Otherwise, when it cannot search the directory (find's own message shows why),
+  and always outside a git work tree, it leaves the directory in place, the
+  caches in it included, and says so in one line: it may hold more than build
+  output.
 - `ONLY` narrows `format`, the test sessions, and the ruff passes of `lint` and
   `test`; `install`, `check`, `audit` and `clean` act on the whole project.
 - The anchored-match gate, which runs after vulture, fails on a regex

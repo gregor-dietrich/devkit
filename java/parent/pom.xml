@@ -775,6 +775,7 @@
                   <includedLicense>MIT-0</includedLicense>
                   <includedLicense>The MIT License</includedLicense>
                   <!-- BSD -->
+                  <includedLicense>0BSD</includedLicense>
                   <includedLicense>BSD License 2.0</includedLicense>
                   <includedLicense>BSD License 3</includedLicense>
                   <includedLicense>BSD-2-Clause</includedLicense>

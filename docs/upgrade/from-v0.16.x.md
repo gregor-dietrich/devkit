@@ -45,13 +45,18 @@
   `maven.ext.class.path`: every target that runs Maven fails and names the
   property. Remove a `-Djava.home` and set `JAVA_HOME`; declare an extension in
   `.mvn/extensions.xml`, by the coordinates it has in a repository.
+- `make clean` now leaves a directory in place, and names it, when a git
+  checkout is nested in it or when it cannot search the directory: a `dist` or
+  `*.egg-info` in a uv project, `logs`, `node_modules` or the generated frontend
+  in a Maven one. Move the checkout out or, once nothing in it is unpushed,
+  delete the directory by hand.
 - In a uv project, `make clean` now removes a `dist` or `*.egg-info` directory
-  only when git ignores the directory, not just the files in it, and tracks
-  nothing in it. It names each one it leaves. Add those that hold only build
-  output to `.gitignore`: `*.egg-info/`, and each `dist` by its path (`/dist/`,
-  or `/<member>/dist/` for a workspace member that builds in place), since a
-  bare `dist/` would also have `make clean` delete a `dist` of your own
-  elsewhere. Outside a git work tree it leaves all of them.
+  only when git ignores the directory, not just the files in it, and it holds
+  neither a file git tracks nor a checkout. It names each one it leaves. Add
+  those that hold only build output to `.gitignore`: `*.egg-info/`, and each
+  `dist` by its path (`/dist/`, or `/<member>/dist/` for a workspace member that
+  builds in place), since a bare `dist/` would also have `make clean` delete a
+  `dist` of your own elsewhere. Outside a git work tree it leaves all of them.
 - In a Maven project, `make kill` no longer runs `docker compose down` when the
   compose project also has containers started from another directory, as another
   checkout with the same directory name has. It names the directory, and fails
@@ -71,3 +76,5 @@
   no longer on one of `PATH`. A job that runs such tests without that Node
   downloads it. A module that wants the Node of `PATH`, for its build too, sets
   `vaadin.require.home.node` to `false`.
+- The license allowlist gains `0BSD`. A project that appended an
+  `<includedLicense>` for it can drop that entry.

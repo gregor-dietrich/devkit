@@ -6,6 +6,8 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# Inherited, as in a git hook, these make git act on another repository (why only these: scripts/java/clean.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 # shellcheck source=SCRIPTDIR/lib/release_tag.sh
 . scripts/lib/release_tag.sh
 

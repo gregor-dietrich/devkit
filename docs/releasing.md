@@ -105,8 +105,10 @@ since `devkit.toml` does not pin the release yet
 The `git status` of step 4 runs without an fsmonitor hook, untracked cache,
 optional index lock and replace refs, as `make gate`'s clean check does. It
 leaves out that check's other screens: assume-unchanged and skip-worktree
-entries, the clean-filter and `ident` screen and the throwaway-index read, and
-the unset of git's local environment variables. The tag binds the commit checked
+entries, the clean-filter and `ident` screen, the throwaway-index read, and the
+unset of all of git's local environment variables. `make release` and
+`make pin-release` drop only `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`,
+which would lead git to another repository. The tag binds the commit checked
 against `FETCH_HEAD`, which a hidden edit is not in, and the status and the tag
 run in the same environment; the tests pin that a tree with a hidden edit is
 still tagged. `make audit` and the push's gate read the working tree, a hidden

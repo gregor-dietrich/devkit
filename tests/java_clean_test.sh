@@ -11,11 +11,12 @@
 # with the modules nested (modules/api, modules/gui). Each project is a git
 # repository that ignores that output. Then what clean.sh must keep, saying why:
 # a directory git does not ignore, or whose files alone it ignores, one with a
-# tracked file, and every one outside a git work tree. Then modules that are a
-# checkout of their own or a link, each judged by the repository that holds it,
-# and a run with git variables a hook may export. A curl stub that fails sits
-# first on PATH, so a drift of the cache layout from the pin cannot reach the
-# network (the case would fail). Prints PASS/FAIL per path. No Maven, no network.
+# tracked file, one a checkout is nested in or that find fails on, and every one
+# outside a git work tree. Then modules that are a checkout of their own or a
+# link, each judged by the repository that holds it, and a run with git
+# variables a hook may export. A curl stub that fails sits first on PATH, so a
+# drift of the cache layout from the pin cannot reach the network (the case
+# would fail). Prints PASS/FAIL per path. No Maven, no network.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -158,6 +159,22 @@ dirs_case untracked "" . "logs=$ignores" node_modules= "$generated=$ignores"
 printf 'logs/\nnode_modules/\ngenerated/\n' >"$work/tracked/.gitignore"
 git -C "$work/tracked" add -f logs/f
 dirs_case tracked "" . "logs=$tracks" node_modules= $generated=
+write_project "$work/nesting"
+output nesting/logs nesting/node_modules/x "nesting/$generated" nesting/node_modules
+git init -q "$work/nesting"
+git init -q "$work/nesting/node_modules/x"
+git init -q "$work/nesting/$generated" # the directory itself is the checkout
+printf 'logs/\nnode_modules/\ngenerated/\n' >"$work/nesting/.gitignore"
+dirs_case nesting "" . logs= "node_modules=it holds a git checkout (node_modules/x/.git)" \
+  "$generated=it holds a git checkout ($generated/.git)"
+# A frontend directory that find takes for an option, so that the search fails and sees no checkout.
+unsearched='it cannot be searched for a git checkout'
+write_project "$work/unsearched"
+output unsearched/-ui/node_modules "unsearched/-ui/$generated"
+git init -q "$work/unsearched"
+git init -q "$work/unsearched/-ui/node_modules/x"
+printf 'node_modules/\ngenerated/\n' >"$work/unsearched/.gitignore"
+dirs_case unsearched -ui -ui "-ui/node_modules=$unsearched" "-ui/$generated=$unsearched"
 dirs_case outside "" . "logs=$refuses" "node_modules=$refuses" "$generated=$refuses"
 
 # Modules, in a project that ignores logs: nested, a clone the project does not know, tracks its logs; sub, a submodule

@@ -72,6 +72,19 @@ g() {
     -c maintenance.auto=false -c gc.auto=0 -C "$tmp" "$@"
 }
 
+cb=[$(printf '\200')-$(printf '\277')] # a UTF-8 continuation byte
+# store COMMAND...: run a step that writes the cache, or die with the last 2000
+# bytes of its output (git, rm and chmod write a line for each file they fail
+# on), less what is left of a character the cut fell into.
+store() {
+  said=$("$@" 2>&1) || {
+    said=${said:-exited $?}
+    die "cannot write the cache $root: $(printf '%s' "$said" | tail -c 2000 |
+      LC_ALL=C tr -s '\000-\037\177' ' ' | LC_ALL=C sed "s/^$cb*//")"
+  }
+}
+stamp() { echo "$commit $version" >"$tmp/$mark"; }
+
 # verify_release: die unless refs/tags/$version in the temp dir is an annotated
 # tag of $commit, named $version, and signed by the key in $signers. It does
 # not use git verify-tag, so no gpg.* setting, GNUPGHOME or ~/.ssh is read. The
@@ -157,9 +170,12 @@ elif [ -z "$cached" ]; then
   # Fail rather than prompt. GIT_TERMINAL_PROMPT=0 does not stop git asking an
   # askpass (GIT_ASKPASS, core.askPass, SSH_ASKPASS); an empty GIT_ASKPASS does.
   export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=
-  mkdir -p "$root"
-  tmp=$(mktemp -d "$root/.tmp.XXXXXX")
-  g init -q
+  store mkdir -p "$root"
+  # Not by store: its $said may also hold a warning, and a signal must find the
+  # directory in $tmp. After a failure, store tries again to get the reason.
+  tmp=$(mktemp -d "$root/.tmp.XXXXXX" 2>/dev/null) ||
+    { store mktemp -d "$root/.tmp.XXXXXX" && tmp=$said; }
+  store g init -q
   # The user's own ssh command stands: GIT_SSH_COMMAND, else core.sshCommand,
   # else GIT_SSH, as git picks it; but where git would run an empty one, the
   # default does. g reads core.sshCommand, so the project's .git/config, which
@@ -184,7 +200,6 @@ elif [ -z "$cached" ]; then
   # escapes or megabytes into a terminal or a CI log. The cut may fall inside a
   # character, whose leftover bytes are dropped. die prints with printf because
   # echo would expand backslash escapes in that text.
-  cb=[$(printf '\200')-$(printf '\277')] # a UTF-8 continuation byte
   lb=[$(printf '\300')-$(printf '\377')] # a UTF-8 lead byte, or an invalid one
   c1="$lb*$cb*[$(printf '\200')-$(printf '\237')]$cb*"
   fails=
@@ -224,12 +239,13 @@ elif [ -z "$cached" ]; then
   verify_release
   g merge-base --is-ancestor "$commit" refs/devkit/main ||
     die "tag $version is not on devkit's main; refusing $commit"
-  g checkout -q "$commit"
-  rm -rf "$tmp/.git"
-  echo "$commit $version" >"$tmp/$mark"
+  # -f: without it git exits 0 when it could not write some file.
+  store g checkout -qf "$commit"
+  store rm -rf "$tmp/.git"
+  store stamp
   # Read-only, directories too, so an edit through .devkit cannot change every
   # project's gates.
-  chmod -R a-w "$tmp"
+  store chmod -R a-w "$tmp"
   nested=$dir/${tmp##*/}
   if mv "$tmp" "$dir" 2>/dev/null; then
     # mv succeeded, yet ours landed inside a DIR that was there already: only

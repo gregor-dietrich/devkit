@@ -9,6 +9,8 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# Inherited, as in a git hook, these make git act on another repository (why only these: scripts/java/clean.sh).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 # Before anything switches branches: what is sourced here is compared with main's copy below.
 # shellcheck source=SCRIPTDIR/lib/inert.sh
 . scripts/lib/inert.sh

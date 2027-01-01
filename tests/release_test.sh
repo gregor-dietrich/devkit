@@ -104,6 +104,28 @@ tagged() { # [ORIGIN_TAGS [CLONE_TAGS [COMMIT]]]: a tag the throwaway key signed
     [[ $(g rev-parse "refs/tags/$tag^{commit}") == "${3-$(git -C "$origin" rev-parse refs/heads/main)}" ]] && no_tmp
 }
 audited() { [[ -s $work/audit.log && $(<"$work/audit.log") == "$(g rev-parse "refs/tags/$tag^{commit}")" ]]; } # the audit ran once, at the commit tagged
+elsewhere() { # COMMAND: run or bump with git's variables naming another repository, which has a higher release tag and is behind its origin; both are left as they were
+  local other=$work/other theirs st
+  rm -rf "$other" "$other.git"
+  git init -q --bare "$other.git"
+  git clone -q "$other.git" "$other" 2>/dev/null
+  echo theirs >"$other/theirs"
+  git -C "$other" add theirs
+  git -C "$other" commit -q -m theirs
+  git -C "$other" tag -a -m theirs v99.0.0
+  git -C "$other" push -q origin main v99.0.0
+  git -C "$other" commit -q --allow-empty -m ahead
+  git -C "$other" push -q origin main
+  git -C "$other" reset -q --hard HEAD^
+  theirs=$(git -C "$other" for-each-ref; git -C "$other.git" for-each-ref)
+  GIT_DIR=$other/.git GIT_WORK_TREE=$other GIT_INDEX_FILE=$other/.git/index "$1"
+  st=$(git -C "$other" status --porcelain) && [[ -z $st ]] &&
+    [[ $(git -C "$other" for-each-ref; git -C "$other.git" for-each-ref) == "$theirs" ]]
+}
+case_elsewhere() {
+  fresh
+  elsewhere run && tagged && [[ ! -e $clone/theirs ]]
+}
 case_tags() {
   fresh
   run
@@ -756,7 +778,8 @@ bump_fixture() { # a clone-less checkout "$work/bump" (origin remote, devkit.tom
   git -C "$work/bump" init -q
   git -C "$work/bump" remote add origin "$origin"
   bump_text >"$work/bump/devkit.toml"
-  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n' "$work/make.args" >"$work/stubs/make"
+  # shellcheck disable=SC2016 # the $ are the stub's own
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*${GIT_DIR-}${GIT_WORK_TREE-}${GIT_INDEX_FILE-}" >>"%s"\n' "$work/make.args" >"$work/stubs/make"
   chmod +x "$work/stubs/make"
   peeled=$(g rev-parse 'refs/tags/v1.2.0^{commit}')
   # the premise: the nested refs sort above v1.2.0, and a tail match takes the x-nested one for a v* tag
@@ -789,6 +812,10 @@ case_bump_tag() { # the highest release-shaped name, compared whole, and its pee
   bump_fixture || return 1
   bump
   bump_taken v1.2.0 "$peeled"
+}
+case_bump_elsewhere() { # bump_taken's make.args would also hold a variable that reached make
+  bump_fixture || return 1
+  elsewhere bump && bump_taken v1.2.0 "$peeled"
 }
 case_bump_ls_remote_fails() { # a failing ls-remote stops the script before devkit.toml changes, and before its own no-tag message
   bump_fixture || return 1
@@ -864,6 +891,7 @@ t "X.Y.0 is refused while its own upgrade file exists, X.Y.1 and the next minor 
 t "refuses a script older than origin's main's, and tags on the next run" case_outdated_script
 t "refuses an uncommitted edit to the script" case_edited_script
 t "tags main when run from another branch" case_other_branch
+t "release under another repository's GIT_DIR acts on devkit's clone" case_elsewhere
 t "a branch named like the tag does not stop the push" case_branch_named
 t "an ignored module in the clone's root is not imported" case_shadow_module
 t "refuses a tree with a modified file" case_dirty
@@ -911,6 +939,7 @@ t "refuses a DEVKIT_RELEASE_COMMIT that is not on origin's main" case_commit_not
 t "a tag named main on origin is not pulled" case_origin_tag_main
 t "runs from a subdirectory of the clone" case_from_subdir
 t "pin-release takes the highest release-shaped name, compared whole, and its peeled commit" case_bump_tag
+t "pin-release under another repository's GIT_DIR reads devkit's origin" case_bump_elsewhere
 t "pin-release stops on a failing ls-remote, devkit.toml unchanged" case_bump_ls_remote_fails
 t "pin-release stops silently on a failing peeled lookup, devkit.toml unchanged" case_bump_peel_fails
 t "pin-release takes only release-shaped names, an rc below its final" case_bump_release_shape

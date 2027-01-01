@@ -107,14 +107,16 @@ unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
 # from color.ui or color.diff hide every line from gitleaks' parser; either
 # passes the scan. Other values of format.pretty, log.date, log.abbrevCommit
 # and diff.renames change fingerprints, so .gitleaksignore entries no longer
-# match. A replace ref shows another commit in place of the one a push sends.
-# These override it, appended to any the caller set; git
+# match. A replace ref shows another commit in place of the one a push sends. An
+# fsmonitor hook that misses an edit hides it from the unstaged scan. The
+# settings below override that configuration, appended to any the caller set; git
 # reads them since 2.31 (older git ignores them, which matters only before the
 # first commit: the history scan fails on it anyway). The global configuration
 # (safe.directory, for one) still applies.
 n=${GIT_CONFIG_COUNT:-0}
 for kv in log.showRoot=true color.ui=never color.diff=never diff.noprefix=false core.quotePath=true \
-  format.pretty=medium log.date=default log.abbrevCommit=false diff.renames=true core.useReplaceRefs=false; do
+  format.pretty=medium log.date=default log.abbrevCommit=false diff.renames=true core.useReplaceRefs=false \
+  core.fsmonitor=false; do
   export "GIT_CONFIG_KEY_$n=${kv%%=*}" "GIT_CONFIG_VALUE_$n=${kv#*=}"
   n=$((n + 1))
 done

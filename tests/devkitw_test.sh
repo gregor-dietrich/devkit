@@ -44,9 +44,11 @@ git config --global user.signingKey "$work/key"
 # v0.0.10 is a signed tag of a blob.
 # $notag serves no v0.0.2 and $nomain no main (each only a ref ending in the
 # name), and $sidemain's main is the side branch.
+# big is for the case that limits a file's size: 200 KiB that pack to almost nothing.
 git init -q -b main "$work/src"
 cp "$wrapper" "$work/src/devkitw"
-git -C "$work/src" add devkitw
+head -c 204800 /dev/zero | tr '\0' x >"$work/src/big"
+git -C "$work/src" add devkitw big
 git -C "$work/src" commit -q -m one
 git -C "$work/src" tag -a -s v0.0.1 -m v0.0.1
 git -C "$work/src" tag -a -s v0.0.1-rc1 -m v0.0.1-rc1
@@ -115,6 +117,25 @@ PATH=${PATH#*:}; rm -f "$3"; l=$(readlink "$2"); rm -f "$2"; exec ln -s "$l" "$3
   fake killmv mv 'kill -TERM "$PPID"; exit 1'
   fake noisy git 'PATH=${PATH#*:}; case " $* " in *" init "*) echo leak ;; esac
 exec git "$@"'
+  # Each fails at one step that writes the cache: mutemktemp and nocheckout in silence, nomark by a directory where
+  # the marker goes, the others with a message (nomkdir's on two lines, with an ESC and a DEL).
+  fake nomkdir mkdir 'printf "mkdir: \033no\177\n  space\n" >&2; exit 1'
+  fake nomktemp mktemp 'echo "mktemp: no space" >&2; exit 1'
+  fake mutemktemp mktemp 'exit 5'
+  fake noinit git 'PATH=${PATH#*:}; case " $* " in *" init "*) echo "git: no space" >&2; exit 1 ;; esac
+exec git "$@"'
+  fake nocheckout git 'PATH=${PATH#*:}; case " $* " in *" checkout "*) exit 7 ;; esac
+exec git "$@"'
+  fake nomark git 'PATH=${PATH#*:}; git "$@" || exit
+case " $* " in *" checkout "*) while [ "$1" != -C ]; do shift; done; mkdir "$2/.devkit-commit" ;; esac'
+  fake norepo rm 'case $* in *"/.git") echo "rm: no space" >&2; exit 1 ;; esac; PATH=${PATH#*:}; exec rm "$@"'
+  fake noseal chmod '[ "$2" != a-w ] || { echo "chmod: no" >&2; exit 1; }; PATH=${PATH#*:}; exec chmod "$@"'
+  # longcheckout: fails with 3007 bytes, 1000 times U+20AC and an end, so that a cut to 2000 falls into a character.
+  fake longcheckout git 'PATH=${PATH#*:}; case " $* " in *" checkout "*) i=0
+while [ $i -lt 1000 ]; do printf "\342\202\254"; i=$((i+1)); done >&2; echo "the end" >&2; exit 1 ;; esac
+exec git "$@"'
+  # warnmktemp: works, but warns, as every program does under an LD_PRELOAD that names no library.
+  fake warnmktemp mktemp 'echo "ld.so: cannot be preloaded" >&2; PATH=${PATH#*:}; exec mktemp "$@"'
   fake hooks post-checkout 'echo leak; touch "${0%/*}/ran"'
   fake ssh ssh 'echo "$*" >"${0%/*}/args"; exit 255'
   fake myssh myssh 'echo "$*" >"${0%/*}/args"; exit 255'
@@ -536,6 +557,58 @@ case_move_fails() {
   one_line_error && [[ $err == *"$cache/$c2"* && $err != *noise* ]] &&
     [ ! -e "$cache/$c2" ] && no_temp_left
 }
+case_cache_fails() { # each step that writes the cache: one line naming it and the step's own reason, nothing left
+  local step want ok=0
+  uncache "${cache:?}/$c2"
+  for step in "nomkdir mkdir: no space" "nomktemp mktemp: no space" "mutemktemp exited 5" "noinit git: no space" \
+    "nocheckout exited 7" "nomark *$cache/.tmp.*/.devkit-commit*" "norepo rm: no space" "noseal chmod: no"; do
+    want=${step#* }
+    run_with "$work/${step%% *}" path
+    # shellcheck disable=SC2053 # $want is a pattern
+    { one_line_error && [[ -z $out && $err == "devkitw: cannot write the cache $cache: "$want ]] &&
+      [ ! -e "$cache/$c2" ] && no_temp_left; } || { echo "$step: $err" && ok=1; }
+  done
+  return "$ok"
+}
+case_cache_long() { # only the end of a long reason is kept, from a whole character on
+  local end
+  end=$(printf '\342\202\254%.0s' {1..664})"the end" # 1999 bytes
+  uncache "${cache:?}/$c2"
+  run_with "$work/longcheckout" path
+  [ "$err" = "devkitw: cannot write the cache $cache: $end" ] && [ "$rc" != 0 ]
+}
+case_cache_partial() { # the real git, and one file it cannot write (on a disk that stays full, its index fails too)
+  local runner=$work/limited
+  uncache "${cache:?}/$c2"
+  # With SIGXFSZ ignored, the write fails instead of killing git.
+  printf '#!/usr/bin/env bash\ntrap "" XFSZ; ulimit -S -f 100; exec ./devkitw "$@"\n' >"$runner"
+  chmod +x "$runner"
+  run path
+  one_line_error && [[ -z $out && $err == "devkitw: cannot write the cache $cache: "*big* ]] &&
+    [ ! -e "$cache/$c2" ] && no_temp_left
+}
+case_cache_warning() { # a warning from a mktemp that works is not taken for the directory's name
+  uncache "${cache:?}/$c2"
+  run_with "$work/warnmktemp" path
+  ok_at "$c2" && [ -z "$err" ] && no_temp_left
+}
+cannot_write() { # cannot_write DIR: a run whose cache is in DIR says so, with a reason
+  XDG_CACHE_HOME=$1 run path
+  one_line_error && [[ -z $out && $err == "devkitw: cannot write the cache $1/devkit: "?* ]]
+}
+case_cache_no_dir() {
+  touch "$work/plainfile"
+  cannot_write "$work/plainfile"
+}
+case_cache_unwritable() { # first where the cache goes, then the cache itself
+  mkdir "$work/readonly"
+  chmod a-w "$work/readonly"
+  cannot_write "$work/readonly" || return 1
+  chmod u+w "$work/readonly"
+  mkdir "$work/readonly/devkit"
+  chmod a-w "$work/readonly/devkit"
+  cannot_write "$work/readonly"
+}
 case_incomplete() {
   uncache "${cache:?}/$c2"
   mkdir "$cache/$c2"
@@ -840,6 +913,19 @@ t "11b an older devkitw's writable copy wins; ours is discarded" \
   case_race_older
 t "11c a failed move fails in one line and leaves no temp dir" \
   case_move_fails
+t "11d a step that cannot write the cache fails in one line with its reason, leaving nothing" \
+  case_cache_fails
+t "11d2 a file git cannot write fails in one line; the partial checkout is not cached" \
+  case_cache_partial
+t "11d3 a warning of mktemp's does not fail the run" case_cache_warning
+t "11d4 a long reason is cut to its last 2000 bytes" case_cache_long
+t "11e a cache root below a file fails in one line" case_cache_no_dir
+if [ "$(id -u)" = 0 ]; then
+  echo "SKIP 11e2 a cache root that cannot be created or written: root writes there"
+else
+  t "11e2 a cache root that cannot be created or written fails in one line" \
+    case_cache_unwritable
+fi
 t "12 a cache dir without its marker fails" case_incomplete
 t "13 a concurrent relink leaves one link and nothing in the cache" \
   case_relink_race

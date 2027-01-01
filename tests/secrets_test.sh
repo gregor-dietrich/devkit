@@ -34,18 +34,20 @@ installed=$tools/gitleaks-$version-linux_x64
 # (one bracketed field per argument, so a split or merged one shows)
 # and the config variables it sees, logs the git configuration values it would
 # run git with, the git directory, work tree and index entries its git sees,
-# the status file it was given and its locale, runs the git commands the real
-# one runs for its mode (none when $FAKE_GL_NO_GIT is set; the ls-remote fails,
-# as no project scanned here has a remote), ignoring their status as it does,
-# prints $FAKE_GL_LOG to stderr when argv
-# holds $FAKE_GL_LOG_ON, and fails when argv holds $FAKE_GL_FAIL.
+# the files in which its git diff finds an unstaged edit, the status file it was
+# given and its locale, runs the git commands the real one runs for its mode
+# (none when $FAKE_GL_NO_GIT is set; the ls-remote fails, as no project scanned
+# here has a remote), ignoring their status as it does, prints $FAKE_GL_LOG to
+# stderr when argv holds $FAKE_GL_LOG_ON, and fails when argv holds
+# $FAKE_GL_FAIL.
 mkdir "$work/asset"
 # shellcheck disable=SC2016 # expands when the fake runs
 printf '%s\n' '#!/bin/sh' \
   'echo "gitleaks$(printf " [%s]" "$@") config=${GITLEAKS_CONFIG-unset} toml=${GITLEAKS_CONFIG_TOML-unset}" >>"$LOG"' \
   'cfg() { for k; do printf " %s" "$(git config --get "$k" || echo unset)"; done; }' \
-  'echo "gitcfg$(cfg log.showRoot color.ui color.diff diff.noprefix core.quotePath format.pretty log.date log.abbrevCommit diff.renames core.useReplaceRefs user.name)" >>"$LOG"' \
+  'echo "gitcfg$(cfg log.showRoot color.ui color.diff diff.noprefix core.quotePath format.pretty log.date log.abbrevCommit diff.renames core.useReplaceRefs core.fsmonitor user.name)" >>"$LOG"' \
   'echo "repo $(git rev-parse --absolute-git-dir --show-toplevel; git ls-files)" | tr "\n" " " >>"$LOG"; echo >>"$LOG"' \
+  'echo "unstaged $(git diff --name-only)" | tr "\n" " " >>"$LOG"; echo >>"$LOG"' \
   'echo "status ${DEVKIT_GIT_STATUS-unset}" >>"$LOG"' \
   'echo "locale ${LC_ALL-unset}" >>"$LOG"' \
   '[ -n "${FAKE_GL_NO_GIT-}" ] || case $3 in' \
@@ -230,14 +232,26 @@ case_git_config() { # the overrides beat the repository's config and an outer gi
   local kv
   project "$work/cfg"
   for kv in log.showRoot=false color.ui=always color.diff=always diff.noprefix=true core.quotePath=false \
-    format.pretty=oneline log.date=relative log.abbrevCommit=true diff.renames=false core.useReplaceRefs=true; do
+    format.pretty=oneline log.date=relative log.abbrevCommit=true diff.renames=false core.useReplaceRefs=true core.fsmonitor=true; do
     git -C "$work/cfg" config "${kv%%=*}" "${kv#*=}"
   done
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=caller run "$work/cfg"
-  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true false caller$' "$LOG") == 3 ]] || return 1
+  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true false false caller$' "$LOG") == 3 ]] || return 1
   GIT_CONFIG_PARAMETERS="'log.showRoot'='false' 'color.ui'='always'" \
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=caller run "$work/cfg"
-  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true false caller$' "$LOG") == 3 ]]
+  [[ $rc == 0 && $(grep -c '^gitcfg true never never false true medium default false true false false caller$' "$LOG") == 3 ]]
+}
+case_fsmonitor() { # an fsmonitor hook that reports no change does not hide an unstaged edit from git diff
+  local dir=$work/monitored
+  project "$dir"
+  printf '#!/bin/sh\nprintf "tok\\0"\n' >"$work/fsmonitor" && chmod +x "$work/fsmonitor"
+  git -C "$dir" config core.fsmonitor "$work/fsmonitor"
+  git -C "$dir" update-index --fsmonitor
+  git -C "$dir" status --porcelain >/dev/null
+  echo edit >>"$dir/file"
+  prints_nothing git -C "$dir" diff --name-only || return 1 # the premise: a plain git diff misses the edit
+  run "$dir"
+  [[ $rc == 0 && $(grep -cFx "unstaged file " "$LOG") == 3 ]]
 }
 case_git_pointers() {
   local pointer
@@ -415,6 +429,7 @@ t "6 the three scans run in order, and never dir" case_three_scans
 t "7 a failing scan does not stop the others; the gate fails at the end" case_scan_fails
 t "7b a git error gitleaks exits 0 on fails that scan" case_git_error
 t "7c git config overrides reach gitleaks' git, after the caller's" case_git_config
+t "7c2 an edit an fsmonitor hook hides from a plain git diff reaches gitleaks' git" case_fsmonitor
 t "7ca an inherited GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE does not lead the scans elsewhere" case_git_pointers
 t "7cb the index that git commit hands its hook is the one read" case_commit_index
 t "7cc a file with an unresolved conflict fails before any scan" case_conflict
