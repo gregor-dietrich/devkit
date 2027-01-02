@@ -2616,11 +2616,13 @@ JAVA
 # the fixture stubs Quarkus' test annotations), fails make lint with exactly those two finding types:
 # not JAXRS_ENDPOINT, which the baseline excludes, and no analysis error. The calls are to Logger's
 # infof, to its overload with a long argument, whose format is checked at its own stack slot (a
-# constant format with a long is no finding), and to Log's static infof. The stubs carry no logic: the
+# constant format with a long is no finding), and to Log's static infof, the import of which the copy
+# exempts from Checkstyle's ban, as a project that keeps Log does. The stubs carry no logic: the
 # detectors match by class and descriptor.
 find_sec_bugs() {
   local dir=$work/find-sec-bugs src
-  setup "$root/tests/fixtures/java-monolith" "$dir" || return
+  setup "$root/tests/fixtures/java-monolith" "$dir" &&
+    sed_into "$dir/checkstyle-suppressions.xml" 's#^</suppressions>#    <suppress id="IllegalImport.QuarkusLog" files="XmlReader\\.java$" />\n&#' || return
   src=$dir/src/main/java
   mkdir -p "$src/org/jboss/logging" || return
   jakarta_path_stub "$src" || return

@@ -101,9 +101,16 @@
 
          Checker-level (RegexpMultiline), so that calls wrapped across lines are caught.
          Keys on calls on the logger field LOG and on Quarkus' static Log, also with type
-         arguments before the method name (LOG.<T>infof); IllegalImport.QuarkusLogStatic keeps
-         Log's methods from being imported statically. Known limits: a message held in a
-         variable, or starting with a variable after the Throwable, is not caught, and
+         arguments before the method name (LOG.<T>infof). IllegalImport.QuarkusLog bans Log, and
+         IllegalImport.QuarkusLogStatic a static import of its methods; the Log clauses of the
+         log rules judge a project that suppresses the former. The overloads of logf and log that
+         take the caller's class name first are read where the second argument is named like a
+         level (level, Level.WARN, getLevel()) and the first is not level, Level.X or
+         Logger.Level.X.
+         Known limits: a message held in a variable, or starting with a variable after the
+         Throwable (except in logf's FQCN overload), is not caught, nor is an FQCN overload whose
+         level has another name, whose class name is a call with arguments or, for logf, whose
+         Throwable is written as anything but a name or a call without arguments, and
          LOG.infof(TEMPLATE, "a" + b) is reported although the concatenation is an argument, as
          is an unqualified call named like a log method after text reading LOG.<T> in a comment
          or a string (// LOG.<T> on the line above infof("a" + b)).
@@ -119,7 +126,7 @@
         <property name="id" value="RegexpMultiline.LogConcatenation" />
         <property name="fileExtensions" value="java" />
         <property name="format"
-            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:trace|debug|info|warn|error|fatal)f?\(\s*|logf?\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;|(?:(?:String|MessageFormat)\.)?format\())?(?:(?:(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;)\s*\+\s*)+[^&quot;\s]|[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\)|\[[^\]]*\])*\s*\+|(?:(?:String|MessageFormat)\.)?format\(|(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;|[A-Za-z_][A-Za-z0-9_.]*)\s*\.(?:formatted|concat)\()" />
+            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:(?:trace|debug|info|warn|error|fatal)f?\(\s*|logf?\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;|(?:(?:String|MessageFormat)\.)?format\())?|logf?\(\s*(?!(?:(?:(?:Logger\.)?Level\.\w++)|level)\s*,)(?:[A-Za-z_][A-Za-z0-9_.]*+(?:\(\s*\)(?:\.[A-Za-z_][A-Za-z0-9_]*+\(\s*\))*+)?|&quot;[\w.$]*+&quot;)\s*,\s*(?:[A-Za-z_]\w*+\.)*+(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL|\w*(?:[Ll]evel|LEVEL)(?:\(\s*\))?)\s*,\s*(?:[A-Za-z_][A-Za-z0-9_.]*+(?:\(\s*\))?\s*,\s*)?)(?:(?:(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;)\s*\+\s*)+[^&quot;\s]|[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\)|\[[^\]]*\])*\s*\+|(?:(?:String|MessageFormat)\.)?format\(|(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;|[A-Za-z_][A-Za-z0-9_.]*)\s*\.(?:formatted|concat)\()" />
         <property name="message"
             value="Do not concatenate or pre-format a log message — use the *f methods (infof, debugf, …) with printf-style %s placeholders so the message template is preserved." />
     </module>
@@ -556,9 +563,9 @@
              assume. The JDK ships java.util.logging and System.Logger, and SLF4J and Commons
              Logging resolve through transitive Quarkus dependencies, so nothing but this rule
              stops one from being imported by accident.
-             Quarkus' static io.quarkus.logging.Log is a supported facade and not banned; a static
-             import of its methods is (IllegalImport.QuarkusLogStatic below). The managers behind a
-             logger have a rule of their own, IllegalImport.LogManager below. -->
+             Quarkus' static io.quarkus.logging.Log and static imports of its methods have rules of
+             their own, IllegalImport.QuarkusLog and IllegalImport.QuarkusLogStatic below, as do the
+             managers behind a logger, IllegalImport.LogManager. -->
         <module name="IllegalImport">
             <property name="id" value="IllegalImport.Logging" />
             <!-- The whole SLF4J and Commons Logging packages, not just the logger and its factory:
@@ -590,18 +597,31 @@
             <message key="import.illegal"
                 value="Use org.jboss.logging.Logger instead; a test that captures log output may exempt its test sources from IllegalImport.LogManager." />
         </module>
+        <!-- Quarkus rewrites calls on Log only in the classes it transforms. In any other class
+             Log.infof(…) throws UnsupportedOperationException at run time, but logs with JUnit on
+             the class path, so a test does not find it. The package's wildcard import is banned
+             too. -->
+        <module name="IllegalImport">
+            <property name="id" value="IllegalImport.QuarkusLog" />
+            <property name="regexp" value="true" />
+            <property name="illegalPkgs" value="" />
+            <property name="illegalClasses" value="^io\.quarkus\.logging\.(Log|\*)$" />
+            <message key="import.illegal"
+                value="Use org.jboss.logging.Logger instead — Quarkus'' Log throws in a class Quarkus does not transform." />
+        </module>
         <!-- LogConcatenation and LogPlaceholder read a call on LOG or on Quarkus' static Log, so a
-             call through a static import of Log's methods gets past them: hence no static import of
-             its members, the wildcard included. It reads the syntax tree, so a comment or a line
-             break inside the imported name does not get past it. Where it is suppressed, such calls
-             get past those rules. -->
+             call through a static import of Log's methods gets past them, also where
+             IllegalImport.QuarkusLog is suppressed: hence no static import of its members, the
+             wildcard included. It reads the syntax tree, so a comment or a line break inside the
+             imported name does not get past it. Where it is suppressed, such calls get past those
+             rules. -->
         <module name="IllegalImport">
             <property name="id" value="IllegalImport.QuarkusLogStatic" />
             <property name="regexp" value="true" />
             <property name="illegalPkgs" value="" />
             <property name="illegalClasses" value="^io\.quarkus\.logging\.Log\..+$" />
             <message key="import.illegal"
-                value="Call Quarkus'' Log methods as Log.infof(…), not through a static import — the log-template checks read only calls on Log." />
+                value="Do not import the methods of Quarkus'' Log — log through an org.jboss.logging.Logger field." />
         </module>
         <!-- System.Logger needs no import. A text rule like ConsoleOutput below: one pattern covers
              member selects, method references and static imports, also with type arguments before
@@ -642,9 +662,10 @@
         </module>
         <!-- Google style 3.3.1; a wildcard import would also get past the illegalClasses of the
              IllegalImport rules above, which match single classes. Only IllegalImport.Logging,
-             IllegalImport.LogManager, IllegalImport.QuarkusLogStatic and IllegalImport.Sun catch
-             one themselves (the wildcard clauses of the first two, QuarkusLogStatic's pattern, and
-             the illegalPkgs of Logging and Sun for a package); AvoidStarImport covers the rest -->
+             IllegalImport.LogManager, IllegalImport.QuarkusLog, IllegalImport.QuarkusLogStatic and
+             IllegalImport.Sun catch one themselves (the wildcard clauses of the first three,
+             QuarkusLogStatic's pattern, and the illegalPkgs of Logging and Sun for a package);
+             AvoidStarImport covers the rest -->
         <module name="AvoidStarImport" />
         <!-- A module import is a wildcard import of every package a module exports, its
              transitive requirements included (java.sql brings java.logging), and AvoidStarImport
@@ -706,6 +727,21 @@
             <property name="ignoreComments" value="true" />
             <property name="message"
                 value="Use LocalDateTime.now(ZoneId.systemDefault()) instead for explicit timezone handling; in place of a method reference, a lambda that passes the zone or the clock." />
+        </module>
+        <!-- The other java.time types' now and Clock.systemDefaultZone read the system's time zone
+             too. Error Prone's JavaTimeDefaultTimeZone fails the direct call
+             (ZonedDateTime.now()) at compile, so this rule reads method references only, from the
+             syntax tree: also qualified, with type arguments, or with a line break or a comment
+             inside. LocalDate and LocalDateTime are the two rules above. Known limits, accepted:
+             a reference used as a Function<ZoneId, …> or a Function<Clock, …>, which passes the
+             zone or the clock, is reported too, as for LocalDate, and so is one to a project's
+             type of the same name. -->
+        <module name="MatchXpath">
+            <property name="id" value="MatchXpath.DefaultTimeZoneReference" />
+            <property name="query"
+                value="//METHOD_REF[(IDENT[last()][@text='now'] and (IDENT | DOT/IDENT[last()])[@text=('LocalTime', 'OffsetDateTime', 'OffsetTime', 'ZonedDateTime', 'Year', 'YearMonth', 'MonthDay', 'HijrahDate', 'JapaneseDate', 'MinguoDate', 'ThaiBuddhistDate')]) or (IDENT[last()][@text='systemDefaultZone'] and (IDENT | DOT/IDENT[last()])[@text='Clock'])]" />
+            <message key="matchxpath.match"
+                value="This method reference reads the system's time zone — use a lambda that passes the zone or the clock instead." />
         </module>
         <module name="IllegalTokenText">
             <property name="tokens" value="STRING_LITERAL, CHAR_LITERAL" />

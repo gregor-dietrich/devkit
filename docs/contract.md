@@ -1676,9 +1676,11 @@ names for integration tests, which Checkstyle's `AbbreviationAsWordInName`
 accepts. The shared Checkstyle config states those conventions as rules
 (`java/config/checkstyle.xml`; the [upgrade notes](upgrade/) list the rules each
 release adds, renames or widens, by id, or by check name where a rule has
-none): one logging facade (JBoss Logging, which
-Quarkus' static `Log` writes through; other logging APIs and `System.Logger`
-are banned) whose `*f` templates hold only `%s` placeholders
+none): one logging facade (JBoss Logging; other logging APIs, `System.Logger`
+and Quarkus' `io.quarkus.logging.Log`, which throws in a class Quarkus does not
+transform, are banned; the log rules still read calls on `Log` where a project
+suppresses `IllegalImport.QuarkusLog`), whose `*f` templates hold only `%s`
+placeholders
 (`RegexpMultiline.LogPlaceholder`: any other conversion formats with the JVM's
 default locale), one `@Nullable` (every `Nullable` or `CheckForNull` annotation
 but `jakarta.annotation.Nullable` is banned), no console output, no wildcard or

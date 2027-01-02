@@ -429,7 +429,8 @@ New rules:
   included. `RegexpMultiline.LogConcatenation` and
   `RegexpMultiline.LogPlaceholder` read a call on `LOG` or on `Log`, so a
   call through such an import got past them. Import
-  `io.quarkus.logging.Log` and call `Log.infof(…)`. An entry keyed
+  `io.quarkus.logging.Log` and call `Log.infof(…)` (the
+  [notes for v0.16.x](from-v0.16.x.md) forbid that import). An entry keyed
   `checks="IllegalImport"` covers this rule too: key it on the id it means.
 
 `RegexpSinglelineJava.SystemLogger` now also reports `System::getLogger` and
