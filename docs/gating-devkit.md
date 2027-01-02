@@ -213,8 +213,8 @@ because the version it brings has published advisories. A bump of
 version the new platform has reached, since it would hold the platform back;
 the java part of `tests/run.sh` fails while one is left. Each pin stays on the
 release line its comment in the pom names. `version_check.py` compares it with
-the library's newest release, or, for Netty, with none, so look up the newest
-release of that line on Maven Central.
+the library's newest release, whatever its line, so look up the newest release
+of that line on Maven Central.
 
 A bump of the `jscpd/` closure can change the tokens jscpd counts for a
 clone, and so push a consumer's accepted pair past its `max-tokens` without

@@ -971,14 +971,15 @@ def load_pins(toml_path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
 def family(path: str) -> str | None:
     """Which of FAMILIES a repository-relative path belongs to, if any, in that order:
     a .y{a,}ml under .gitea/workflows/ or .github/workflows/; any action.y{a,}ml; a
-    compose*.y{a,}ml or docker-compose*.y{a,}ml; a Dockerfile (is_dockerfile)."""
+    .y{a,}ml whose name starts with `compose` or `docker-compose`, or has `compose` as a
+    part set off by `.`, `-` or `_` (deploy.compose.yml); a Dockerfile (is_dockerfile)."""
     name = path.rpartition("/")[2]
     is_yaml = name.endswith(_YAML_SUFFIXES)
     if is_yaml and path.startswith(_WORKFLOW_DIRS):
         return _WORKFLOW_FAMILY
     if name in _ACTION_FILES:
         return _ACTION_FAMILY
-    if is_yaml and name.startswith(_COMPOSE_PREFIXES):
+    if is_yaml and (name.startswith(_COMPOSE_PREFIXES) or "compose" in re.split(r"[._-]", name)):
         return _COMPOSE_FAMILY
     return _DOCKERFILE_FAMILY if is_dockerfile(path) else None
 

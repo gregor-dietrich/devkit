@@ -924,8 +924,10 @@ them therefore counts as none, or as part of a repository it lies in.
   - workflows: `.yml`/`.yaml` files under `.gitea/workflows/` or
     `.github/workflows/`, at any depth;
   - actions: every `action.yml` and `action.yaml`;
-  - compose files: a basename `compose*.y{a,}ml` or
-    `docker-compose*.y{a,}ml`;
+  - compose files: a `.yml`/`.yaml` file whose basename starts with
+    `compose` or `docker-compose`, or has `compose` as a whole part set off by
+    `.`, `-` or `_` (`deploy.compose.yml`, `prod_compose.yaml`; not
+    `decompose.yml`), in lower case only;
   - Dockerfiles: a basename, in any case, that is `Dockerfile` or
     `Containerfile`, alone or followed by `.`, `-` or `_` and a suffix,
     or that ends in `.dockerfile` or `.containerfile`; the
@@ -2032,10 +2034,24 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   metadata passes 1 MiB, and a pin with an artifact no entry serves lands under
   "Could not check". One run's answers can come from several entries, and a
   mirror that caches metadata can delay an outdated line, or print a false
-  "ahead" line, by its cache lifetime. It reads a project's poms more loosely
-  than Maven does; its report is advisory, so a misread shows only as a wrong
-  or missing line. By default, a download and every `make check` ask devkit's
-  host first, Google's mirror only when that fails in the ways listed above, and
+  "ahead" line, by its cache lifetime. It orders a version by its dot-separated
+  numbers, trailing zeros ignored, whatever release line they belong to. A word
+  after them names a release (`Final`, `GA`, `RELEASE`), a pre-release (`alpha`,
+  `beta`, `a1`, `b1`, `rc`, `cr`, `m`, `milestone`, `pr`, `pre`, `preview`,
+  `ea`, `snapshot`), which is never a newer version to move to and orders below
+  the release of its own numbers, or a flavour: any other word, such as `-jre`
+  or `-android`, even one that changes with each release (`.SP1`, `.v20141014`).
+  A pin is offered releases of its own flavour or of none, its own first between
+  equal numbers, so a pin whose flavour changes with each release counts as up
+  to date until a release without one is newer. A pin it cannot order (`1.0-2`,
+  `r09`), or one with no release to offer it, is reported as not compared; a
+  published version it cannot order is passed over. It reads the root pom and
+  the poms its `<modules>` name (profiles included), and theirs, recursively,
+  parsed as `parent_check.py` parses a pom (below), each with the root's
+  properties and its own, and follows no `<parent>`. It reads them more loosely
+  than Maven does; its report is advisory, so a misread shows only as a wrong or
+  missing line. By default, a download and every `make check` ask devkit's host
+  first, Google's mirror only when that fails in the ways listed above, and
   Central last. `DEVKIT_MAVEN_MIRROR` steers only these two: Maven's own
   resolution of plugins and dependencies follows Maven's settings
   (`~/.m2/settings.xml`, `-s` or `-gs` in `.mvn/maven.config`). Authenticated

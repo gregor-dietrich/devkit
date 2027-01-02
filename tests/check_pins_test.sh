@@ -288,6 +288,18 @@ expect "a workflow named Dockerfile.*.yml is read as a workflow" 1 "1 workflow,"
 # Discovery.
 project deploy/compose.prod.yaml "services:" "  db:" "    image: postgres:18"
 expect "a nested compose.prod.yaml is read" 1 "deploy/compose.prod.yaml:3:"
+names=(deploy/deploy.compose.yml app-compose.yaml my.docker-compose.yml prod.compose.override.yml
+  prod_compose.yml compose_dev.yml docker-compose_prod.yml)
+project
+for name in "${names[@]}"; do put "$name" "image: alpine:3"; done
+expect "compose as a part of the name or as its prefix makes a compose file" 1 "7 compose files" \
+  "${names[@]/%/:1: image reference}"
+project decompose.yml "image: alpine:3"
+for name in recomposed.yml my_composed.yml deploy.Compose.yml; do put "$name" "image: alpine:3"; done
+expect "a name that only holds the letters of compose, or has it in upper case, is not read" 0 "0 compose files"
+project compose.yaml "include:" "  - deploy.compose.yml" "services: {}"
+put deploy.compose.yml "services: {}"
+expect "an include: of a file with compose inside its name passes" 0 "2 compose files"
 project .github/workflows/x.yml "    - uses: actions/checkout@v4"
 expect "a .github workflow is read" 1 ".github/workflows/x.yml:1:"
 project .gitea/workflows/sub/x.yaml "    - uses: actions/checkout@v4"
@@ -348,6 +360,10 @@ project compose.yaml "include:" "  - other.yaml"
 put devkit.toml "[pins]" 'extra = ["*.yaml"]'
 expect "a declared file keeps its own family" 1 "0 workflows, 0 actions, 1 compose file," \
   "compose.yaml:2: include file 'other.yaml' is not a compose file that git lists"
+project deploy.compose.yml "include:" "  - other.yaml"
+put devkit.toml "[pins]" 'extra = ["deploy.*.yml"]'
+expect "a declared file with compose inside its name is read as a compose file" 1 "0 workflows, 0 actions, 1 compose file," \
+  "deploy.compose.yml:2: include file 'other.yaml' is not a compose file that git lists"
 project .gitignore "/docs/"
 put "$probe" "image: node:22"
 put devkit.toml "[pins]" 'extra = ["docs/probe/*.yml"]'

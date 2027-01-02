@@ -786,6 +786,16 @@ ROWS: tuple[tuple[str, dict[str, str], tuple[str, ...], tuple[str, ...], int], .
         5,
     ),
     (
+        "compose as a part of the name gets the compose rules, its letters alone do not",
+        {name: "include:\n  - missing.yaml\n" for name in ("deploy.compose.yml", "app-compose.yaml", "decompose.yml")},
+        NS,
+        (
+            "app-compose.yaml:2: include file 'missing.yaml' is not a compose file that git lists",
+            "deploy.compose.yml:2: include file 'missing.yaml' is not a compose file that git lists",
+        ),
+        2,
+    ),
+    (
         "an explicit indentation indicator sets the block scalar's content indent",
         {
             "ci.yml": (

@@ -45,6 +45,18 @@
   committed token behind a replace ref now fails, as a push still sends the
   original commit. Rotate the token, then record the finding's `Fingerprint` in
   `.gitleaksignore`.
+- `make lint-repo`'s `lint-pins` now also reads a `.yml`/`.yaml` file with
+  `compose` set off by `.`, `-` or `_` in its name, such as
+  `deploy.compose.yml`, as a compose file. Pin its images, or list the
+  namespace of those the project publishes itself in `[pins] first-party`, and
+  meet the other compose rules (`.devkit/docs/contract.md`, "Repository
+  gates"), among them for `include:` and `extends:` (the file each names needs
+  a compose file's name too), `dockerfile:` and `pull_policy: build`.
+  Renovate's default patterns read only names that start with `compose` or
+  `docker-compose`: for it to bump the digests of a compose file named
+  otherwise, rename that file or extend the patterns. Rename a YAML file so
+  named that is no compose file, if it fails; a pattern in `[pins] extra` that
+  declares it then has to match the new name.
 - `make branch`, `rebase`, `tag` and `untag` now ignore an inherited `GIT_DIR`,
   `GIT_WORK_TREE` and `GIT_INDEX_FILE`. A checkout git finds only through them
   needs the `.git` file that [the notes for v0.15.x](from-v0.15.x.md) describe.

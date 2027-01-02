@@ -143,6 +143,12 @@ expect "one property pinning two artifacts is one pin" 0 "Checking 1 version pro
 project "$own<properties><x.version>1</x.version></properties><profiles><profile><id>p</id><properties><x.version>2</x.version></properties></profile></profiles><dependencies>$(dep org.example a "$(ref x.version)")</dependencies>"
 expect "a property a profile redefines resolves to the first definition" 0 "  x.version (1)"
 
+project "$own<profiles><profile><id>p</id><properties><x.version>2</x.version></properties></profile></profiles><properties><x.version>1</x.version></properties><dependencies>$(dep org.example a "$(ref x.version)")</dependencies>"
+expect "a property a profile above <properties> redefines resolves to the project's own" 0 "  x.version (1)"
+
+project "$own<properties><x.version>0</x.version><x.version>1</x.version></properties><dependencies>$(dep org.example a "$(ref x.version)")</dependencies><build><plugins><plugin><artifactId>p</artifactId><configuration><properties><x.version>2</x.version></properties></configuration></plugin></plugins></build>"
+expect "of a duplicated property the last counts, and a plugin's own <properties> do not" 0 "  x.version (1)"
+
 project "<groupId>my.app</groupId><artifactId>my-app</artifactId><packaging>pom</packaging><properties><root.group>my.app</root.group></properties>"
 module core '<parent><groupId>my.app</groupId><artifactId>my-app</artifactId><version>1</version></parent><artifactId>core</artifactId>'
 module api "<parent><groupId>my.app</groupId><artifactId>my-app</artifactId><version>1</version></parent><artifactId>api</artifactId><dependencies>$(dep "$(ref root.group)" core 1.0)$(dep my.app missing-module "$(ref nowhere.version)")</dependencies>"
@@ -152,6 +158,51 @@ expect "a multi-module build: a module inherits the root's properties, and a dep
 
 project "$own<modules><module>gone</module></modules>"
 expect "a module whose directory holds no pom is ignored" 0 "Checking 0 version properties"
+
+# The module walk: each pom below holds one managed dependency, so the count is the poms read, each once.
+managed="<dependencies>$(dep org.example managed)</dependencies>"
+# pom FILE BODY: a further pom of the project, in the POM namespace
+pom() {
+  mkdir -p "$proj/${1%/*}"
+  printf '<project %s>%s</project>\n' "$ns" "$2" >"$proj/$1"
+}
+# modules NAME...: a <modules> element
+modules() {
+  printf '<modules>'
+  printf '<module>%s</module>' "$@"
+  printf '</modules>'
+}
+project "$own"
+module a "$managed$(modules b)"
+pom a/b/pom.xml "$managed"
+expect "a module of a module is scanned" 0 "2 artifact(s) without an explicit version"
+project "$own$(modules a/other.xml)"
+pom a/other.xml "$managed"
+expect "a module named by its pom file is scanned" 0 "1 artifact(s) without an explicit version"
+project "$own$(modules 'sub\mod')"
+pom sub/mod/pom.xml "$managed"
+expect "a backslash in a module is read as a slash" 0 "1 artifact(s) without an explicit version"
+project "$own"
+module a "<profiles><profile><id>p</id>$(modules b)</profile></profiles>"
+pom a/b/pom.xml "$managed"
+expect "the module of a module's profile is scanned" 0 "1 artifact(s) without an explicit version"
+project "$own$managed$(modules . a)"
+module a "$managed$(modules .. . ../a/pom.xml b)"
+pom a/b/pom.xml "$managed$(modules ../.. .. up up/b)"
+ln -s .. "$proj/a/b/up"
+expect "a module cycle, through a symlink too, ends with each pom read once" 0 "3 artifact(s) without an explicit version"
+project "$own"
+printf '<project><artifactId>bare</artifactId>%s%s</project>\n' "<dependencies>$(dep org.example lib "$(ref nowhere.version)")</dependencies>" \
+  "$(modules a)" >"$proj/pom.xml"
+mkdir "$proj/a"
+printf '<project>%s</project>\n' "$managed" >"$proj/a/pom.xml"
+expect "a pom without the POM namespace is read like any other, its modules too" 0 \
+  "org.example:lib:$(ref nowhere.version): unresolved property, skipped" "1 artifact(s) without an explicit version"
+project "<unclosed>"
+expect "a root pom that cannot be read fails, naming it" 1 "ERROR: cannot read pom.xml"
+project "$own$(modules a)"
+pom a/pom.xml "<unclosed>"
+expect "a module pom that cannot be read fails, naming it" 1 "ERROR: cannot read a/pom.xml"
 
 project "$own<dependencies>$(dep org.example lib 1.0)</dependencies>"
 rc=0
@@ -278,7 +329,7 @@ def report(body):
     return out.getvalue()
 def bump(pinned, **bodies):
     v.OPENER = ByArtifact(**bodies)
-    return v.get_bump_target(v.Pin("p", pinned, [v.Coordinate("g", a) for a in bodies], True), ["https://r"])
+    return v.get_bump_target(v.Pin("p", pinned, [v.Coordinate("g", a) for a in bodies]), ["https://r"])
 '"$2"'
 print("PASS")' "${script%/*}" 2>"$work/err") || :
   if [[ $out == PASS ]]; then
@@ -362,7 +413,7 @@ class Dead:
 v.OPENER, err = Dead(), io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err): v.main()
 assert err.getvalue().count("which the rest of this run skips") == 2, err.getvalue()'
-unit "a version of non-ASCII digits is not stable" 'assert not v.is_stable("\u00b2")'
+unit "a version of non-ASCII digits is no version" 'assert v.parse_version("\u00b2") is None'
 unit "a non-ASCII-digit version is skipped for the stable one" 'assert lookup(versions("1.0", "\u00b2")) == "1.0"'
 unit "a version of 5000 digits is unusable, not a traceback" 'assert lookup(versions("9" * 5000)) is None'
 unit "a marker with a control character, a space, a comma or over 100 characters is no version, a plain one is" '
@@ -370,33 +421,94 @@ for bad in ("4.0&#x9b;31m", "4.0&#x7f;", "4.0&#xa;forged", "4.0&#x9;x", "3.0-bet
     assert lookup(meta(f"<release>{bad}</release>")) is None, bad
 for good in ("4.0.0-beta-4", "2.0.0.Final", "1.0+build_2", "1" + "a" * 99):
     assert lookup(meta(f"<release>{good}</release>")) == good, good'
-unit "a latest that is no number is classified, not parsed" \
+unit "a latest that is no release is not compared" \
   'assert v.compare("1.0", "4.0.0-beta-4") == v.compare("1.0-rc1", "4.0.0-beta-4") == "unordered"'
+unit "a .Final pin is outdated against a newer .Final" '
+assert bump("6.4.4.Final", a=versions("6.4.4.Final", "6.6.0.Final")) == ("6.6.0.Final", "outdated", [])'
+unit "a -jre pin is outdated against a newer -jre, not against a newer -android" '
+assert bump("33.3.1-jre", a=versions("33.3.1-jre", "33.4.0-jre", "33.4.0-android")) == ("33.4.0-jre", "outdated", [])
+assert bump("33.3.1-jre", a=versions("33.3.1-jre", "33.4.0-android")) == ("33.3.1-jre", "current", [])'
+unit "a pre-release is never a target, numbered or not, beside a qualified release" '
+for pre in ("4.0.0-beta-4", "4.0.0.CR1", "4.0.0-M1", "4.0.0.alpha1", "4.0.0-rc.2", "4.0.0-SNAPSHOT", "4.0.0-milestone-1",
+            "4.0.0-preview", "4.0.0-ea", "4.0.0-RC1-jre", "4.0.0-jre-SNAPSHOT", "4.0.0-b01", "4.0.0.a1",
+            "4.0.0-b180830.0359", "4.0.0.pr1", "4.0.0-pre1", "4.0.0-rc.1-1a2b3c4"):
+    assert v.compare(pre, "4.0.0") == "outdated", pre
+    for pinned in ("3.0.0.Final", "3.0.0-jre"):
+        got = bump(pinned, a=versions(pinned, pre))
+        assert got == (pinned, "current", []), (pre, got)'
+unit "GA, RELEASE and Final are releases, in any case, after a dot or a dash" '
+for qualified in ("2.0.GA", "2.0-ga", "2.0.RELEASE", "2.0-Release", "2.0-FINAL"):
+    assert bump("1.0", a=versions("1.0", qualified)) == (qualified, "outdated", []), qualified
+    assert v.compare(qualified, "2.0") == "current", qualified'
+unit "trailing zeros do not count" '
+assert v.compare("1.0", "1.0.0") == v.compare("1.0.0.Final", "1") == "current"
+assert v.compare("1.0", "1.0.1") == "outdated" and v.compare("1.1", "1.0.9") == "ahead"'
+unit "a pre-release pin is not current against its release, and orders by numbers otherwise" '
+assert v.compare("1.0-rc1", "1.0") == v.compare("1.0.0.Beta2", "1.0.Final") == v.compare("1.0-rc1", "1.1") == "outdated"
+assert v.compare("2.0-rc1", "1.9") == "prerelease" and v.compare("1.0-rc1-android", "1.0") == "outdated"
+assert v.compare("1.0-rc-1-jre", "1.0-jre") == "outdated"
+for flavour in ("b", "m2e", "a1b2c3d"): assert v.compare(f"1.0-{flavour}", "1.0") == "current", flavour'
+unit "a flavoured pin is offered a newer unflavoured release, and its own flavour wins between equal numbers" '
+assert bump("1.0-jre", a=versions("1.0-jre", "2.0")) == ("2.0", "outdated", [])
+for found in (("2.0", "2.0-jre"), ("2.0.0", "2.0-jre"), ("2.0-jre", "2.0")):
+    assert bump("1.0-jre", a=versions(*found)) == ("2.0-jre", "outdated", []), found'
+unit "a pin without a flavour is not offered a flavoured release" '
+assert bump("1.0", a=versions("1.0", "2.0-jre", "2.0-android")) == ("1.0", "current", [])
+assert bump("1.0", a=meta("<release>2.0-jre</release>")) == ("2.0-jre", "unordered", [])'
+unit "a pin over several artifacts takes the lowest by numbers, its own flavour first between equal ones, and notes what differs" '
+held = lambda at, other: [f"p held at {at}, the lowest of its artifacts\x27 latest releases; others: {other}"]
+assert bump("1.0.Final", a=versions("10.0.Final"), b=versions("9.0.Final")) == \
+  ("9.0.Final", "outdated", held("9.0.Final", "g:a at 10.0.Final"))
+for a, b, target, other in (("2.0-jre", "2.0", "2.0-jre", "g:b at 2.0"), ("2.0", "2.0-jre", "2.0-jre", "g:a at 2.0"),
+                            ("2.0.0", "2.0", "2.0.0", "g:b at 2.0")):
+    assert bump("1.0-jre", a=versions(a), b=versions(b)) == (target, "outdated", held(target, other)), (a, b)'
+unit "a qualifier that changes with each release is a flavour: current until a release without one is newer" '
+found = ("2.0.0.SP1", "2.0.0.SP2")
+assert bump("2.0.0.SP1", a=versions(*found)) == ("2.0.0.SP1", "current", [])
+assert bump("2.0.0.SP1", a=versions(*found, "2.1.0")) == ("2.1.0", "outdated", [])'
+unit "the releases among <versions> decide, the markers only where none can be offered" '
+assert lookup(meta("<release>4.0.0-beta-4</release><versions><version>3.0</version></versions>")) == "3.0"
+both = meta("<release>2.0-jre</release><versions><version>2.0-jre</version></versions>")
+assert bump("1.0", a=both) == ("2.0-jre", "unordered", [])'
+unit "what is no version is unordered, not a traceback, and no upgrade target" '
+for odd in ("r09", "1.0-2", "1.0+build_2", "1.0rc1", "[1.0,2.0)", "v2", "\u00b2", "9" * 5000, "1.0\n"):
+    assert v.compare(odd, "2.0") == "unordered", odd
+    assert bump(odd, a=versions("2.0")) == ("2.0", "unordered", []), odd
+assert lookup(versions("1.0", "2.0-2", "3.0_1", "9" * 101)) == "1.0"'
 project "$own<properties><lib.version>1.0</lib.version></properties><dependencies>$(dep org.example lib "$(ref lib.version)")</dependencies>"
-PROJECT_ROOT=$proj unit "a release marker that is no number is printed as not compared" \
-  'assert "is not numeric, not compared" in report(meta("<release>4.0.0-beta-4</release>"))'
+PROJECT_ROOT=$proj unit "a pre-release marker is printed as not compared" \
+  'assert "not compared" in report(meta("<release>4.0.0-beta-4</release>"))'
 unit "a pin's numeric artifacts hold it at their lowest latest, ordered as numbers" '
 assert bump("1.0", a=versions("10.0"), b=versions("9.0")) == \
-  ("9.0", "outdated", ["p held at 9.0 by its oldest artifact; newer available: g:a at 10.0"])'
+  ("9.0", "outdated", ["p held at 9.0, the lowest of its artifacts\x27 latest releases; others: g:a at 10.0"])'
 unit "a pin mixing a numeric and a marker-only artifact is not compared, at the marker too, in either order" '
 numeric, marker = versions("2.0"), meta("<release>3.0-beta</release>")
 for pinned in ("1.0", "3.0-beta"):
     for got, a, b in [(bump(pinned, a=numeric, b=marker), "2.0", "3.0-beta"), (bump(pinned, a=marker, b=numeric), "3.0-beta", "2.0")]:
-        assert got == ("3.0-beta", "unordered", [f"p not compared, a latest release is not numeric: g:a at {a}, g:b at {b}"]), got'
+        assert got == ("3.0-beta", "unordered", [f"p not compared, a latest release cannot be ordered: g:a at {a}, g:b at {b}"]), got'
 unit "a pin over differing markers names each, in no order, and is not compared at either" '
 for pinned in ("3.0-beta", "2.0-rc1"):
     got = bump(pinned, a=meta("<release>3.0-beta</release>"), b=meta("<release>2.0-rc1</release>"))
-    assert got == ("3.0-beta", "unordered", ["p not compared, a latest release is not numeric: g:a at 3.0-beta, g:b at 2.0-rc1"]), got'
+    assert got == ("3.0-beta", "unordered", ["p not compared, a latest release cannot be ordered: g:a at 3.0-beta, g:b at 2.0-rc1"]), got'
 unit "a pin over agreeing markers has no note, and is current at the marker" '
 same = meta("<release>3.0-beta</release>")
 assert bump("1.0", a=same, b=same) == ("3.0-beta", "unordered", []) and bump("3.0-beta", a=same, b=same) == ("3.0-beta", "current", [])'
 unit "a pin with an artifact that could not be checked gets no target, whichever it is" '
 assert bump("1.0", a=b"", b=versions("2.0")) == (None, "unchecked", ["could not check g:a"])
 assert bump("1.0", a=versions("2.0"), b=b"") == (None, "unchecked", ["could not check g:b"])'
+project "$own<properties><x.version>1</x.version></properties><dependencies>$(dep org.example hard 1.0)$(dep org.example a "$(ref x.version)")</dependencies>"
+for name in a b; do
+  module "$name" "<properties><x.version>2</x.version></properties><dependencies>$(dep org.example hard 3.0)$(dep org.example a "$(ref x.version)")</dependencies>"
+done
+PROJECT_ROOT=$proj unit "one artifact at two versions is checked at the first, with one note, hardcoded or by a property" '
+out = report(versions("1.0"))
+for note in ("org.example:hard resolves to both 1.0 and 3.0, checking 1.0", "x.version resolves to both 1 and 2, checking 1"):
+    assert out.count(note) == 1, out
+assert "Checking 2 version properties (2 artifacts)" in out, out'
 project "$own<properties><lib.version>1.0</lib.version></properties><dependencies>$(dep org.example a "$(ref lib.version)")$(dep org.example b "$(ref lib.version)")</dependencies>"
 PROJECT_ROOT=$proj unit "a mixed pin is printed as not compared, and not as outdated" '
 out = report(ByArtifact(a=versions("2.0"), b=meta("<release>3.0-beta</release>")))
-assert "lib.version pinned at 1.0, latest release 3.0-beta is not numeric, not compared" in out and "Outdated" not in out, out'
+assert "lib.version pinned at 1.0, cannot be ordered against 3.0-beta, not compared" in out and "Outdated" not in out, out'
 PROJECT_ROOT=$proj unit "a pin with an artifact that could not be checked is printed under Could not check" '
 out = report(ByArtifact(a=versions("2.0"), b=b""))
 assert "Could not check (1):\n  lib.version (1.0)" in out and "Outdated" not in out, out'

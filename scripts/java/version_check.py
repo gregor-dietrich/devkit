@@ -6,9 +6,14 @@ A version property is the unit of work: it is what you edit to bump, and one pro
 pin several artifacts (${vaadin.version} covers three). The artifacts behind each property
 are resolved from the pom so the repository can be queried by real groupId:artifactId.
 
-Multi-module projects are scanned as the root pom plus every <modules> pom; module poms
-inherit the root pom's properties, and dependencies between the project's own modules are
-skipped (they are not published).
+Multi-module projects are scanned as the root pom plus every <modules> pom, those of modules
+and of profiles included; module poms inherit the root pom's properties, and dependencies between
+the project's own modules are skipped (they are not published). Poms are read as
+parent_check.load() reads them.
+
+A version is its dot-separated numbers, trailing zeros ignored, plus a qualifier: its words make
+it a release (RELEASE_QUALIFIERS), a pre-release (PRE_RELEASE), never an upgrade target, or a
+flavour (any other word). A pin is offered releases of its own flavour or of none.
 """
 
 import http.client
@@ -24,12 +29,12 @@ import xml.parsers.expat
 from pathlib import Path
 from typing import NamedTuple
 
-# Repo root is the consuming project: $PROJECT_ROOT, which devkit's make includes
-# export to every recipe, else the current working directory.
-REPO_ROOT: Path = Path(os.environ.get("PROJECT_ROOT", ".")).resolve()
-POM_PATH: Path = REPO_ROOT / "pom.xml"
+# The sibling is found under -I too, which keeps the script directory off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import parent_check
 
-POM_NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+# The consuming project's root pom.
+POM_PATH: Path = parent_check.REPO_ROOT / "pom.xml"
 
 # Elements that declare a Maven coordinate: plain dependencies (incl. dependencyManagement),
 # build plugins (incl. the ones inside profiles), annotationProcessorPaths entries and
@@ -56,9 +61,19 @@ REQUEST_TIMEOUT = 15  # per socket operation
 LOOKUP_DEADLINE = 60
 MAX_METADATA_BYTES = 1024 * 1024  # 1 MiB: maven-metadata.xml is kilobytes (the largest on Central is about 65 KB)
 
-# A <release>/<latest> marker is printed, notes included, so it must look like a version: no space,
-# comma or colon to forge another artifact's entry with, no control character, at most 100 characters.
+# A version from the metadata that is printed (a <versions> entry, a <release>/<latest> marker, notes
+# included) must look like one: no space, comma or colon to forge another artifact's entry with, no
+# control character, at most 100 characters.
 MARKER = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,99}")
+
+# The versions this report can order: dot-separated ASCII numbers, then at most one qualifier that
+# starts with a letter.
+VERSION = re.compile(r"([0-9]+(?:\.[0-9]+)*)(?:[.-]([A-Za-z][0-9A-Za-z]*(?:[.-][0-9A-Za-z]+)*))?")
+# [ab] counts only before a digit (b01), as in Maven; what follows in rc-1, beta.4 or rc.1-1a2b3c4 stays with its word.
+PRE_RELEASE = re.compile(
+    r"(?:alpha|beta|[ab](?=[0-9])|rc|cr|m|milestone|pre?|preview|ea|snapshot)[0-9]*(?:[.-][0-9].*)?"
+)
+RELEASE_QUALIFIERS = ("final", "ga", "release")
 
 PLACEHOLDER = re.compile(r"\$\{([^}]+)\}")
 
@@ -76,13 +91,20 @@ class Coordinate(NamedTuple):
         return f"{self.group}:{self.artifact}"
 
 
+class Version(NamedTuple):
+    """A parsed version."""
+
+    numbers: tuple[int, ...]  # without trailing zeros
+    flavour: str  # lower case, "" for none
+    pre_release: bool
+
+
 class Pin(NamedTuple):
     """One edit site in the pom: a version property and every artifact it pins."""
 
     name: str  # property name, or "group:artifact" when a version is hardcoded
     version: str
     coordinates: list[Coordinate]
-    is_property: bool
 
 
 class PomScan(NamedTuple):
@@ -90,18 +112,14 @@ class PomScan(NamedTuple):
 
     pins: list[Pin]
     artifact_count: int
-    notes: list[str]  # human-readable reasons for declarations that were skipped
+    notes: list[str]  # what the reader should know about declarations skipped or at odds
     unmapped_properties: list[str]  # *.version properties no artifact resolves to
 
 
 def get_properties(root: ET.Element) -> dict[str, str]:
-    """Collect every <properties> entry in the pom (project level plus profiles)."""
-    properties: dict[str, str] = {}
-    for block in root.iterfind(".//m:properties", POM_NS):
-        for entry in block:
-            name = entry.tag.split("}")[-1]
-            properties.setdefault(name, (entry.text or "").strip())
-    return properties
+    """The pom's properties: the project's own over its profiles', the last of a duplicated one, as in Maven."""
+    entries = parent_check.elements(root, parent_check.PROPERTIES[::-1])
+    return {entry.tag: (entry.text or "").strip(parent_check.XML_SPACE) for entry in entries}
 
 
 def resolve(value: str, properties: dict[str, str], depth: int = 0) -> str | None:
@@ -122,44 +140,32 @@ def resolve(value: str, properties: dict[str, str], depth: int = 0) -> str | Non
     return resolved
 
 
-def child_text(element: ET.Element, name: str) -> str | None:
-    """Return the trimmed text of a direct child element, or None if absent/empty."""
-    child = element.find(f"m:{name}", POM_NS)
-    if child is None or child.text is None:
-        return None
-    text = child.text.strip()
-    return text or None
-
-
 def project_coordinate(root: ET.Element) -> Coordinate | None:
     """The pom's own groupId:artifactId, with the groupId inherited from <parent> if absent."""
-    artifact = child_text(root, "artifactId")
-    group = child_text(root, "groupId")
-    if group is None:
-        parent = root.find("m:parent", POM_NS)
-        if parent is not None:
-            group = child_text(parent, "groupId")
+    group, artifact, _ = parent_check.coordinates(root)
     return Coordinate(group, artifact) if group and artifact else None
 
 
-def find_pom_paths(root_pom: Path) -> list[Path]:
-    """The root pom followed by the pom of every <modules> entry it declares."""
-    poms = [root_pom]
-    root = ET.parse(root_pom).getroot()
-    for module in root.iterfind(".//m:modules/m:module", POM_NS):
-        module_pom = root_pom.parent / (module.text or "").strip() / "pom.xml"
-        if module_pom.is_file() and module_pom not in poms:
-            poms.append(module_pom)
-    return poms
+def read_poms(root_pom: Path) -> list[ET.Element]:
+    """The root pom followed by the pom of every module, of a module or a profile too.
+    Raises parent_check.Failure where one cannot be read."""
+    poms = [(root_pom, parent_check.load(root_pom))]
+    seen = {root_pom.resolve()}  # a module cycle, through a symlink too, ends here
+    for location, root in poms:  # grows while walked
+        for module in parent_check.elements(root, parent_check.MODULES):
+            path = parent_check.pom_file(location.parent, (module.text or "").strip(parent_check.XML_SPACE))
+            if path is not None and (real := parent_check.resolved(path)) not in seen:
+                seen.add(real)
+                poms.append((path, parent_check.load(path)))
+    return [root for _, root in poms]
 
 
-def get_version_pins(pom_paths: list[Path]) -> PomScan:
+def get_version_pins(roots: list[ET.Element]) -> PomScan:
     """Group every version-pinned artifact in the poms under the property that pins it.
 
     Artifacts without a version of their own are managed by an imported BOM and cannot be
     bumped here; those and any unresolvable declaration are summarised in the notes instead.
     """
-    roots = [ET.parse(path).getroot() for path in pom_paths]
     # Module poms inherit the root pom's properties; a module's own definition wins.
     base_properties = get_properties(roots[0])
     # The reactor's own modules are not published; dependencies between them are skipped
@@ -178,20 +184,20 @@ def get_version_pins(pom_paths: list[Path]) -> PomScan:
         all_properties.update(properties)
 
         for element in root.iter():
-            tag = element.tag.split("}")[-1]
+            tag = element.tag
             if tag not in COORDINATE_TAGS:
                 continue
 
-            raw_artifact = child_text(element, "artifactId")
+            raw_artifact = parent_check.text(element, "artifactId")
             if raw_artifact is None:
                 continue  # e.g. spotless' <eclipse> block, which is not a coordinate
 
-            raw_version = child_text(element, "version")
+            raw_version = parent_check.text(element, "version")
             if raw_version is None:
                 managed += 1  # version comes from an imported BOM or the parent; nothing to bump here
                 continue
 
-            raw_group = child_text(element, "groupId")
+            raw_group = parent_check.text(element, "groupId")
             if raw_group is None:
                 if tag != "plugin":
                     continue
@@ -217,15 +223,12 @@ def get_version_pins(pom_paths: list[Path]) -> PomScan:
             # A hardcoded version has no property to bump, so the coordinate itself is the edit site.
             name = match.group(1) if match else str(coordinate)
 
-            pin = pins.get(name)
-            if pin is None:
-                pins[name] = Pin(name, version, [coordinate], match is not None)
-                artifacts += 1
-            elif coordinate not in pin.coordinates:
-                # The same property legitimately pins several artifacts; a differing version under
-                # one name means a profile overrode the property, which changes what a bump means.
-                if version != pin.version:
-                    notes.append(f"{name} resolves to both {pin.version} and {version}, checking {pin.version}")
+            pin = pins.setdefault(name, Pin(name, version, []))
+            # A module's own value of the property, or a second hardcoded version, changes what a bump means.
+            if version != pin.version:
+                notes.append(f"{name} resolves to both {pin.version} and {version}, checking {pin.version}")
+            # The same property legitimately pins several artifacts.
+            if coordinate not in pin.coordinates:
                 pin.coordinates.append(coordinate)
                 artifacts += 1
 
@@ -238,14 +241,21 @@ def get_version_pins(pom_paths: list[Path]) -> PomScan:
     return PomScan(sorted(pins.values()), artifacts, notes, unmapped)
 
 
-def is_stable(version: str) -> bool:
-    """True for purely numeric versions (ASCII digits); rejects 4.0.0-beta-4, 3.38.0.CR1, 26.0.alpha1, ..."""
-    return all(chunk.isascii() and chunk.isdigit() for chunk in version.split("."))
+def parse_version(version: str) -> Version | None:
+    """The parsed version, or None where MARKER or VERSION does not match."""
+    match = VERSION.fullmatch(version) if MARKER.fullmatch(version) else None
+    numbers = parent_check.dotted(match[1]) if match else None
+    if match is None or numbers is None:
+        return None
+    words = re.split(r"[.-](?=[a-z])", match[2].lower()) if match[2] else []
+    flavour = (word for word in words if word not in RELEASE_QUALIFIERS and not PRE_RELEASE.fullmatch(word))
+    return Version(numbers, "-".join(flavour), any(PRE_RELEASE.fullmatch(word) for word in words))
 
 
-def parse_version(version: str) -> tuple[int, ...]:
-    """Parse a numeric version into a tuple of ints for ordered comparison."""
-    return tuple(int(chunk) for chunk in version.split("."))
+def offered(version: str, flavour: str) -> Version | None:
+    """The parsed version if a pin of flavour can be bumped to it: a release of that flavour or of none."""
+    parsed = parse_version(version)
+    return None if parsed is None or parsed.pre_release or parsed.flavour not in ("", flavour) else parsed
 
 
 def repositories() -> list[str]:
@@ -308,8 +318,9 @@ signal.signal(signal.SIGALRM, lookup_timed_out)
 OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
 
 
-def get_latest_version(bases: list[str], group: str, artifact: str) -> str | None:
-    """Return the newest stable version of an artifact from the first of bases that answers, or None.
+def get_latest_version(bases: list[str], group: str, artifact: str, flavour: str = "") -> str | None:
+    """Return the newest release of an artifact that a pin of flavour can be bumped to, from the first of
+    bases that answers, or None. Between equal numbers the flavour's own release wins.
 
     An answer of 5xx or 429 moves on to the next repository; any other status, an oversized or
     malformed body is final. A repository that gives no answer or times out is removed from bases,
@@ -317,8 +328,8 @@ def get_latest_version(bases: list[str], group: str, artifact: str) -> str | Non
 
     Central's <latest>/<release> markers routinely point at pre-releases (maven-compiler-plugin
     advertises 4.0.0-beta-4, quarkus-bom 3.38.0.CR1), which would report false upgrades, so the
-    stable entries of <versions> decide. The markers are only a fallback for artifacts that
-    publish no purely numeric version at all.
+    releases among <versions> decide. The markers are only a fallback for artifacts that
+    publish no release this pin can be bumped to.
     """
     path = urllib.parse.quote(group.replace(".", "/") + "/" + artifact)  # an odd character is the mirror's 404
     for base in list(bases):
@@ -366,25 +377,19 @@ def get_latest_version(bases: list[str], group: str, artifact: str) -> str | Non
         print(f"Error: {group}:{artifact} — metadata without <versioning>", file=sys.stderr)
         return None
 
-    stable = [
-        (candidate.text or "").strip()
-        for candidate in versioning.iterfind("versions/version")
-        if is_stable((candidate.text or "").strip())
-    ]
-    try:
-        if stable:
-            return max(stable, key=parse_version)
+    releases: dict[str, Version] = {}
+    for candidate in versioning.iterfind("versions/version"):
+        version = (candidate.text or "").strip()
+        if (parsed := offered(version, flavour)) is not None:
+            releases[version] = parsed
+    if releases:
+        return max(releases, key=lambda v: (releases[v].numbers, releases[v].flavour == flavour))
 
-        for marker in ("release", "latest"):
-            element = versioning.find(marker)
-            latest = element.text.strip() if element is not None and element.text else ""
-            if MARKER.fullmatch(latest):
-                if is_stable(latest):
-                    parse_version(latest)  # callers compare it numerically
-                return latest
-    except ValueError as exc:  # e.g. a version of over 4300 digits
-        print(f"Error: {group}:{artifact} — unusable version in metadata ({exc})", file=sys.stderr)
-        return None
+    for marker in ("release", "latest"):
+        element = versioning.find(marker)
+        latest = element.text.strip() if element is not None and element.text else ""
+        if MARKER.fullmatch(latest):
+            return latest
 
     print(f"Error: {group}:{artifact} — no version found in metadata", file=sys.stderr)
     return None
@@ -394,40 +399,50 @@ def get_bump_target(pin: Pin, bases: list[str]) -> tuple[str | None, str, list[s
     """Find the version to report for a pin, its status against the pin (compare()), and any notes.
 
     One property bumped to a version that not all of its artifacts have released would break
-    the build, so the lowest of their latest releases wins (they usually agree), and a pin with
-    an artifact that could not be checked gets no target at all. A latest that is no number (a
-    non-numeric <release>/<latest> marker) orders against nothing: once the latests differ and
-    one of them is no number, the pin is not compared, whatever its own version.
+    the build, so the lowest of their latest releases by numbers wins (they usually agree; between
+    equal numbers the pin's own flavour, and a note says what differs), and a pin with an artifact
+    that could not be checked gets no target at all. A latest that is no release the pin can be
+    bumped to (a <release>/<latest> marker) orders against nothing: once the latests differ and one
+    of them is such a marker, the pin is not compared, whatever its own version.
     """
+    pinned = parse_version(pin.version)
+    flavour = pinned.flavour if pinned else ""
     latest_per_artifact: dict[Coordinate, str] = {}
     for coordinate in pin.coordinates:
-        latest = get_latest_version(bases, coordinate.group, coordinate.artifact)
+        latest = get_latest_version(bases, coordinate.group, coordinate.artifact, flavour)
         if latest is None:
             return None, "unchecked", [f"could not check {coordinate}"]
         latest_per_artifact[coordinate] = latest
 
     candidates = list(latest_per_artifact.values())
-    unnumbered = [version for version in candidates if not is_stable(version)]
-    target = unnumbered[0] if unnumbered else min(candidates, key=parse_version)
     if len(set(candidates)) == 1:
-        return target, compare(pin.version, target), []
-    if unnumbered:
-        listed = ", ".join(sorted(f"{coordinate} at {v}" for coordinate, v in latest_per_artifact.items()))
-        return target, "unordered", [f"{pin.name} not compared, a latest release is not numeric: {listed}"]
-    ahead = ", ".join(sorted(f"{coordinate} at {v}" for coordinate, v in latest_per_artifact.items() if v != target))
-    note = f"{pin.name} held at {target} by its oldest artifact; newer available: {ahead}"
+        return candidates[0], compare(pin.version, candidates[0]), []
+    releases: dict[str, Version] = {}
+    for version in candidates:
+        if (parsed := offered(version, flavour)) is None:
+            listed = ", ".join(sorted(f"{coordinate} at {v}" for coordinate, v in latest_per_artifact.items()))
+            return version, "unordered", [f"{pin.name} not compared, a latest release cannot be ordered: {listed}"]
+        releases[version] = parsed
+    target = min(candidates, key=lambda v: (releases[v].numbers, releases[v].flavour != flavour))
+    others = ", ".join(sorted(f"{coordinate} at {v}" for coordinate, v in latest_per_artifact.items() if v != target))
+    note = f"{pin.name} held at {target}, the lowest of its artifacts' latest releases; others: {others}"
     return target, compare(pin.version, target), [note]
 
 
 def compare(current: str, latest: str) -> str:
-    """Classify a pinned version against the latest release (newest stable, else a <release>/<latest> marker's)."""
+    """Classify a pinned version against the latest release (newest offered, else a <release>/<latest> marker's)."""
     if current == latest:
         return "current"
-    if not is_stable(latest):
-        return "unordered"  # a <release>/<latest> marker is no number to compare with
-    if not is_stable(current):
-        return "prerelease"  # pinned pre-release; numeric comparison would be misleading
-    return "outdated" if parse_version(latest) > parse_version(current) else "ahead"
+    pinned = parse_version(current)
+    new = offered(latest, pinned.flavour) if pinned else None
+    if pinned is None or new is None:
+        return "unordered"
+    # a pre-release orders below the release of its own numbers
+    if new.numbers > pinned.numbers or (pinned.pre_release and new.numbers == pinned.numbers):
+        return "outdated"
+    if pinned.pre_release:
+        return "prerelease"  # of a release newer than the latest one
+    return "ahead" if new.numbers < pinned.numbers else "current"
 
 
 def describe(pin: Pin) -> str:
@@ -446,7 +461,11 @@ def main() -> None:
         sys.exit(1)
     bases = repositories()
 
-    scan = get_version_pins(find_pom_paths(POM_PATH))
+    try:
+        roots = read_poms(POM_PATH)
+    except parent_check.Failure as exc:
+        sys.exit(f"ERROR: {exc}")
+    scan = get_version_pins(roots)
     print(
         f"Checking {len(scan.pins)} version properties "
         f"({scan.artifact_count} artifacts) against {', then '.join(bases)}...\n"
@@ -454,7 +473,7 @@ def main() -> None:
 
     results: list[tuple[Pin, str, str]] = []  # pin, latest, status
     unchecked: list[Pin] = []
-    notes = list(scan.notes)
+    notes = scan.notes
 
     for pin in scan.pins:
         target, status, pin_notes = get_bump_target(pin, bases)
@@ -478,7 +497,7 @@ def main() -> None:
         if status == "ahead":
             print(f"  {pin.name} pinned at {pin.version}, newer than the latest release {target}")
         elif status == "unordered":
-            print(f"  {pin.name} pinned at {pin.version}, latest release {target} is not numeric, not compared")
+            print(f"  {pin.name} pinned at {pin.version}, cannot be ordered against {target}, not compared")
         elif status == "prerelease":
             print(f"  {pin.name} pinned at pre-release {pin.version} (latest stable {target})")
 
@@ -489,7 +508,7 @@ def main() -> None:
 
     if notes or scan.unmapped_properties:
         print("\nNotes:")
-        for note in notes:
+        for note in dict.fromkeys(notes):  # one line for what several modules declare alike
             print(f"  {note}")
         for name in scan.unmapped_properties:
             print(f"  property {name} pins no Maven artifact, not checked")
