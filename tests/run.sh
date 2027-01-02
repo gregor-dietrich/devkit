@@ -103,7 +103,10 @@
 #          java/config/findsecbugs-crlf-jboss-logging.txt passes
 #          scripts/java/jboss_logging_sinks.py --check and that the check
 #          rejects a copy whose long-argument line lists the argument's
-#          slots instead of the format's, that java/config/pmd-ruleset.xml
+#          slots instead of the format's, that no message in
+#          java/config/checkstyle.xml holds a lone apostrophe, which
+#          Checkstyle does not print, and that the check rejects one, that
+#          java/config/pmd-ruleset.xml
 #          sets exactly the properties devkit means to, each to its value,
 #          and that the check rejects a raised complexity threshold, an
 #          extra property and a missing type of
@@ -1691,6 +1694,10 @@ config_checks() {
     lists_reject '0,/<jvm combine.self/s|<jvm combine.self="override" />|&<excludeJUnit5Engines combine.self="override" />|' "maven-surefire-plugin excludeJUnit5Engines is pinned, but its name not forced, or forced only" pins_forced
   check "parent: the pins and forced names check rejects targets that do not force a name that is forced only" \
     forced_reject 's/ -Dfailsafe.includeJUnit5Engines=//' "failsafe.includeJUnit5Engines is not forced"
+  check "checkstyle.xml: no message holds a lone apostrophe, which Checkstyle does not print" \
+    messages_keep_apostrophes "$root/java/config/checkstyle.xml"
+  check "checkstyle.xml: the apostrophe check rejects a message with a lone one" \
+    vaadin_file_reject checkstyle.xml messages_keep_apostrophes "s|reads the default time zone|reads the system's time zone|" "lone apostrophe"
   check "pmd-ruleset.xml: sets exactly the properties devkit means to, each to devkit's value, so the complexity rules run at PMD's defaults" \
     ruleset_thresholds_default "$root/java/config/pmd-ruleset.xml"
   check "pmd-ruleset.xml: the property check rejects a raised complexity threshold" \
@@ -2086,6 +2093,15 @@ lists_reject() { # lists_reject SED TEXT [CHECK]: CHECK (default license_lists_w
   local status=$?
   rm -f "$copy"
   return $status
+}
+
+# messages_keep_apostrophes FILE: no message of the Checkstyle config FILE holds a lone apostrophe.
+# A message is a MessageFormat pattern, which drops it: '' prints one, and '{}' quotes braces.
+messages_keep_apostrophes() {
+  python3 -I -c 'import re, sys, xml.etree.ElementTree as ET
+messages = [e.get("value") for e in ET.parse(sys.argv[1]).iter() if e.tag == "message" or e.get("name") == "message"]
+lone = [m for m in messages if "\x27" in re.sub(r"\x27\x27|\x27[{}]+\x27", "", m)]
+sys.exit(f"{sys.argv[1]}: messages with a lone apostrophe: {lone}, of {len(messages)} read") if lone or not messages else None' "$1"
 }
 
 # ruleset_thresholds_default FILE: the PMD ruleset FILE sets exactly the properties devkit means to
@@ -9530,7 +9546,7 @@ java-multimodule|^java audit:	tests/fixtures/java-multimodule/*
 +secret|gitleaks|merge|textconv|missing object	scripts/secrets.sh scripts/lib/git_status/git
 +[Mm]arkdown	markdown/* scripts/markdown.sh scripts/markdown_profiles.py scripts/lib/node_closure.sh
 +PMD|^pmd-ruleset	java/config/pmd-ruleset.xml
-+Checkstyle	java/config/checkstyle.xml
++Checkstyle|find-sec-bugs runs	java/config/checkstyle.xml
 +SpotBugs|spotbugs|find-sec-bugs|sink	java/config/spotbugs-baseline.xml java/config/findsecbugs-crlf-jboss-logging.txt
 +Spotless|spotless|format	java/config/eclipse-formatter.xml
 +^scripts: |plugin jar altered|checked launcher	scripts/lib/get_maven.sh scripts/lib/pinned_maven.sh scripts/lib/mvn_checked.sh

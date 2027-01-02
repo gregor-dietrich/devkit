@@ -143,9 +143,10 @@
   `MonthDay` or a `java.time.chrono` date, and `Clock::systemDefaultZone`. Use a
   lambda that passes the zone or the clock. `RegexpMultiline.LogConcatenation`
   now reads the `logf` and `log` overloads that take the caller's class name
-  first: pass a printf-style `%s` template and the values as arguments. A
-  suppression entry with `checks="MatchXpath"` and no `id` covers the new rule
-  too, so key such an entry on the `id` it means.
+  first, and it and `RegexpMultiline.LogPlaceholder` a level written as a call
+  (`LOG.logf(getLevel(), …)`): pass a printf-style `%s` template and the values
+  as arguments. A suppression entry with `checks="MatchXpath"` and no `id`
+  covers the new rule too, so key such an entry on the `id` it means.
 - In a Maven project, `make lint` and `make test` now fail on an import of
   `io.quarkus.logging.Log` or `io.quarkus.logging.*`, in test sources too
   (`IllegalImport.QuarkusLog`). Quarkus rewrites calls on `Log` only in the
@@ -158,4 +159,6 @@
   (`<suppress id="IllegalImport.QuarkusLog" files="…"/>`); the other log rules
   still read its calls. An existing entry with `checks="IllegalImport"` and no
   `id` already covers the new rule, so the files it names are not reported: key
-  such an entry on the `id` it means.
+  such an entry on the `id` it means. An entry for
+  `IllegalImport.QuarkusLogStatic` hides the same failure: remove it too, unless
+  the project keeps `Log`.

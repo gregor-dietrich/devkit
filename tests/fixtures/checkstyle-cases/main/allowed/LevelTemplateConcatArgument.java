@@ -19,6 +19,13 @@ class LevelTemplateConcatArgument {
     LOG.logf(Logger.Level.WARN, e, TEMPLATE, a + b);
     LOG.logf(FQCN, level, e, "a %s", a + b);
     LOG.log(level, TEMPLATE, e);
+    LOG.logf(level, ERROR, a, "b" + b);
     LOG.logf(Level.WARN, ERROR, a, "b" + b);
+    LOG.logf(Logger.Level.WARN, ERROR, a, "b" + b);
+    LOG.logf(getLevel(), "a %s", a + b);
+  }
+
+  private Level getLevel() {
+    return Level.WARN;
   }
 }

@@ -265,7 +265,6 @@ below):
 - `IllegalImport.Logging`: besides `java.util.logging.Logger` and SLF4J, the
   whole Commons Logging package, `java.lang.System.Logger` and
   `java.lang.System.LoggerFinder`, static and wildcard imports included.
-  Quarkus' `io.quarkus.logging.Log` is not banned.
 - `RegexpMultiline.LogConcatenation`: also a message that follows the
   Throwable, chained literals, `.concat`, `MessageFormat.format`, text blocks,
   the `log` and `logf` methods with a level, and calls on Quarkus' static

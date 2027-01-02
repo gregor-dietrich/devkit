@@ -108,12 +108,15 @@
          level (level, Level.WARN, getLevel()) and the first is not level, Level.X or
          Logger.Level.X.
          Known limits: a message held in a variable, or starting with a variable after the
-         Throwable (except in logf's FQCN overload), is not caught, nor is an FQCN overload whose
-         level has another name, whose class name is a call with arguments or, for logf, whose
-         Throwable is written as anything but a name or a call without arguments, and
+         Throwable (except in logf's FQCN overload) or after the class name in info(FQCN, …) and
+         log(level, FQCN, …), is not caught, nor is a call whose level comes first and is anything
+         but a name or a single call without arguments, nor an FQCN overload whose level has
+         another name, whose class name is a call with arguments or, for logf, whose Throwable is
+         written as anything but a name or a single call without arguments, and
          LOG.infof(TEMPLATE, "a" + b) is reported although the concatenation is an argument, as
-         is an unqualified call named like a log method after text reading LOG.<T> in a comment
-         or a string (// LOG.<T> on the line above infof("a" + b)).
+         are LOG.logf(severity, ERROR, a, "b" + b), where ERROR is a template and not a level, and
+         an unqualified call named like a log method after text reading LOG.<T> in a comment or a
+         string (// LOG.<T> on the line above infof("a" + b)).
          Accepted, as for LogMessageFormat: a comment between LOG and the method name, or a line
          break before the dot, gets past it (the formatter's join_wrapped_lines rejoins the line
          outside @formatter:off), and so do type arguments holding a line break, a semicolon, a
@@ -126,7 +129,7 @@
         <property name="id" value="RegexpMultiline.LogConcatenation" />
         <property name="fileExtensions" value="java" />
         <property name="format"
-            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:(?:trace|debug|info|warn|error|fatal)f?\(\s*|logf?\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;|(?:(?:String|MessageFormat)\.)?format\())?|logf?\(\s*(?!(?:(?:(?:Logger\.)?Level\.\w++)|level)\s*,)(?:[A-Za-z_][A-Za-z0-9_.]*+(?:\(\s*\)(?:\.[A-Za-z_][A-Za-z0-9_]*+\(\s*\))*+)?|&quot;[\w.$]*+&quot;)\s*,\s*(?:[A-Za-z_]\w*+\.)*+(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL|\w*(?:[Ll]evel|LEVEL)(?:\(\s*\))?)\s*,\s*(?:[A-Za-z_][A-Za-z0-9_.]*+(?:\(\s*\))?\s*,\s*)?)(?:(?:(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;)\s*\+\s*)+[^&quot;\s]|[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\)|\[[^\]]*\])*\s*\+|(?:(?:String|MessageFormat)\.)?format\(|(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;|[A-Za-z_][A-Za-z0-9_.]*)\s*\.(?:formatted|concat)\()" />
+            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:(?:trace|debug|info|warn|error|fatal)f?\(\s*|logf?\(\s*[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;|(?:(?:String|MessageFormat)\.)?format\())?|logf?\(\s*(?!(?:(?:(?:Logger\.)?Level\.\w++)|level)\s*,)(?:[A-Za-z_][A-Za-z0-9_.]*+(?:\(\s*\)(?:\.[A-Za-z_][A-Za-z0-9_]*+\(\s*\))*+)?|&quot;[\w.$]*+&quot;)\s*,\s*(?:[A-Za-z_]\w*+\.)*+(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL|\w*(?:[Ll]evel|LEVEL)(?:\(\s*\))?)\s*,\s*(?:[A-Za-z_][A-Za-z0-9_.]*+(?:\(\s*\))?\s*,\s*)?)(?:(?:(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;)\s*\+\s*)+[^&quot;\s]|[A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\)|\[[^\]]*\])*\s*\+|(?:(?:String|MessageFormat)\.)?format\(|(?:&quot;&quot;&quot;(?:(?!&quot;&quot;&quot;)[\s\S])*&quot;&quot;&quot;|&quot;(?:[^&quot;\\\n]++|\\.)*+&quot;|[A-Za-z_][A-Za-z0-9_.]*)\s*\.(?:formatted|concat)\()" />
         <property name="message"
             value="Do not concatenate or pre-format a log message — use the *f methods (infof, debugf, …) with printf-style %s placeholders so the message template is preserved." />
     </module>
@@ -134,23 +137,24 @@
          formats a PRINTF record with it, so under ar-EG a %d prints Arabic-Indic digits (and %,d or
          %f the locale's separators), which breaks grep and alerting on the line. %s of a number
          prints its toString, the same digits everywhere. Error Prone's DefaultLocale does not read
-         JBoss Logging templates. Keyed as LogConcatenation is: the field LOG and Quarkus' static
-         Log, also with type arguments before the method name, the *f methods and logf with a
-         level first, an optional Throwable argument, literals joined by +. Reports any conversion
-         but %s (with flags, width, precision or an argument index, %<s included), %n and %%.
+         JBoss Logging templates. Reads calls on the field LOG and on Quarkus' static Log, also
+         with type arguments before the method name: the *f methods and logf with a level first,
+         an optional Throwable argument, literals joined by +. Reports any conversion but %s (with
+         flags, width, precision or an argument index, %<s included), %n and %%.
          Known limits: a template held in a constant or a variable, or written as a text block, is
          not read, nor is one after a Throwable written as a call with arguments or a new
-         expression, or in logf's FQCN overload. Accepted, as in LogConcatenation: a comment
-         between LOG and the method name, a line break before the dot, and type arguments holding
-         a line break, a semicolon, a slash or a hyphen get past it, and an unqualified call named
-         like a log method after text reading LOG.<T> in a comment or a string is reported. A
-         constant or call template followed by a literal holding % (LOG.warnf(TEMPLATE,
-         "95% full")) is reported, as is the Java-legal < after a flag (%-<10s). -->
+         expression, in logf's FQCN overload, or after a level that is anything but a name or a
+         single call without arguments. Accepted, as in LogConcatenation: a comment between LOG
+         and the method name, a line break before the dot, and type arguments holding a line
+         break, a semicolon, a slash or a hyphen get past it, and an unqualified call named like a
+         log method after text reading LOG.<T> in a comment or a string is reported. A constant or
+         call template followed by a literal holding % (LOG.warnf(TEMPLATE, "95% full")) is
+         reported, as is the Java-legal < after a flag (%-<10s). -->
     <module name="RegexpMultiline">
         <property name="id" value="RegexpMultiline.LogPlaceholder" />
         <property name="fileExtensions" value="java" />
         <property name="format"
-            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:trace|debug|info|warn|error|fatal)f\(\s*|logf\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;))?(?:&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+&quot;\s*\+\s*)*&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[^sn%]" />
+            value="\b(?:LOG|Log)\.(?:&lt;[^;/\r\n-]*>\s*)?(?:(?:trace|debug|info|warn|error|fatal)f\(\s*|logf\(\s*[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*)(?:[A-Za-z_][A-Za-z0-9_.]*(?:\(\s*\))?\s*,\s*(?=&quot;))?(?:&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+&quot;\s*\+\s*)*&quot;(?:[^&quot;\\\n%]++|\\.|%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[sn%])*+%(?:\d+\$|&lt;)?[-#+ 0,(]*\d*(?:\.\d+)?[^sn%]" />
         <property name="message"
             value="Use only %s placeholders in a log template (and %n, %%): JBoss Logging formats any other conversion with the JVM''s default locale, so %d prints the server''s digits." />
     </module>
@@ -728,20 +732,21 @@
             <property name="message"
                 value="Use LocalDateTime.now(ZoneId.systemDefault()) instead for explicit timezone handling; in place of a method reference, a lambda that passes the zone or the clock." />
         </module>
-        <!-- The other java.time types' now and Clock.systemDefaultZone read the system's time zone
-             too. Error Prone's JavaTimeDefaultTimeZone fails the direct call
+        <!-- The now of the other java.time types but Instant, and Clock.systemDefaultZone, read the
+             system's time zone too. Error Prone's JavaTimeDefaultTimeZone fails the direct call
              (ZonedDateTime.now()) at compile, so this rule reads method references only, from the
              syntax tree: also qualified, with type arguments, or with a line break or a comment
              inside. LocalDate and LocalDateTime are the two rules above. Known limits, accepted:
              a reference used as a Function<ZoneId, …> or a Function<Clock, …>, which passes the
              zone or the clock, is reported too, as for LocalDate, and so is one to a project's
-             type of the same name. -->
+             type of the same name; a Chronology's dateNow (IsoChronology.INSTANCE::dateNow) gets
+             past it, as the syntax tree does not show the receiver's type. -->
         <module name="MatchXpath">
             <property name="id" value="MatchXpath.DefaultTimeZoneReference" />
             <property name="query"
                 value="//METHOD_REF[(IDENT[last()][@text='now'] and (IDENT | DOT/IDENT[last()])[@text=('LocalTime', 'OffsetDateTime', 'OffsetTime', 'ZonedDateTime', 'Year', 'YearMonth', 'MonthDay', 'HijrahDate', 'JapaneseDate', 'MinguoDate', 'ThaiBuddhistDate')]) or (IDENT[last()][@text='systemDefaultZone'] and (IDENT | DOT/IDENT[last()])[@text='Clock'])]" />
             <message key="matchxpath.match"
-                value="This method reference reads the system's time zone — use a lambda that passes the zone or the clock instead." />
+                value="This method reference reads the default time zone — use a lambda that passes the zone or the clock instead." />
         </module>
         <module name="IllegalTokenText">
             <property name="tokens" value="STRING_LITERAL, CHAR_LITERAL" />
