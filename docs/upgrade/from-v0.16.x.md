@@ -93,6 +93,29 @@
   ignores `maven.compiler.proc` from a `-D`, `.mvn/maven.config` or a project
   property, and classes compiled with a value stay until then. A module that
   needs one sets `<proc>` in its own maven-compiler-plugin `<configuration>`.
+- In a Maven project, `make lint`, `make test`, `make coverage` and `make
+  format` now ignore Spotless' `ratchetFrom`, from a `-D`, `.mvn/maven.config`
+  or the pom's own `<ratchetFrom>`, and read every file, where they read only
+  those that differ from a git ref. A project that set it runs `make format`
+  once over the whole tree and commits the result. To list that commit in
+  `.git-blame-ignore-revs`, merge its pull request with a merge commit: a squash
+  or rebase merge replaces the hash. A bare `mvn` and `make install` still read
+  the setting, so while it is there `mvn spotless:apply` skips files `make lint`
+  reports. With a `licenseHeader` step, `make format` no longer updates the year
+  in a changed file, as Spotless does under a `ratchetFrom`.
+- In a Maven project, the parent now ignores `jacoco.skip` from a `-D`,
+  `.mvn/maven.config` or a project property: the tests run under JaCoCo's agent,
+  and `make test` and `make coverage` fail on a missed minimum, or on a module
+  with classes and no tests, without naming the property. It can go unless a
+  plugin configuration of your own reads it. Where the minimum is meant to be
+  off, set `jacoco.check.skip` to `true` in its place; a module meant to have no
+  tests sets it in its own `<properties>`. A module whose tests must not run
+  under the agent also sets `<skip>true</skip>` in its jacoco-maven-plugin
+  `<configuration>`; a monolith that does so fails `make coverage`, as no module
+  writes a report.
+- PMD's PublicMemberInNonPublicType no longer reports a `QuarkusTestProfile` or
+  a `QuarkusTestResourceLifecycleManager` nested in a package-private test
+  class. A `@SuppressWarnings` for it can go.
 - In a project with a `FRONTEND_DIR`, `make test` now fails when it changed,
   added or deleted `package.json`, `pnpm-workspace.yaml` or a lockfile there.
   Regenerate and commit them ([contract](../contract.md#vaadin-parent) has the

@@ -144,19 +144,20 @@ waits, and a Quarkus release off the LTS line stays out.
 A bump of the java jobs' JDK first checks the new build's signature, as the
 comment above its download in `.gitea/workflows/ci.yml` describes.
 
-A plugin bump regenerates `tests/gate_properties.txt`, the user properties of
-the gate goals in the pinned plugin jars, with `python3 -I
+A plugin bump regenerates `tests/gate_properties.txt`, the user properties the
+descriptors of the pinned plugins declare for the gate goals, with `python3 -I
 tests/gate_properties_current.py --write java/checksums/checksums.sha256
 ~/.m2/repository tests/gate_properties.txt`. It reads the new jars from `~/.m2`,
 where the java part of `tests/run.sh` puts them before it checks the file and
-fails when the file is stale. Each row carries its parameter's name, so a
-renamed parameter makes the file stale too. Each added or re-defaulted name,
-and each renamed parameter, is classified: a pin in `java/parent/pom.xml`,
-a forced `-D` in `scripts/lib/forced_args.sh` (a name without a default takes
-both, or an exception in `pins_forced` of `tests/run.sh`) or another class
-[Parent POM](contract.md#parent-pom) gives, and its row gets a line with
-that class in `tests/gate_properties_classified.txt` (the shell part fails
-without it).
+fails when the file is stale. No check notices a new property that a plugin's
+code reads by itself, as Spotless does `ratchetFrom`. Each row carries its
+parameter's name, so a renamed parameter makes the file stale too. Each added or
+re-defaulted name, and each renamed parameter, is classified: a pin in
+`java/parent/pom.xml`, a forced `-D` in `scripts/lib/forced_args.sh` (a name
+without a default takes both, or an exception in `pins_forced` of
+`tests/run.sh`) or another class [Parent POM](contract.md#parent-pom) gives, and
+its row gets a line with that class in `tests/gate_properties_classified.txt`
+(the shell part fails without it).
 
 A bump of `pmd.version`, or a change to the rules in
 `java/config/pmd-ruleset.xml`, can leave `tests/pmd_rules.txt`, the rules that

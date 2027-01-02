@@ -2437,25 +2437,27 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   not exist, naming the module. It only tests that the file exists: one left by
   an earlier run counts, as it does for JaCoCo's check, so a clean build, as in
   CI, is the authoritative one. It is off when `jacoco.check.skip`,
-  `jacoco.skip`, `skipTests` or `maven.test.skip` is `true` (so under
-  `make install`), when no coverage minimum is checked either. JaCoCo's
-  `<skip>` on the `check` execution or the plugin does not switch it off, and
-  `enforcer.skip`, `enforcer.fail`, `enforcer.skipRules` and `enforcer.rules`
-  do not reach it. Its script is built from the
-  properties and paths it reads, so a build must not pass an untrusted string
-  as one of those property values. A module without execution data:
+  `skipTests` or `maven.test.skip` is `true` (so under `make install`), when no
+  coverage minimum is checked either. JaCoCo's `<skip>` on the `check` execution
+  or the plugin does not switch it off, and `enforcer.skip`, `enforcer.fail`,
+  `enforcer.skipRules` and `enforcer.rules` do not reach it. Its script is built
+  from the properties and paths it reads, so a build must not pass an untrusted
+  string as one of those property values. A module without execution data:
   - has no tests: it gets one, or sets `jacoco.check.skip` to `true` in its
     own `<properties>` when it is meant to have none (interfaces, annotations
     or generated code alone);
   - has tests that do not run under the agent (surefire skipped in the
     plugin's configuration, an `argLine` without `@{argLine}`): it repairs
-    the test run. A module whose tests must not run is the exception: it
+    the test run. A module whose tests must not run is an exception: it
     sets `<skipTests>true</skipTests>` in its own surefire `<configuration>`
     and `jacoco.check.skip` to `true` in its `<properties>`. `make coverage`
     passes `-DskipITs=false`, so a module whose integration tests must not
     run either sets `<skipITs>true</skipITs>` in its failsafe
-    `<configuration>`. A monolith that runs no test at all this way fails
-    `make coverage`, no module having written a coverage report this run;
+    `<configuration>`. So is a module whose tests must run without the agent:
+    it sets `<skip>true</skip>` in its own jacoco-maven-plugin
+    `<configuration>`, and `jacoco.check.skip` likewise. A monolith that runs no
+    test at all, or none under the agent, fails `make coverage`, no module
+    having written a coverage report this run;
   - is tested only by integration tests while `skipITs` is `true`: it sets
     `<skipITs>false</skipITs>` in its own maven-failsafe-plugin
     `<configuration>`, not in its `<properties>`, where a `-DskipITs=true` in
@@ -2889,18 +2891,20 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   a project that narrows Spotless sets both).
 - The gates' own skip switches are literals, so `checkstyle.skip`,
   `checkstyle.skipExec`, `spotbugs.skip`, `pmd.skip`, `cpd.skip`,
-  `spotless.skip`, `spotless.check.skip`, `license.skipAddThirdParty` and
-  `maven.main.skip` (the compiler's `skipMain`, so a main source is always
-  compiled under `-Werror`, Error Prone and NullAway) reach no gate, whether
-  set with `-D`, in `.mvn/maven.config` or as a project property. They sit
-  at plugin level, except license's `skipAddThirdParty`, which sits in the
-  `add-third-party` execution. A module that must not run one redeclares that
-  plugin in its own pom, which review sees: `<skip>true</skip>` in the
-  plugin's `<configuration>`, `<skipMain>true</skipMain>` for the compiler,
-  and for license `<skipAddThirdParty>true</skipAddThirdParty>` in the
-  `add-third-party` execution. One PMD `<skip>` switches PMD and CPD off
-  together; a module that wants CPD alone off raises `pmd-cpd.minTokens` in
-  its own `<properties>` to a value no duplicate reaches.
+  `spotless.skip`, `spotless.check.skip`, `license.skipAddThirdParty`,
+  `jacoco.skip` and `maven.main.skip` (the compiler's `skipMain`, so a main
+  source is always compiled under `-Werror`, Error Prone and NullAway) reach no
+  gate, whether set with `-D`, in `.mvn/maven.config` or as a project property.
+  The literals sit at plugin level, except license's `skipAddThirdParty`, which
+  sits in the `add-third-party` execution. A module that must not run one
+  redeclares that plugin in its own pom, which review sees: `<skip>true</skip>`
+  in the plugin's `<configuration>`, `<skipMain>true</skipMain>` for the
+  compiler, and for license `<skipAddThirdParty>true</skipAddThirdParty>` in the
+  `add-third-party` execution. JaCoCo's `<skip>` only keeps its agent off the
+  tests; `jacoco.check.skip` is what exempts a module from the coverage minimum
+  (see `coverage-data` above). One PMD `<skip>` switches PMD and CPD off
+  together; a module that wants CPD alone off raises `pmd-cpd.minTokens` in its
+  own `<properties>` to a value no duplicate reaches.
 - The gates' thresholds and selectors are literals too, so the user property
   of each of these parameters is ignored, whether set with `-D`, in
   `.mvn/maven.config` or as a project property. At plugin level, each the
@@ -3085,7 +3089,11 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     either, so a module's own lists written as nested elements are ignored
     there, and no engine's tests are left out. Lists written as one string, or
     with `combine.self="override"`, apply there; under a bare `mvn` every form
-    does.
+    does;
+  - all three, and `make format`: `ratchetFrom`, as `NONE`. With a git ref,
+    Spotless checks and formats only the files that differ from it, so a format
+    break that ref already holds would pass. The `-D` also beats a module's own
+    `<ratchetFrom>`; a bare `mvn` honours both.
 
   `make test` also passes `-Dmaven.test.failure.ignore=false`, so a red test
   fails it from any route; `make coverage` keeps its own `true`, since it finds
@@ -3101,25 +3109,16 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   failsafe `<configuration>`; a monolith that runs no test at all this way
   fails `make coverage` (see `coverage-data` above). `make install` still passes
   `-DskipTests`.
-- Accepted: `jacoco.skip` and `jacoco.check.skip` still switch the coverage
-  minimum off from any of those routes, the tests still running.
-  `jacoco.check.skip` stays a property because a module without tests sets
-  it, as `coverage-data` describes. `jacoco.skip` could be pinned, but that
-  would close nothing while `jacoco.check.skip` stays reachable from the
-  same routes; it switches the agent and the check off together, so
-  `coverage-data`, which it switches off too, and the check agree. Measured:
-  with `-Djacoco.skip=true`, a `-DargLine` from `MAVEN_ARGS` or
-  `.mvn/maven.config` does not reach the test JVM (`prepare-agent` leaves
-  `argLine` empty, and the parent's literal `<argLine>` is not read from the
-  user property); only a pom `<argLine>` property does, which the `argLine`
-  bullet below accepts.
+- Accepted: `jacoco.check.skip` still switches the coverage minimum off from
+  any of those routes, the tests still running. It stays a property because a
+  module without tests sets it, as `coverage-data` describes.
   `skipTests`, `maven.test.skip` and `maven.test.skip.exec` still skip the
   tests under a bare `mvn` or an IDE, outside the targets. `make gate` and
   `pre-push` run on `MAVEN_ARGS`, on a `-D` in `MAVEN_OPTS` and on an ignored or
   symlinked `.mvn/maven.config` without stopping: `make gate` records nothing,
   so `pre-push` runs its own gate, and `pre-push` warns. A committed
-  `.mvn/maven.config` or project property that sets one of the two JaCoCo
-  properties is left to review.
+  `.mvn/maven.config` or project property that sets `jacoco.check.skip` is left
+  to review.
 - The execution `unused-methods` of maven-dependency-plugin (goal
   `build-classpath`, which `make lint` and `make test` run for the unused-method
   check, and whose file also tells the other checks of the class files which
@@ -3145,14 +3144,15 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
     language level (Error Prone, PMD's `targetJdk`), unmeasured for a
     non-deprecated value.
   - The forced `-D` is passed by `make lint`, `make test` and `make coverage`
-    only, not by a bare `mvn`, an IDE or `make install`. There a value of a name
-    that is only forced applies, and one of `maven.multiModuleProjectDirectory`
-    moves the files the parent reads under it. The pins hold on every route, but
-    not in a module that inherits no devkit parent, nor for a list merged as
-    above: a value of a pinned name applies to those outside the targets, and
-    one of the three names that are not forced under the targets too. Under the
-    targets too, a goal named in `MAVEN_ARGS` runs as `default-cli`, outside the
-    execution-level pins (accepted, the bullet on `MAVEN_ARGS` above).
+    only (that of `ratchetFrom` by `make format` too), not by a bare `mvn`, an
+    IDE or `make install`. There a value of a name that is only forced applies,
+    and one of `maven.multiModuleProjectDirectory` moves the files the parent
+    reads under it. The pins hold on every route, but not in a module that
+    inherits no devkit parent, nor for a list merged as above: a value of a
+    pinned name applies to those outside the targets, and one of the three names
+    that are not forced under the targets too. Under the targets too, a goal
+    named in `MAVEN_ARGS` runs as `default-cli`, outside the execution-level
+    pins (accepted, the bullet on `MAVEN_ARGS` above).
   - The hooks' pair of executions refuses a value that is not the derived
     parents', but a `-D` can still apply devkit's own Vaadin relaxations
     reactor-wide, to a module that is not a Vaadin one.
@@ -3185,12 +3185,14 @@ inherit it, or a parent derived from it ([Quarkus parent](#quarkus-parent),
   of the module path is not measured.
 - The claim covers the names listed above and the rows of
   `tests/gate_properties_classified.txt`.
-  `tests/gate_properties.txt` records every user property of the gate goals
-  (compiler, surefire, failsafe, JaCoCo, Checkstyle, SpotBugs, PMD, Spotless,
-  license, enforcer, dependency and CycloneDX) with each parameter's name, and
-  the java part of `tests/run.sh` fails when a plugin bump adds, removes,
-  renames or re-defaults one, until the snapshot is regenerated; the failure
-  names the rows and asks that each be classified, with a line of its class in
+  `tests/gate_properties.txt` records every user property the plugins'
+  descriptors declare for the gate goals (compiler, surefire, failsafe, JaCoCo,
+  Checkstyle, SpotBugs, PMD, Spotless, license, enforcer, dependency and
+  CycloneDX), with each parameter's name. It has no row for one a plugin's code
+  reads by itself, as Spotless does `ratchetFrom`. The java part of
+  `tests/run.sh` fails when a plugin bump adds, removes, renames or re-defaults
+  a declared one, until the snapshot is regenerated; the failure names the rows
+  and asks that each be classified, with a line of its class in
   `tests/gate_properties_classified.txt` (the shell part fails without it).
   That file holds one line per snapshot row, with its class and the evidence
   it rests on: `pin` or `force` (pinned in `java/parent/pom.xml` or forced in

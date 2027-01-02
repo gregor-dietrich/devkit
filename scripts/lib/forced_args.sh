@@ -10,7 +10,11 @@
 # in .devkit/java/config and the project's own at its root, so none of those routes points the gates
 # at another copy. Each name forced empty below has no default (unset), so an empty value restores
 # it, and none of those routes narrows a gate with it; the two excludedEnvironmentVariables are
-# forced to a list (the comment beside them). A parameter with a non-empty default is pinned in
+# forced to a list (the comment beside them), and ratchetFrom to NONE, Spotless' word for no
+# ratchet: with a git ref it checks only the files that differ from it, so a format break that ref
+# holds passes. Spotless reads that name though its descriptor declares no property for it, so
+# tests/gate_properties.txt has no row, and the -D beats a pom's own <ratchetFrom>; empty breaks the
+# build. scripts/java/format.sh forces it too. A parameter with a non-empty default is pinned in
 # java/parent/pom.xml alone, because an empty -D blanks it (an empty checkstyle.includes checks no
 # file).
 # The names forced empty are pinned there too, as empty elements, which binds a bare mvn and an IDE.
@@ -19,9 +23,10 @@
 # tests/run.sh holds the two lists equal. Pinned only: maven.compiler.proc and license.includedTypes
 # (below), and maven.test.dependency.excludes, no value of which is known to hide a red test. Forced
 # only, as a developer passes them to a bare mvn on purpose: test, it.test, groups, excludedGroups
-# and the two debug properties; and the four JUnit engine lists, as a pin would let a module's own
-# nested lists apply under the targets and leave an engine's tests out. spotlessFiles is pinned in
-# the execution spotless-check alone, for spotless:apply.
+# and the two debug properties; the four JUnit engine lists, as a pin would let a module's own
+# nested lists apply under the targets and leave an engine's tests out; and ratchetFrom, whose -D
+# would beat a pin too (above). spotlessFiles is pinned in the execution spotless-check alone, for
+# spotless:apply.
 # These names never belong here, because empty they break the build, warn or weaken the gate:
 # surefire's and failsafe's includesFile, excludesFile and systemPropertiesFile (empty emits a
 # warning; pinned to empty-list.txt), suiteXmlFiles (fail closed while the test classpath has no
@@ -47,7 +52,7 @@ DEVKIT_FORCED_LINT=(
     -Dspotbugs.includeFilterFile= -Dspotbugs.includeFilterFiles= -Dspotbugs.excludeFilterFiles=
     -Dspotbugs.excludeBugsFile= -Dspotbugs.excludeBugsFiles= -Dspotbugs.userPrefs=
     -Dspotbugs.jvmArgs= -Dspotbugs.pluginList=
-    -Dpmd.excludeFromFailureFile= -DspotlessFiles=
+    -Dpmd.excludeFromFailureFile= -DspotlessFiles= -DratchetFrom=NONE
 )
 
 # the variables a JVM reads options from (scripts/lib/mvn_checked.sh's jvm_vars)

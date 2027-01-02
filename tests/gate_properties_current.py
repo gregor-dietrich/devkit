@@ -21,7 +21,7 @@ descriptor marks not editable and the bindings whose root (the text before the f
 objects (project, session, settings, ...) are not user properties and are left out. dependency-check-maven is not in
 the snapshot: the contract accepts its properties wholesale, except the ones make audit forces and judges.
 cyclonedx-maven-plugin is in it, as make audit reads its SBOM: the rows scripts/java/audit.sh forces are classified
-force.
+force. A property a plugin's code reads by itself, as Spotless does ratchetFrom, has no row.
 
 --audit holds those to the descriptor of dependency-check-maven's aggregate goal instead: each of the eight settings of
 scripts/java/audit.py's SETTINGS, and skip, must be a parameter of that name bound to ${property} with the default

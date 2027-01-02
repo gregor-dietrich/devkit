@@ -282,9 +282,11 @@
 #          so that the plugin skips that execution, and, under a bare mvn,
 #          surefire.excludes to leave a red test failing, -Dtest to select one
 #          test class, -DspotlessFiles to leave the bound spotless-check
-#          failing and spotless:apply to format only the file it names; on the
-#          target/ a passing make lint left, another eclipse-formatter.xml to
-#          fail make lint on Greeter.java, and make format to reformat it; a
+#          failing and spotless:apply to format only the file it names; with
+#          HEAD as Spotless' ratchetFrom, make format to undo a format break
+#          HEAD holds; on the target/ a passing make lint left, another
+#          eclipse-formatter.xml to fail make lint on Greeter.java, and make
+#          format to reformat it; a
 #          test and an integration test that need JAVA_TOOL_OPTIONS,
 #          JDK_JAVA_OPTIONS, _JAVA_OPTIONS, OPENJ9_JAVA_OPTIONS and
 #          IBM_JAVA_OPTIONS unset to pass with all five set; make test
@@ -371,13 +373,12 @@
 #          to fail naming core, and test with ONLY=core, under each of the
 #          four switches enforcer.skip, .fail, .skipRules and .rules, and with
 #          a plugin-level evaluateBeanshell at level WARN in core's pom too,
-#          and under maven.test.skip; to
-#          pass under jacoco.skip (TRUE too),
-#          jacoco.check.skip, a by-id skip of the coverage-data execution in
-#          core, and with a package-info.java as core's only source (its
-#          class compiled). Expect test of a monolith with integration tests
-#          alone to fail naming it, with skipITs false in its failsafe
-#          configuration (under MAVEN_ARGS=-DskipITs=true) to fail on
+#          and under maven.test.skip and jacoco.skip; to pass under
+#          jacoco.check.skip (TRUE in MAVEN_ARGS too), a by-id skip of the
+#          coverage-data execution in core, and with a package-info.java as
+#          core's only source (its class compiled). Expect test of a
+#          monolith with integration tests alone to fail naming it, with
+#          skipITs false in its failsafe configuration (under MAVEN_ARGS=-DskipITs=true) to fail on
 #          JaCoCo's own check instead, and coverage of it under the by-id
 #          skip to fail on
 #          that check too. Expect test to fail on a profile
@@ -521,11 +522,16 @@
 #          Throwable, naming AvoidCatchingGenericException. Expect imports
 #          of java, org and jakarta in the order from before jakarta joined
 #          the import order to fail lint, and make format to put jakarta
-#          after java and before org. Expect java-quarkus' ui, which inherits
-#          the Vaadin parent and has packaging quarkus (the Quarkus build step
-#          runs, the frontend build does not), to pass every target with a
-#          component without a serialVersionUID whose constructor calls an
-#          overridable method, and a raw type there to fail lint on javac's
+#          after java and before org. Expect a public QuarkusTestProfile and
+#          a public QuarkusTestResourceLifecycleManager nested in a
+#          package-private test class of java-quarkus' api to pass PMD's
+#          PublicMemberInNonPublicType with their members, and a public class
+#          beside them or in the profile to fail lint. Expect java-quarkus' ui,
+#          which inherits the Vaadin parent and has packaging quarkus (the
+#          Quarkus build step runs, the frontend build does not), to pass
+#          every target with a component without a serialVersionUID whose
+#          constructor calls an overridable method, and a raw type there to
+#          fail lint on javac's
 #          rawtypes lint alone, an unused private field on PMD's
 #          UnusedPrivateField and an exposed array field on SpotBugs'
 #          EI_EXPOSE_REP; with the SpotBugs hook (devkit.spotbugs.filters)
@@ -1685,7 +1691,7 @@ config_checks() {
     lists_reject '0,/<jvm combine.self/s|<jvm combine.self="override" />|&<excludeJUnit5Engines combine.self="override" />|' "maven-surefire-plugin excludeJUnit5Engines is pinned, but its name not forced, or forced only" pins_forced
   check "parent: the pins and forced names check rejects targets that do not force a name that is forced only" \
     forced_reject 's/ -Dfailsafe.includeJUnit5Engines=//' "failsafe.includeJUnit5Engines is not forced"
-  check "pmd-ruleset.xml: sets exactly the assertion helpers, the types AvoidCatchingGenericException reports, the thresholds of TooManyMethods and TooManyFields and LinguisticNaming's two checks, each to devkit's value, so the complexity rules run at PMD's defaults" \
+  check "pmd-ruleset.xml: sets exactly the properties devkit means to, each to devkit's value, so the complexity rules run at PMD's defaults" \
     ruleset_thresholds_default "$root/java/config/pmd-ruleset.xml"
   check "pmd-ruleset.xml: the property check rejects a raised complexity threshold" \
     ruleset_thresholds_reject 's|<rule ref="category/java/design.xml/TooManyFields">|<rule ref="category/java/design.xml/CyclomaticComplexity">\n        <properties><property name="methodReportLevel" value="30" /></properties>\n    </rule>\n    &|'
@@ -2084,9 +2090,9 @@ lists_reject() { # lists_reject SED TEXT [CHECK]: CHECK (default license_lists_w
 
 # ruleset_thresholds_default FILE: the PMD ruleset FILE sets exactly the properties devkit means to
 # set, each to its value: the assertion helpers of UnitTestShouldIncludeAssert, the two types of
-# AvoidCatchingGenericException, the 40 of TooManyMethods and TooManyFields, and the two
-# LinguisticNaming checks it narrows off. Any other, such as a raised threshold of a complexity rule,
-# fails, so the rules run at PMD's defaults.
+# AvoidCatchingGenericException, the 40 of TooManyMethods and TooManyFields, the types
+# PublicMemberInNonPublicType leaves out, and the two LinguisticNaming checks it narrows off. Any
+# other, such as a raised threshold of a complexity rule, fails, so the rules run at PMD's defaults.
 ruleset_thresholds_default() {
   # shellcheck disable=SC2016 # the literal ${pmd.extraAssertMethodNames} Maven filters
   python3 -I -c 'import sys, xml.etree.ElementTree as ET
@@ -2094,6 +2100,7 @@ ns = {"p": "http://pmd.sourceforge.net/ruleset/2.0.0"}
 meant = {("UnitTestShouldIncludeAssert", "extraAssertMethodNames", "${pmd.extraAssertMethodNames}"),
          ("AvoidCatchingGenericException", "typesThatShouldNotBeCaught", "java.lang.NullPointerException,java.lang.Throwable"),
          ("TooManyMethods", "maxmethods", "40"), ("TooManyFields", "maxfields", "40"),
+         ("PublicMemberInNonPublicType", "violationSuppressXPath", "./ancestor-or-self::*[self::ClassDeclaration or self::EnumDeclaration or self::RecordDeclaration or self::AnnotationTypeDeclaration][1][pmd-java:typeIs(\x27io.quarkus.test.junit.QuarkusTestProfile\x27) or pmd-java:typeIs(\x27io.quarkus.test.common.QuarkusTestResourceLifecycleManager\x27)]"),
          ("LinguisticNaming", "checkGetters", "false"), ("LinguisticNaming", "checkPrefixedTransformMethods", "false")}
 rules = ET.parse(sys.argv[1]).getroot().findall("p:rule", ns)
 set_ = {(r.get("ref", "").rsplit("/", 1)[-1], p.get("name"), p.get("value")) for r in rules for p in r.iterfind("p:properties/p:property", ns)}
@@ -3030,6 +3037,71 @@ quarkus_serial() {
   setup "$root/tests/fixtures/java-quarkus" "$dir" &&
     sed_into "$dir/api/src/main/java/devkit/fixture/api/Parity.java" 's/^package devkit.fixture.api;/&\n\nimport java.io.Serializable;/; s/^public final class Parity {/public final class Parity implements Serializable {/' &&
     make_says fail "$dir" lint "-Werror" "Parity.java:["
+}
+
+# quarkus_nested_public: in java-quarkus' api, PMD's PublicMemberInNonPublicType passes a public QuarkusTestProfile and a
+# public QuarkusTestResourceLifecycleManager nested in a package-private test class, with their public members, and
+# reports a public class nested beside them and one nested in the profile, each once.
+quarkus_nested_public() {
+  local dir=$work/quarkus-nested-public out
+  setup "$root/tests/fixtures/java-quarkus" "$dir" &&
+    cat >"$dir/api/src/test/java/devkit/fixture/api/ProfiledGreetingTest.java" <<'JAVA' || return
+package devkit.fixture.api;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
+import io.quarkus.test.junit.QuarkusTestProfile;
+
+class ProfiledGreetingTest {
+
+    @Test
+    void overridesNothing() {
+        assertEquals(Map.of(), new Profile().getConfigOverrides());
+    }
+
+    public static class Profile implements QuarkusTestProfile {
+
+        public static final Map<String, String> NONE = Map.of();
+
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return NONE;
+        }
+
+        public static class Inner {
+        }
+    }
+
+    public static class Resource implements QuarkusTestResourceLifecycleManager {
+
+        public static final Map<String, String> NONE = Map.of();
+
+        @Override
+        public Map<String, String> start() {
+            return NONE;
+        }
+
+        @Override
+        public void stop() {
+            // nothing to stop
+        }
+    }
+
+    public static class Beside {
+    }
+}
+JAVA
+  if out=$(ONLY=api make_out "$dir" lint) || [[ $out != *"has found 2 violations"* ||
+    $out != *"PMD Failure: devkit.fixture.api.ProfiledGreetingTest.Profile.Inner:28 Rule:PublicMemberInNonPublicType"* ||
+    $out != *"PMD Failure: devkit.fixture.api.ProfiledGreetingTest.Beside:47 Rule:PublicMemberInNonPublicType"* ]]; then
+    printf '%s\n' "$out"
+    return 1
+  fi
 }
 
 # ui_break NAME SED TEXT...: Banner, the Vaadin component of java-quarkus' ui, run through SED in a
@@ -4856,6 +4928,18 @@ spotless_files_bare() {
     cmp "$dir/$main" "$root/tests/fixtures/java-monolith/$main" && cmp "$dir/$test" "$dir.GreeterTest.java"
 }
 
+# spotless_ratchet: with HEAD as Spotless' ratchetFrom in MAVEN_ARGS and in the pom, either of which leaves it only the
+# files that differ from HEAD, make lint fails on a format break HEAD holds and make format undoes it.
+spotless_ratchet() {
+  local dir=$work/spotless-ratchet main=src/main/java/devkit/fixture/Greeter.java
+  edited "$dir" "$main" 's/^    public/  public/' &&
+    sed_into "$dir/pom.xml" 's|^</project>|  <build>\n    <plugins>\n      <plugin>\n        <groupId>com.diffplug.spotless</groupId>\n        <artifactId>spotless-maven-plugin</artifactId>\n        <configuration>\n          <ratchetFrom>HEAD</ratchetFrom>\n        </configuration>\n      </plugin>\n    </plugins>\n  </build>\n&|' &&
+    git -C "$dir" commit -qam "a format break" || return
+  local -x MAVEN_ARGS=-DratchetFrom=HEAD
+  make_says fail "$dir" lint "format violations" "$main" && make_says pass "$dir" format &&
+    cmp "$dir/$main" "$root/tests/fixtures/java-monolith/$main"
+}
+
 # spotless_stale: once a bump brings another eclipse-formatter.xml, make lint fails on Greeter.java and make format
 # reformats it, each on the target/ a passing make lint left, Spotless' index included. The devkit bumped is a copy of the
 # pinned tree in a cache of its own: first with the parent's upToDateChecking on, as one that keeps an index, then as
@@ -5121,6 +5205,8 @@ negatives() {
     quarkus_serial
   check "java-quarkus: a raw type in ui, whose Banner (a Vaadin component without a serialVersionUID and with a constructor calling an overridable method) passes make lint ONLY=ui on the Vaadin parent, fails it on javac's rawtypes lint under -Werror alone, naming the file and position" \
     ui_rawtypes
+  check "java-quarkus: a public QuarkusTestProfile and a public QuarkusTestResourceLifecycleManager nested in a package-private test class of api pass PMD's PublicMemberInNonPublicType under make lint ONLY=api, while a public class beside them or in the profile fails" \
+    quarkus_nested_public
   check "java-quarkus: an unused private field in ui still fails make lint ONLY=ui on PMD's UnusedPrivateField, the Vaadin ruleset keeping the kit's other rules" \
     ui_break pmd 's/^public class Banner extends Div {/&\n\n    private int unused;/' "Rule:UnusedPrivateField"
   check "java-quarkus: a method exposing an array field in ui still fails make lint ONLY=ui on SpotBugs' EI_EXPOSE_REP, which the Vaadin filter does not silence" \
@@ -5351,6 +5437,8 @@ negatives() {
     's/^import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;$/&\nimport java.util.Locale;/; s/^}$/\n    \/** Returns the root locale. *\/\n    public Locale locale() {\n        return Locale.ROOT;\n    }\n}/'
   MAVEN_ARGS=-DspotlessFiles=nothing-matches check "java-monolith: -DspotlessFiles does not weaken Spotless, which fails make lint" \
     make_says fail "$work/negative-fmt-import" lint "format violations"
+  check "java-monolith: -DratchetFrom=HEAD and the pom's own <ratchetFrom> do not weaken Spotless: make lint fails on a format break HEAD holds, and make format undoes it" \
+    spotless_ratchet
   check "java-monolith: under a bare mvn, the bound spotless-check ignores -DspotlessFiles, and spotless:apply formats only the file it names" \
     spotless_files_bare
   check "java-monolith: once eclipse-formatter.xml changes, make lint fails on Greeter.java, and make format reformats it, each on the target/ a passing make lint left" \
@@ -5386,6 +5474,9 @@ negatives() {
     last_failed
   check "java-monolith: control: a module's own surefire or failsafe <runLastFailed> of true after a green make test lets a test or an integration test that has turned red pass make test" \
     last_failed_control
+  rm -rf "$work/negative-coverage/target" # its jacoco.exec would fail JaCoCo's check without the agent too
+  MAVEN_ARGS=-Djacoco.skip=true check "java-monolith: -Djacoco.skip does not weaken JaCoCo's check, which fails make test" \
+    make_says fail "$work/negative-coverage" test "Coverage checks have not been met"
   MAVEN_ARGS=-Djacoco.haltOnFailure=false check "java-monolith: -Djacoco.haltOnFailure does not weaken JaCoCo's check, which fails make test" \
     make_says fail "$work/negative-coverage" test "Coverage checks have not been met"
   check "java-multimodule: a dependency under a forbidden license still fails make test with every license selector, merge file and override file of the weakening list, failOnBlacklist and excludedGroups set, a -Dlicense.includedLicenses fails the build on the parent's list, and licenseMergesUrl and overrideUrl fail the build" \
@@ -5550,7 +5641,7 @@ negatives() {
   audit_checks
   # jacoco:check skips itself without execution data: the parent's coverage-data execution fails a module with
   # classes and no jacoco.exec at verify, except under package-info alone or a switch that turns the check off.
-  local notests=$work/no-tests rule="Module core has classes but no target/jacoco.exec" arg
+  local notests=$work/no-tests rule="Module core has classes but no target/jacoco.exec"
   setup "$root/tests/fixtures/java-multimodule" "$notests"
   rm -r "$notests/core/src/test"
   check "java-multimodule: a module with classes and no test fails make test, naming it" \
@@ -5564,10 +5655,11 @@ negatives() {
     MAVEN_ARGS=$bypass check "java-multimodule: $bypass does not silence the coverage-data rule" \
       make_says fail "$notests" test "$rule"
   done
-  for arg in -Djacoco.skip=true -Djacoco.skip=TRUE; do # read as Maven reads a boolean
-    MAVEN_ARGS=$arg check "java-multimodule: a module with classes and no test passes make test under $arg" \
-      make_says pass "$notests" test "Tests completed."
-  done
+  MAVEN_ARGS=-Djacoco.skip=true check "java-multimodule: -Djacoco.skip does not exempt a module with classes and no test from the coverage-data rule" \
+    make_says fail "$notests" test "$rule"
+  # TRUE: the rule reads a boolean as Maven does.
+  MAVEN_ARGS=-Djacoco.check.skip=TRUE check "java-multimodule: a module with classes and no test passes make test under -Djacoco.check.skip=TRUE" \
+    make_says pass "$notests" test "Tests completed."
   # make test appends -Dmaven.test.skip=false, so the tests run and the rule still reads the module.
   MAVEN_ARGS=-Dmaven.test.skip=true check "java-multimodule: -Dmaven.test.skip does not exempt a module with classes and no test from the coverage-data rule under make test" \
     make_says fail "$notests" test "$rule"

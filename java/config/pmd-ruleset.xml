@@ -106,6 +106,8 @@
         <exclude name="GodClass" />
         <exclude name="LawOfDemeter" />
         <exclude name="NcssCount" />
+        <!-- configured below -->
+        <exclude name="PublicMemberInNonPublicType" />
         <exclude name="SignatureDeclareThrowsException" />
         <exclude name="SimplifiedTernary" />
         <exclude name="SingularField" />
@@ -122,6 +124,17 @@
     <rule ref="category/java/design.xml/TooManyFields">
         <properties>
             <property name="maxfields" value="40" />
+        </properties>
+    </rule>
+
+    <!-- PublicMemberInNonPublicType, but for a QuarkusTestProfile and a
+         QuarkusTestResourceLifecycleManager: Quarkus creates each through its public constructor, so
+         one nested in a package-private test class has to be public. A type nested in one is still
+         reported. -->
+    <rule ref="category/java/design.xml/PublicMemberInNonPublicType">
+        <properties>
+            <property name="violationSuppressXPath"
+                value="./ancestor-or-self::*[self::ClassDeclaration or self::EnumDeclaration or self::RecordDeclaration or self::AnnotationTypeDeclaration][1][pmd-java:typeIs('io.quarkus.test.junit.QuarkusTestProfile') or pmd-java:typeIs('io.quarkus.test.common.QuarkusTestResourceLifecycleManager')]" />
         </properties>
     </rule>
 
