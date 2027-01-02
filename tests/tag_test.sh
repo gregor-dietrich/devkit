@@ -5,9 +5,11 @@
 # included) or one whose status cannot be read, a tag without a signature
 # block), the push (the full ref, no followed tags) and its failure paths, the
 # replacement of control and C1 bytes in the git lines it repeats, and
-# scripts/untag.sh: its default, and its refusals (a name not release-shaped, a
-# failing ls-remote, a nested ref that only tail-matches). Both act on the
-# project under another repository's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
+# scripts/untag.sh: its default, its refusals (a name not release-shaped, a
+# failing ls-remote, a nested ref that only tail-matches), its push (no followed
+# tags, and not skipped under push.recurseSubmodules=only) and a push or a local
+# deletion that fails. Both act on the project under another repository's
+# GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
 # Per case, a fresh bare origin and a clone of it; tags are really signed,
 # with a throwaway SSH key, except in the cases that sign through a stub
 # OpenPGP or X.509 program and those whose stub git drops -s. git reads no
@@ -326,6 +328,46 @@ case_untag_ls_remote_fails() { # origin's tags unreadable: nothing is deleted, t
   stub STUB_LSREMOTE_FAIL=1
   refused "Cannot read origin's tags (git ls-remote failed); nothing deleted." && has_tag 1.0.0
 }
+case_untag_follow_tags() { # push.followTags=true does not send other local annotated tags along with the deletion
+  local script=untag.sh
+  fresh
+  seed 1.0.0
+  g config push.followTags true
+  g tag -a -m x stray HEAD
+  run "1.0.0"
+  [[ $rc == 0 && -z $(tags "$origin") && $(tags "$clone") == "stray " ]]
+}
+case_untag_recurse_submodules() { # push.recurseSubmodules=only, under which a plain git push sends nothing and exits 0, does not keep the tag on origin
+  local script=untag.sh
+  fresh
+  seed 1.0.0
+  g config push.recurseSubmodules only
+  run "1.0.0"
+  [[ $rc == 0 && -z $(tags "$origin")$(tags "$clone") ]]
+}
+case_untag_push_fails() { # origin refuses the deletion: the local tag is kept too
+  local script=untag.sh
+  fresh
+  seed 1.0.0
+  printf '#!/bin/sh\nexit 1\n' >"$origin/hooks/pre-receive"
+  chmod +x "$origin/hooks/pre-receive"
+  run "1.0.0"
+  refused "Push failed; the local tag 1.0.0 is kept." && has_tag 1.0.0
+}
+case_untag_local_delete_fails() { # a local tag that cannot be deleted once origin's is gone: the message names the command, and a second run, which finds the tag only here, deletes it
+  local script=untag.sh lock
+  fresh
+  seed 1.0.0
+  lock=$clone/.git/refs/tags/1.0.0.lock
+  printf '#!/bin/sh\n: >"%s"\n' "$lock" >"$origin/hooks/pre-receive"
+  chmod +x "$origin/hooks/pre-receive"
+  run "1.0.0"
+  [[ $rc != 0 && $err == *"Deleting the local tag 1.0.0 failed: run git tag -d 1.0.0 before any other push"* && $out != *"deleted locally"* &&
+    -z $(tags "$origin") && $(tags "$clone") == "1.0.0 " ]] || return 1
+  rm "$lock"
+  run "1.0.0"
+  [[ $rc == 0 && $out == *"Tag 1.0.0 not found on remote."* && $out == *"Tag 1.0.0 deleted locally."* && -z $(tags "$clone") ]]
+}
 case_untag_nested() { # ls-remote tail-matches: x/refs/tags/1.0.0 on origin is not the tag 1.0.0
   local script=untag.sh lr
   fresh
@@ -603,6 +645,10 @@ t "untag at end of input deletes nothing" case_untag_eof
 t "tag under another repository's GIT_DIR acts on the project" case_elsewhere
 t "untag under another repository's GIT_DIR acts on the project" case_untag_elsewhere
 t "untag refuses a failing ls-remote before deleting anything" case_untag_ls_remote_fails
+t "untag under push.followTags pushes no other local tag" case_untag_follow_tags
+t "untag deletes the tag on origin under push.recurseSubmodules=only" case_untag_recurse_submodules
+t "untag keeps the local tag when origin refuses the deletion" case_untag_push_fails
+t "untag says so when the local tag cannot be deleted after origin's, and a second run deletes it" case_untag_local_delete_fails
 t "untag compares tag names whole: a nested ref is not the tag" case_untag_nested
 t "untag refuses a name that is not release-shaped and deletes nothing" case_untag_bad_shape
 t "untag without a release tag has no default and deletes nothing" case_untag_none

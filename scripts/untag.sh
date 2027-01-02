@@ -40,18 +40,27 @@ REMOTE_NAMES=$(cut -f2 <<<"$REMOTE_TAGS")
 
 echo "Deleting tag ${VERSION}..."
 
-if git show-ref --verify --quiet "refs/tags/${VERSION}"; then
-    git tag -d "$VERSION"
-    echo "Tag ${VERSION} deleted locally."
-else
-    echo "Tag ${VERSION} not found locally."
-fi
-
+# Origin first: when the push fails, the local tag is kept.
 if grep -Fxq -e "refs/tags/${VERSION}" <<<"$REMOTE_NAMES"; then
-    git push origin ":refs/tags/${VERSION}"
+    # --no-follow-tags: push.followTags=true would send other local annotated tags along.
+    # --no-recurse-submodules: under push.recurseSubmodules=only git pushes nothing here, and exits 0.
+    git push --no-follow-tags --no-recurse-submodules origin ":refs/tags/${VERSION}" || {
+        echo "Push failed; the local tag ${VERSION} is kept. Run make untag again once origin takes the push." >&2
+        exit 1
+    }
     echo "Tag ${VERSION} deleted from remote."
 else
     echo "Tag ${VERSION} not found on remote."
+fi
+
+if git show-ref --verify --quiet "refs/tags/${VERSION}"; then
+    git tag -d "$VERSION" || {
+        echo "Deleting the local tag ${VERSION} failed: run git tag -d ${VERSION} before any other push, which could send it to origin." >&2
+        exit 1
+    }
+    echo "Tag ${VERSION} deleted locally."
+else
+    echo "Tag ${VERSION} not found locally."
 fi
 
 echo "Untagging operation completed."

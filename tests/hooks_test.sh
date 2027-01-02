@@ -753,9 +753,11 @@ case_pin_symlinked_toml() {
   say git switch -q -c b1
   [[ $rc == 0 && -z $out ]]
 }
-behind() { # origin/main one commit ahead of main, freshly fetched
+behind() { # origin/main one commit with new content ahead of main, freshly fetched
   git clone -q "$work/case/origin.git" "$work/case/other"
-  git -C "$work/case/other" commit -q --allow-empty -m newer
+  echo newer >"$work/case/other/newer"
+  git -C "$work/case/other" add newer
+  git -C "$work/case/other" commit -q -m newer
   git -C "$work/case/other" push -q origin main
   g fetch -q
 }
@@ -793,6 +795,90 @@ case_stale_base_silent() { # on a current base, and on a detached HEAD
   [[ $rc == 0 && -z $out ]] || return 1
   say git switch -c current origin/main
   [[ $rc == 0 && $out != *WARNING* ]]
+}
+base_at() { # base_at TREE PARENT...: origin/main is a new commit of TREE with these parents
+  local tree=$1 p parents=()
+  shift
+  for p; do parents+=(-p "$p"); done
+  g update-ref refs/remotes/origin/main "$(g commit-tree "$tree" "${parents[@]}" -m base)"
+}
+stacked() { # a branch lower, checked out, one commit ahead of main, and origin/main the merge commit of it
+  fresh
+  install
+  g switch -q -c lower
+  echo lower >"$clone/lower"
+  g add lower
+  g commit -q -m lower
+  base_at 'lower^{tree}' main lower
+}
+warns_stale() { [[ $rc == 0 && $out == *"WARNING: $1 does not contain origin/main"* ]]; } # warns_stale BRANCH: what the last say printed
+case_stale_base_same_content() { # silent when the branch lacks only the merge commit of its stacked base, those of two stacked bases, or a merge commit that kept the base's own content; a log.* setting git log fails on changes nothing
+  stacked
+  say git switch -c upper
+  ! g merge-base --is-ancestor origin/main upper || return 1 # the premise: the branch lacks the merge commit
+  [[ $rc == 0 && $out != *WARNING* ]] || return 1
+  echo upper >"$clone/upper"
+  g add upper
+  g commit -q -m upper
+  base_at 'upper^{tree}' origin/main upper
+  base_at 'upper^{tree}' origin/main main # the tree of its first parent, where the others have that of their last
+  [[ $(g rev-list --count upper..origin/main) == 3 ]] || return 1
+  g config log.date bogus
+  ! g log -1 >/dev/null 2>&1 || return 1
+  say git switch -c top
+  [[ $rc == 0 && $out != *WARNING* ]]
+}
+case_stale_base_treeless() { # a clone without the merge base's tree fetches none: with its origin gone it is as silent
+  stacked
+  g switch -q -c upper
+  echo upper >"$clone/upper"
+  g add upper
+  g commit -q -m upper
+  g push -q --no-verify origin lower upper refs/remotes/origin/main:refs/heads/main
+  git -C "$work/case/origin.git" config uploadpack.allowFilter true
+  clone=$work/case/treeless hooks=$work/case/treeless/.git/hooks
+  git clone -q --filter=tree:0 --branch upper "file://$work/case/origin.git" "$clone"
+  ln -s "$work/cache/$pin" "$clone/.devkit"
+  install
+  mv "$work/case/origin.git" "$work/case/gone.git"
+  ! g cat-file -e 'origin/lower^{tree}' 2>/dev/null || return 1 # the premise: that tree would have to be fetched
+  say git switch -c treeless
+  [[ $rc == 0 && $out != *WARNING* ]]
+}
+case_stale_base_new_content() { # warns when the base took a change back, merged the branch and kept nothing of it, has two merge bases with it or none, and when git cannot list or read the commits
+  local change other merge shim=$work/case/shim
+  stacked
+  base_at 'main^{tree}' "$(g commit-tree 'lower^{tree}' -p main -m change)"
+  say git switch -c keeps
+  warns_stale keeps || return 1
+  base_at 'main^{tree}' main lower
+  say git switch -c dropped
+  warns_stale dropped || return 1
+  # The base rejects a change the branch merged. Of the two merge bases git names the newer first, whose tree is the base's.
+  change=$(GIT_COMMITTER_DATE=2020-01-01T00:00:00Z g commit-tree 'lower^{tree}' -p main -m change)
+  other=$(g commit-tree 'main^{tree}' -p main -m other)
+  g update-ref refs/heads/both "$(g commit-tree 'lower^{tree}' -p "$change" -p "$other" -m both)"
+  base_at 'main^{tree}' "$other" "$change"
+  [[ $(g merge-base origin/main both) == "$other" ]] || return 1
+  say git switch both
+  warns_stale both || return 1
+  g update-ref refs/heads/unrelated "$(g commit-tree 'main^{tree}' -m unrelated)"
+  say git switch unrelated
+  warns_stale unrelated || return 1
+  base_at 'lower^{tree}' main lower
+  merge=$(g rev-parse origin/main)
+  base_at 'lower^{tree}' origin/main
+  say git switch -c whole lower
+  [[ $rc == 0 && $out != *WARNING* ]] || return 1 # the premise: silent while git can list and read every commit
+  mkdir "$shim"
+  # shellcheck disable=SC2016 # expanded when the shim runs, not here
+  printf '#!/bin/sh\n[ "$1" != rev-list ] || exit 1\nexec "%s" "$@"\n' "$(command -v git)" >"$shim/git"
+  chmod +x "$shim/git"
+  run env PATH="$shim:$PATH" "$hooks/post-checkout" x x 1 # called by hand: git puts its own directory before the shim
+  warns_stale whole || return 1
+  rm -f "$clone/.git/objects/${merge:0:2}/${merge:2}"
+  say git switch -c broken lower
+  warns_stale broken
 }
 case_stale_base_inert() { # a base name holding a C1 byte is named origin/HEAD in both warnings, a branch name holding one (or made only of such bytes) "the checked-out branch" in the stale-base warning, the advice names refs/remotes/origin/HEAD, the comparison and the reflog path keep the raw names, and a base that is a tree prints nothing, in C and UTF-8 locales
   local loc c1 u1 c tip probe
@@ -893,7 +979,7 @@ case_stale_base_inert_fails() { # a failing filter names the base from origin/HE
 case_stale_base_origin_head() {
   fresh
   install
-  g update-ref refs/remotes/origin/trunk "$(g commit-tree 'HEAD^{tree}' -p HEAD -m newer)"
+  g update-ref refs/remotes/origin/trunk "$(g commit-tree "$(g mktree </dev/null)" -p HEAD -m newer)"
   g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
   g update-ref -d refs/remotes/origin/main
   say git switch -c feature
@@ -3356,6 +3442,9 @@ t "the pin notice ignores a devkit.toml symlink" case_pin_symlinked_toml
 t "stale base: warns when the base tip is missing from HEAD, and names a branch whose name the filter would change \"the checked-out branch\"" case_stale_base
 t "stale base: under an exported BASHOPTS=nocasematch, a branch Main behind origin/main gets the rebase advice, not the default branch's" case_stale_base_nocasematch
 t "stale base: silent on a current base and a detached HEAD" case_stale_base_silent
+t "stale base: silent when the branch lacks only the merge commits of the bases it is stacked on and one that kept the base's own content, whatever log.date says" case_stale_base_same_content
+t "stale base: a treeless clone whose origin is gone is as silent, so the notice fetches no tree" case_stale_base_treeless
+t "stale base: warns when the base took a change back, merged the branch but kept nothing of it, has two merge bases with it or none, and when git cannot list or read the commits" case_stale_base_new_content
 t "stale base: a base name holding a C1 byte is named origin/HEAD in both warnings, a branch name holding one (a branch made only of such bytes too) \"the checked-out branch\" in the stale-base warning, the advice names refs/remotes/origin/HEAD, the comparison and the reflog path keep the raw names, and a base that is a tree prints nothing, in C and UTF-8 locales" case_stale_base_inert
 t "stale base: a base name holding é is printed as is (the advice names refs/remotes/origin/tr<name>), one holding ß or Ā (at the edges of 0x80-0x9F) is named origin/HEAD, in C and UTF-8 locales" case_stale_base_kept_names
 t "stale base: under a failing filter, a base from origin/HEAD is named origin/HEAD and the origin/main fallback keeps its name, the branch is named \"the checked-out branch\", and the advice names refs/remotes/origin/HEAD and refs/remotes/origin/main" case_stale_base_inert_fails

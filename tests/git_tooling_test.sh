@@ -8,14 +8,15 @@
 # back to the committed content is overwritten by the reset: an accepted limit,
 # docs/contract.md), and otherwise resets and
 # pushes it, local or only on origin; a local tag of
-# the target's name changes neither that nor a new target's push, and the
-# probe of origin compares whole ref names. Ref resolution: a source or target
-# naming a ref is used by its full ref, anything else (HEAD~1, a SHA, :/msg, a
-# detached HEAD) by its commit; one naming more than one ref (git's ambiguity
-# text shown), a non-commit or nothing is refused before any branch changes.
-# rebase rebases locally and leaves the remote alone. The git lines they repeat
-# have control and C1 bytes replaced. Both act on the project under another
-# repository's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
+# the target's name changes neither that nor a new target's push, neither push
+# sends followed tags, and the probe of origin compares whole ref names.
+# Ref resolution: a source or target naming a ref is used by its full ref,
+# anything else (HEAD~1, a SHA, :/msg, a detached HEAD) by its commit; one
+# naming more than one ref (git's ambiguity text shown), a non-commit or nothing
+# is refused before any branch changes. rebase rebases locally and leaves the
+# remote alone. The git lines they repeat have control and C1 bytes replaced.
+# Both act on the project under another repository's GIT_DIR, GIT_WORK_TREE and
+# GIT_INDEX_FILE.
 # Per case, a fresh bare origin and a clone of it; git reads no user or system
 # config, ignore or attributes file, and not the caller's template directory,
 # and runs no automatic gc or maintenance. Prints PASS/FAIL per case.
@@ -340,6 +341,21 @@ case_branch_new_tag_named() { # a new target beside a local tag of its name is p
     [[ $(g config branch.feature.remote) == origin ]] &&
     [[ $(g config branch.feature.merge) == refs/heads/feature ]]
 }
+case_branch_follow_tags() { # push.followTags=true sends no local annotated tag along, with a new target or an existing one
+  local tags
+  fresh
+  g config push.followTags true
+  g tag -a -m x stray
+  run branch.sh feature origin/main
+  [[ $rc == 0 && $(remote_ref feature) == "$(g rev-parse origin/main)" ]] || return 1
+  tags=$(git -C "$origin" tag -l) && [[ -z $tags ]] || return 1
+  g checkout -q main
+  commit_on file two
+  g push -q --no-follow-tags origin main
+  run branch.sh feature origin/main
+  [[ $rc == 0 && $(remote_ref feature) == "$(g rev-parse main)" ]] || return 1
+  tags=$(git -C "$origin" tag -l) && [[ -z $tags ]]
+}
 case_branch_probe_whole_name() { # origin's y/feature and x/refs/heads/feature are not the existing branch feature
   fresh
   g push -q origin main:refs/heads/y/feature main:refs/heads/x/refs/heads/feature
@@ -652,6 +668,7 @@ t "branch resets and pushes an existing target beside a tag of its name" case_br
 t "branch resets and pushes a target only on origin beside a tag of its name" \
   case_branch_remote_only_tag_named
 t "branch pushes a new target beside a tag of its name, with its upstream" case_branch_new_tag_named
+t "branch under push.followTags pushes no local tag, with a new target or an existing one" case_branch_follow_tags
 t "branch compares whole ref names when probing origin for the target" case_branch_probe_whole_name
 t "branch's default source is the remote-tracking branch beside a tag of its name" case_branch_default_beside_tag
 t "branch refuses a source naming more than one ref" case_branch_source_ambiguous

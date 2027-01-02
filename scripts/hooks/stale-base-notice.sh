@@ -7,7 +7,8 @@
 # touch the network):
 #
 #   1. HEAD does not contain the last-known tip of the base, origin/HEAD's
-#      target (origin/main when origin/HEAD is not set).
+#      target (origin/main when origin/HEAD is not set), and the commits it
+#      lacks may bring something new (no_new_content below).
 #   2. That knowledge is itself old: no sign of a fetch in the last 60
 #      minutes, so a clean check 1 proves little.
 #
@@ -71,7 +72,33 @@ if [[ "$from_head" -eq 1 && "$(printf '%s' "$base" | inert)" != "$base" ]]; then
     name_short="default branch"
 fi
 
-if ! git merge-base --is-ancestor "$tip" HEAD 2> /dev/null; then
+# no_new_content: the tip has the tree of its only merge base with HEAD, and every
+# commit HEAD lacks has the tree of one of its parents, as the merge commit of a
+# stacked branch's base can have. Merging the tip would then change nothing in
+# HEAD. Every commit, not only the tip: a change the base took back may still be
+# in HEAD. Several merge bases or none, or a command that fails, is a no.
+# rev-list, unlike log, reads no log.* setting and no mailmap. %T names a tree
+# without reading it, which a treeless clone would have to fetch. The t before an
+# id keeps awk from comparing two ids as numbers.
+no_new_content() {
+    local fork commits
+    fork="$(git merge-base --all "$tip" HEAD 2> /dev/null)" &&
+        commits="$(git rev-list --boundary --no-commit-header --format='%m %H %T %P' "HEAD..$tip" 2> /dev/null)" &&
+        awk -v tip="$tip" -v fork="$fork" '
+            { tree[$2] = "t" $3 }
+            $1 == ">" { missing[$2] = $0 }
+            END {
+                for (commit in missing) {
+                    same = 0
+                    for (i = split(missing[commit], field, " "); i > 3; i--)
+                        if (tree[field[i]] == tree[commit]) same = 1
+                    if (!same) exit 1
+                }
+                exit tree[tip] != tree[fork]
+            }' <<< "$commits" 2> /dev/null
+}
+
+if ! git merge-base --is-ancestor "$tip" HEAD 2> /dev/null && ! no_new_content; then
     # stripped by hand as base is: --short gives heads/<b> beside a tag <b>
     branch="$(git symbolic-ref --quiet HEAD 2> /dev/null)"
     branch="${branch#refs/heads/}"

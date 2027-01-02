@@ -363,8 +363,12 @@ include .devkit/make/python-uv.mk
   the command. `untag` offers the highest such tag, an rc before its final, and
   no default without one; it refuses a name that is not release-shaped, and
   refuses ("nothing deleted") when `git ls-remote` cannot read origin's tags,
-  before it deletes the local tag; it compares the names `git ls-remote` returns
-  whole, so a ref ending in `refs/tags/<tag>` is not that tag.
+  before it deletes anything; it compares the names `git ls-remote` returns
+  whole, so a ref ending in `refs/tags/<tag>` is not that tag. It deletes the
+  tag on origin first, sending no followed tags along and whatever
+  `push.recurseSubmodules` says, and then the local one, which it keeps when the
+  push fails. Where the local tag cannot be deleted, it says so and names the
+  command.
 - `branch` prompts for a target and a source (default
   `refs/remotes/origin/main`, offered as `origin/main`), fetches, and creates
   the target at the source, or resets an existing one (local or only on origin)
@@ -402,13 +406,14 @@ include .devkit/make/python-uv.mk
   unset of all of git's local environment variables (three are dropped, see
   [Repository gates](#repository-gates)): the status, the checkout and the
   reset run in the same environment. It then pushes the target by its
-  full ref, with `--force-with-lease` when origin has a branch of exactly that
-  name (the names `git ls-remote` returns are compared whole), and refuses the
-  push ("nothing pushed") when `git ls-remote` fails, after the local checkout
-  or reset has happened; a local tag of the target's name changes neither the
-  reset nor the push. `rebase` fetches, prompts for a target (default
-  `refs/remotes/origin/main`, offered as `origin/main`), resolves it as `branch`
-  resolves its source, rebases the current branch onto it, and pushes nothing.
+  full ref, sending no followed tags along, with `--force-with-lease` when
+  origin has a branch of exactly that name (the names `git ls-remote` returns
+  are compared whole), and refuses the push ("nothing pushed") when `git
+  ls-remote` fails, after the local checkout or reset has happened; a local tag
+  of the target's name changes neither the reset nor the push. `rebase` fetches,
+  prompts for a target (default `refs/remotes/origin/main`, offered as
+  `origin/main`), resolves it as `branch` resolves its source, rebases the
+  current branch onto it, and pushes nothing.
 - `check`, `lint` and `format` are composed by prerequisites, never by two
   recipes: `common.mk` declares `check: check-devkit check-hooks`,
   `lint: lint-repo` and `format: format-md`; the language file adds
@@ -1240,6 +1245,11 @@ one is missing or stale. A hook it did not write is never overwritten.
   `refs/remotes/origin/HEAD`, which resolves to the tip it checked, and such a
   branch "the checked-out branch". Its advice names every other base by its
   full ref too (`refs/remotes/origin/main`), which no tag can shadow.
+  It does not call a branch stale when the base's tip has the content of its
+  only merge base with the branch and every commit the branch lacks has the
+  content of one of its parents. That is so after a merge commit brought a
+  branch the checked-out one fully contains into an unmoved `main`, but not
+  after a squash merge.
 - `pre-commit` runs `make lint-repo` with `MAKEFLAGS`, `MFLAGS`,
   `GNUMAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` cleared, so a commit from inside
   a make recipe cannot let a failing stage pass.

@@ -62,6 +62,7 @@ else
 fi
 
 # Both pushes name the full ref, so a tag of the same name cannot make them ambiguous.
+# --no-follow-tags: push.followTags=true would send other local annotated tags too.
 # ls-remote patterns tail-match (y/feature for feature): compare the ref names whole.
 REMOTE_HEADS=$(git ls-remote --heads origin "refs/heads/${TARGET_BRANCH}") || {
     echo "Cannot read origin's branches (git ls-remote failed); nothing pushed." >&2
@@ -69,9 +70,9 @@ REMOTE_HEADS=$(git ls-remote --heads origin "refs/heads/${TARGET_BRANCH}") || {
 }
 REMOTE_NAMES=$(cut -f2 <<<"$REMOTE_HEADS")
 if grep -Fxq -e "refs/heads/${TARGET_BRANCH}" <<<"$REMOTE_NAMES"; then
-    git push --force-with-lease origin "refs/heads/${TARGET_BRANCH}"
+    git push --no-follow-tags --force-with-lease origin "refs/heads/${TARGET_BRANCH}"
 else
-    git push -u origin "refs/heads/${TARGET_BRANCH}"
+    git push --no-follow-tags -u origin "refs/heads/${TARGET_BRANCH}"
 fi
 
 echo "Branch ${TARGET_BRANCH} pushed successfully."
